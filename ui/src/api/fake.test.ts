@@ -119,4 +119,16 @@ describe("the fake shell", () => {
   it("starts each test with the shared api empty (part two: it is gone)", () => {
     expect((api as FakeApi).control.openBook()).toBeNull();
   });
+
+  it("tells which book is open, and closes the book first when the same one is reopened", async () => {
+    const f = createFakeApi();
+    expect(await f.bookCurrent()).toBeNull();
+    await f.bookNew("a.tidings", "{}");
+    await f.bookNew("b.tidings", "{}");
+    await expect(f.bookOpen("missing.tidings")).rejects.toMatchObject({ kind: "Io" });
+    expect(await f.bookCurrent()).toBe("b.tidings");
+    f.control.corrupt("b.tidings");
+    await expect(f.bookOpen("b.tidings")).rejects.toMatchObject({ kind: "Io" });
+    expect(await f.bookCurrent()).toBeNull();
+  });
 });

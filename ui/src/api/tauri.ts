@@ -48,6 +48,7 @@ export const tauriApi: Api = {
   bookNew: (path, docJson) => call("book_new", { path, docJson }),
   bookOpen: (path) => call("book_open", { path }),
   bookClose: () => call("book_close"),
+  bookCurrent: () => call<string | null>("book_current"),
   bookSaveDoc: (docJson) => call("book_save_doc", { docJson }),
   bookSaveCopy: (to) => call("book_save_copy", { to }),
   photosAdd: (paths) => call("photos_add", { paths }),

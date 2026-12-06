@@ -40,6 +40,8 @@ export interface FakeControls {
   emitExportProgress(progress: ExportProgress): void;
   /** Takes a photo's file away, so opening its book lists it as missing. */
   deleteFile(path: string): void;
+  /** Makes a book unopenable, as a damaged file would be. */
+  corrupt(path: string): void;
   /** Forgets every book, queue, listener and recorded call. */
   reset(): void;
   /** A book as the "disk" holds it, open or not. */
@@ -81,6 +83,7 @@ export function createFakeApi(): FakeApi {
   let settings: Settings = freshSettings();
   const disk = new Map<string, Stored>();
   const gone = new Set<string>();
+  const damaged = new Set<string>();
   let current: string | null = null;
   let counter = 0;
 
@@ -158,8 +161,10 @@ export function createFakeApi(): FakeApi {
       settings = { ...settings, recent_books: [path, ...settings.recent_books.filter((p) => p !== path)] };
     }),
     bookOpen: vi.fn(async (path: string) => {
+      // The same book is closed first, as in the shell, so a failure leaves none.
+      if (path === current) current = null;
       const book = disk.get(path);
-      if (!book) throw problem("Io", { path, reason: "The file is not there." });
+      if (!book || damaged.has(path)) throw problem("Io", { path, reason: "The file is not there." });
       current = path;
       settings = { ...settings, recent_books: [path, ...settings.recent_books.filter((p) => p !== path)] };
       const missing = book.photos
@@ -170,6 +175,7 @@ export function createFakeApi(): FakeApi {
     bookClose: vi.fn(async () => {
       current = null;
     }),
+    bookCurrent: vi.fn(async () => current),
     bookSaveDoc: vi.fn(async (docJson: string) => {
       stored().docJson = docJson;
     }),
@@ -239,6 +245,7 @@ export function createFakeApi(): FakeApi {
 
   const control: FakeControls = {
     reset: () => {},
+    corrupt: (path) => void damaged.add(path),
     queuePaste: (result) => void pastes.push(result),
     queuePickPhotos: (paths) => void photoPicks.push(paths),
     queuePickBook: (path) => void bookPicks.push(path),
@@ -264,6 +271,7 @@ export function createFakeApi(): FakeApi {
     settings = freshSettings();
     disk.clear();
     gone.clear();
+    damaged.clear();
     current = null;
     counter = 0;
     pastes.length = 0;

@@ -215,6 +215,29 @@ pub fn read_info(path: &Path) -> PhotoInfo {
     info_of(path, &read_head(path))
 }
 
+/// `read_info`, or none when the file cannot be read at all (gone or
+/// locked), so the caller can keep what it knew instead of an empty answer.
+pub fn try_read_info(path: &Path) -> Option<PhotoInfo> {
+    let sidecar = sidecar_of(path);
+    if sidecar.is_file() {
+        return Some(info_from(
+            &read_head_of(&sidecar, crate::xmp::MAX_PACKET as u64 + 1).ok()?,
+        ));
+    }
+    let head = read_head_of(path, HEAD).ok()?;
+    Some(info_of(path, &head))
+}
+
+/// The first `limit` bytes of a file, or why it could not be opened.
+fn read_head_of(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)?
+        .take(limit)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 fn sidecar_of(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_os_string();
     name.push(".xmp");

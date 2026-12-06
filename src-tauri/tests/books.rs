@@ -8,7 +8,8 @@ use tidings_core::bookfile::BookFile;
 use tidings_core::fixtures::write_test_photos;
 use tidings_core::import::{PhotoSource, read_photo};
 use tidings_lib::books::{
-    add_pasted_png, add_photos, add_photos_with, close_book, new_book, open_book, read_info_again,
+    add_pasted_png, add_photos, add_photos_with, book_current, close_book, new_book, open_book,
+    read_info_again,
 };
 use tidings_lib::state::AppState;
 
@@ -320,4 +321,55 @@ fn a_pasted_picture_and_its_photo_are_written_together_or_not_at_all() {
     };
     assert!(file.add_pasted_photo(b"png2", &record).is_err());
     assert!(file.pasted("blob-2").is_err());
+}
+
+#[test]
+fn a_replaced_books_stale_journal_is_removed_with_it() {
+    let rig = Rig::new();
+    let old = rig.book("old.tidings");
+    new_book(&rig.state, &rig.data(), &old, "{}").unwrap();
+    close_book(&rig.state);
+    let journal = rig.dir.path().join("old.tidings-journal");
+    fs::write(&journal, b"left by a crash").unwrap();
+    new_book(&rig.state, &rig.data(), &old, r#"{"new":true}"#).unwrap();
+    assert!(!journal.exists());
+    close_book(&rig.state);
+    assert_eq!(
+        open_book(&rig.state, &rig.data(), &old).unwrap().doc_json,
+        r#"{"new":true}"#
+    );
+}
+
+#[test]
+fn replacing_a_book_never_touches_a_file_the_person_named_dot_new() {
+    let rig = Rig::new();
+    let old = rig.book("old.tidings");
+    new_book(&rig.state, &rig.data(), &old, "{}").unwrap();
+    close_book(&rig.state);
+    let theirs = rig.dir.path().join("old.tidings.new");
+    fs::write(&theirs, b"my own notes").unwrap();
+    new_book(&rig.state, &rig.data(), &old, "{}").unwrap();
+    assert_eq!(fs::read(&theirs).unwrap(), b"my own notes");
+}
+
+#[test]
+fn the_current_book_is_known_after_a_failed_open_of_another() {
+    let rig = Rig::new();
+    assert_eq!(book_current(&rig.state), None);
+    rig.start();
+    let here = book_current(&rig.state).unwrap();
+    assert!(here.to_lowercase().ends_with("b.tidings"));
+    assert!(open_book(&rig.state, &rig.data(), &rig.book("nothing.tidings")).is_err());
+    assert_eq!(book_current(&rig.state), Some(here));
+    close_book(&rig.state);
+    assert_eq!(book_current(&rig.state), None);
+}
+
+#[test]
+fn a_file_that_cannot_be_read_gives_no_info_rather_than_empty_info() {
+    let rig = Rig::new();
+    let gone = rig.dir.path().join("gone.jpg");
+    assert!(tidings_core::import::try_read_info(&gone).is_none());
+    let there = rig.photos(1).remove(0);
+    assert!(tidings_core::import::try_read_info(&there).is_some());
 }

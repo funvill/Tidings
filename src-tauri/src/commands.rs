@@ -309,10 +309,22 @@ pub async fn book_open(app: AppHandle, path: String) -> Result<OpenedBook, Probl
     .await
 }
 
-/// Closes the open book.
+/// Closes the open book, off the main thread (closing a file can wait).
 #[tauri::command]
-pub fn book_close(state: State<'_, AppState>) {
-    books::close_book(&state);
+pub async fn book_close(app: AppHandle) {
+    let _ = blocking(app, |state| {
+        books::close_book(state);
+        Ok(())
+    })
+    .await;
+}
+
+/// The path of the open book, or none. After any failed `book_open` or
+/// `book_new` the page asks this, because a failed reopen of the open book
+/// itself leaves none open while a failed open of another leaves the old one.
+#[tauri::command]
+pub fn book_current(state: State<'_, AppState>) -> Option<String> {
+    books::book_current(&state)
 }
 
 /// Saves the book's document.
@@ -385,13 +397,10 @@ fn start_folder() -> Option<PathBuf> {
 
 /// Remembers the folder of `picked` for the next dialog.
 fn remember_folder(picked: &Path) {
-    let Some(folder) = picked.parent() else {
-        return;
-    };
-    let mut settings = tidings_core::appdata::load_settings();
-    settings.last_folder = Some(folder.display().to_string());
-    // Not being able to remember a folder is not worth a message.
-    let _ = tidings_core::appdata::save_settings(&settings);
+    if let Some(folder) = picked.parent() {
+        // Not being able to remember a folder is not worth a message.
+        let _ = tidings_core::appdata::set_last_folder(&folder.display().to_string());
+    }
 }
 
 /// Asks for photos. Empty when the person closes the dialog.

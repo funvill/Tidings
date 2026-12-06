@@ -70,19 +70,21 @@ export async function createBook(path: string, title: string, paper: Paper): Pro
 }
 
 /**
- * After an open failed: the shell may have closed the open book first. A
- * save of the book on screen finds out; if none is open, go to the start.
+ * After an open failed: a failed reopen of the open book itself leaves none
+ * open in the shell, a failed open of another leaves the old one. Ask which;
+ * if none, go to the start.
  */
 async function checkStillOpen(): Promise<void> {
-  const { book, path } = useBook.getState();
-  if (book === null || path === null) return;
+  if (useBook.getState().book === null) return;
+  let current: string | null;
   try {
-    await save(path, JSON.stringify(book));
-  } catch (error) {
-    if ((error as Problem | null)?.kind === "NoBookOpen") {
-      shellPath = null;
-      useBook.getState().close();
-    }
+    current = await api.bookCurrent();
+  } catch {
+    return;
+  }
+  if (current === null) {
+    shellPath = null;
+    useBook.getState().close();
   }
 }
 

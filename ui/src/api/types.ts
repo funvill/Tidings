@@ -48,6 +48,8 @@ export interface BookApi {
   /** Opens a book, closing any open one. `missing` lists photos whose file is gone. */
   bookOpen(path: string): Promise<OpenedBook>;
   bookClose(): Promise<void>;
+  /** The open book's path, or null. Ask after any failed bookOpen or bookNew: a failed reopen of the open book itself leaves none open, a failed open of another leaves the old one. */
+  bookCurrent(): Promise<string | null>;
   bookSaveDoc(docJson: string): Promise<void>;
   /** Writes a copy of the open book; never over an existing file. */
   bookSaveCopy(to: string): Promise<void>;

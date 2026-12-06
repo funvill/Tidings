@@ -10,7 +10,7 @@ use tidings_core::appdata::note_recent_in;
 use tidings_core::bookfile::BookFile;
 use tidings_core::error::BookError;
 use tidings_core::import::{
-    PhotoInfo, PhotoRecord, PhotoSource, Refused, expand, read_info, read_photo, same_file,
+    PhotoInfo, PhotoRecord, PhotoSource, Refused, expand, read_photo, same_file, try_read_info,
 };
 
 use crate::state::{AppState, OpenBook};
@@ -46,18 +46,51 @@ fn is_open_book(state: &AppState, path: &Path) -> bool {
         .is_some_and(|b| same_file(&b.path.to_string_lossy(), &wanted.to_string_lossy()))
 }
 
+/// A name beside `path` that nothing is using, for a book being built.
+fn unused_sibling(path: &Path) -> PathBuf {
+    loop {
+        let mut name = path.as_os_str().to_owned();
+        name.push(format!(
+            ".{}.new",
+            &uuid::Uuid::new_v4().simple().to_string()[..8]
+        ));
+        let candidate = PathBuf::from(name);
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+}
+
+/// `path` with `suffix` added to its name, such as SQLite's `-journal`.
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
 /// Makes the book at `path`, replacing a file that is there (the person has
-/// been asked): it is built beside the name and renamed over it.
+/// been asked). The new book is built and checked under a name of its own,
+/// so a failure leaves the old file as it was; it is then renamed over the
+/// old one. Only the file this makes is ever removed.
 fn create_replacing(path: &Path, doc_json: &str) -> Result<BookFile, Problem> {
     if !path.exists() {
         return Ok(BookFile::create(path, doc_json)?);
     }
-    let mut name = path.as_os_str().to_owned();
-    name.push(".new");
-    let temp = PathBuf::from(name);
-    let _ = std::fs::remove_file(&temp);
-    // Built and closed first: an open file cannot be renamed on Windows.
-    drop(BookFile::create(&temp, doc_json)?);
+    let temp = unused_sibling(path);
+    let built = (|| {
+        // Built, closed, and opened again to be sure: an open file cannot be
+        // renamed on Windows, and the old one is not touched until this is good.
+        drop(BookFile::create(&temp, doc_json)?);
+        let check = BookFile::open(&temp)?;
+        check.doc()?;
+        Ok::<(), BookError>(())
+    })();
+    if let Err(e) = built {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e.into());
+    }
+    // A journal left by the old book would be applied to the new file.
+    let _ = std::fs::remove_file(with_suffix(path, "-journal"));
     if let Err(e) = std::fs::rename(&temp, path) {
         let _ = std::fs::remove_file(&temp);
         return Err(Problem::from(BookError::Io {
@@ -86,20 +119,23 @@ pub fn new_book(
     let file = create_replacing(path, doc_json)?;
     let path = normalised(path);
     note_recent_in(data_dir, &path.to_string_lossy());
-    *state.lock() = Some(OpenBook {
+    let old = state.lock().replace(OpenBook {
         file,
         path,
         photos: Default::default(),
     });
+    drop(old); // closed with the book unlocked
     Ok(())
 }
 
 /// Opens a book. The open book stays open if this one cannot be opened; only
-/// when it is the same file is it closed first (it would be busy otherwise).
+/// when it is the same file is it closed first (it would be busy otherwise),
+/// and then a failure leaves no book open. After any `Err` the page should
+/// ask `book_current` which it is.
 /// Photos whose file is gone are listed in `missing`.
 pub fn open_book(state: &AppState, data_dir: &Path, path: &Path) -> Result<OpenedBook, Problem> {
     if is_open_book(state, path) {
-        drop(state.lock().take());
+        close_book(state);
     }
     let file = BookFile::open(path)?;
     let doc_json = file.doc()?;
@@ -124,9 +160,19 @@ pub fn open_book(state: &AppState, data_dir: &Path, path: &Path) -> Result<Opene
     })
 }
 
+/// The path of the open book, or none.
+pub fn book_current(state: &AppState) -> Option<String> {
+    state
+        .lock()
+        .as_ref()
+        .map(|b| b.path.to_string_lossy().into_owned())
+}
+
 /// Closes the open book, if any.
 pub fn close_book(state: &AppState) {
-    drop(state.lock().take());
+    // Taken out and the guard released before the file is closed.
+    let old = state.lock().take();
+    drop(old);
 }
 
 /// Saves the book's document.
@@ -301,7 +347,7 @@ pub fn read_info_again(state: &AppState, ids: &[String]) -> Result<Vec<PhotoReco
     // Reading files, with the book unlocked.
     let fresh: Vec<(String, Option<PhotoInfo>)> = wanted
         .into_iter()
-        .map(|(id, file)| (id, file.map(|f| read_info(Path::new(&f)))))
+        .map(|(id, file)| (id, file.and_then(|f| try_read_info(Path::new(&f)))))
         .collect();
     let mut guard = state.lock();
     let book = guard.as_mut().ok_or_else(Problem::no_book)?;

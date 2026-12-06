@@ -75,6 +75,7 @@ pub fn run() {
             commands::book_new,
             commands::book_open,
             commands::book_close,
+            commands::book_current,
             commands::book_save_doc,
             commands::book_save_copy,
             commands::photos_add,
