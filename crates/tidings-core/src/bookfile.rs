@@ -16,6 +16,9 @@ pub struct BookFile {
     path: String,
 }
 
+/// How long to wait for another program to let go of a book.
+const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+
 const SCHEMA: &str = "
 CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE doc(id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL);
@@ -40,27 +43,70 @@ fn map_err(path: &str, e: rusqlite::Error) -> BookError {
     }
 }
 
+/// An error that means "this file is not a Tidings book": not a database at
+/// all, or a database without the book's tables.
+fn means_not_a_book(e: &rusqlite::Error) -> bool {
+    match e {
+        rusqlite::Error::SqliteFailure(f, msg) => {
+            f.code == rusqlite::ErrorCode::NotADatabase
+                || msg.as_deref().is_some_and(|m| {
+                    m.starts_with("no such table") || m.starts_with("no such column")
+                })
+        }
+        _ => false,
+    }
+}
+
+/// `<to>.part`, the file a write is made in before it is renamed into place.
+fn part_of(to: &Path) -> std::path::PathBuf {
+    let mut s = to.as_os_str().to_owned();
+    s.push(".part");
+    s.into()
+}
+
+fn already_there(to: &Path) -> BookError {
+    BookError::Io {
+        path: name(to),
+        reason: "the file already exists".into(),
+    }
+}
+
+/// Moves a finished `.part` file to its name. Never replaces an existing file.
+fn finish(part: &Path, to: &Path) -> Result<(), BookError> {
+    let done = if to.exists() {
+        Err(already_there(to))
+    } else {
+        std::fs::rename(part, to).map_err(|e| BookError::Io {
+            path: name(to),
+            reason: e.to_string(),
+        })
+    };
+    if done.is_err() {
+        let _ = std::fs::remove_file(part);
+    }
+    done
+}
+
 impl BookFile {
     fn err(&self, e: rusqlite::Error) -> BookError {
         map_err(&self.path, e)
     }
 
     /// Makes a new book file holding `doc_json`. An existing file is never
-    /// overwritten.
+    /// overwritten. The file is built beside its name and renamed into place,
+    /// so a crash leaves no half-made book.
     pub fn create(path: &Path, doc_json: &str) -> Result<BookFile, BookError> {
-        let p = name(path);
         if path.exists() {
-            return Err(BookError::Io {
-                path: p,
-                reason: "the file already exists".into(),
-            });
+            return Err(already_there(path));
         }
-        let mut conn = Connection::open_with_flags(
-            path,
-            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
-        )
-        .map_err(|e| map_err(&p, e))?;
+        let part = part_of(path);
+        let _ = std::fs::remove_file(&part);
+        let p = name(path);
         let made = (|| {
+            let mut conn = Connection::open_with_flags(
+                &part,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE,
+            )?;
             let tx = conn.transaction()?;
             tx.execute_batch(SCHEMA)?;
             tx.execute(
@@ -71,15 +117,18 @@ impl BookFile {
             tx.commit()
         })();
         if let Err(e) = made {
-            drop(conn);
-            let _ = std::fs::remove_file(path);
+            let _ = std::fs::remove_file(&part);
             return Err(map_err(&p, e));
         }
-        Ok(BookFile { conn, path: p })
+        finish(&part, path)?;
+        BookFile::open(path)
     }
 
     /// Opens an existing book. A file that is not a Tidings book, or is from a
-    /// newer Tidings, is refused without being written to.
+    /// newer Tidings, is refused without being written to: it is checked on a
+    /// read-only connection (which creates no `-wal` or `-shm` file and
+    /// recovers nothing) and only then opened for writing. The open book holds
+    /// the file's lock, so a second Tidings gets `Busy`.
     pub fn open(path: &Path) -> Result<BookFile, BookError> {
         let p = name(path);
         if let Err(e) = std::fs::metadata(path) {
@@ -89,42 +138,56 @@ impl BookFile {
             });
         }
         let not_a_book = || BookError::NotABook { path: p.clone() };
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|e| map_err(&p, e))?;
-        let meta = |key: &str| -> Result<Option<String>, BookError> {
-            use rusqlite::ErrorCode::{DatabaseBusy, DatabaseLocked};
-            match conn
-                .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
-                .optional()
-            {
-                Ok(v) => Ok(v),
-                Err(rusqlite::Error::SqliteFailure(f, _))
-                    if !matches!(f.code, DatabaseBusy | DatabaseLocked) =>
-                {
-                    // Not a database, or one without a meta table.
-                    Err(not_a_book())
-                }
-                Err(e) => Err(map_err(&p, e)),
+        let probe_err = |e: rusqlite::Error| {
+            if means_not_a_book(&e) {
+                not_a_book()
+            } else {
+                map_err(&p, e)
             }
         };
-        if meta("app")?.as_deref() != Some("tidings") {
-            return Err(not_a_book());
+        {
+            let probe = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(&probe_err)?;
+            let _ = probe.busy_timeout(LOCK_WAIT);
+            let meta = |key: &str| -> Result<Option<String>, BookError> {
+                probe
+                    .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+                    .optional()
+                    .map_err(&probe_err)
+            };
+            if meta("app")?.as_deref() != Some("tidings") {
+                return Err(not_a_book());
+            }
+            let found: u32 = meta("format")?
+                .and_then(|v| v.parse().ok())
+                .ok_or_else(not_a_book)?;
+            if found > BOOK_FORMAT {
+                return Err(BookError::NewerFormat {
+                    path: p,
+                    found,
+                    supported: BOOK_FORMAT,
+                });
+            }
+            // The tables must be there; a damaged book is reported, not guessed at.
+            for table in ["doc", "photos", "pasted"] {
+                probe
+                    .prepare(&format!("SELECT 1 FROM {table} LIMIT 1"))
+                    .map_err(&probe_err)?;
+            }
         }
-        let found: u32 = meta("format")?
-            .and_then(|v| v.parse().ok())
-            .ok_or_else(not_a_book)?;
-        if found > BOOK_FORMAT {
-            return Err(BookError::NewerFormat {
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .map_err(|e| map_err(&p, e))?;
+        let _ = conn.busy_timeout(LOCK_WAIT);
+        if conn.is_readonly(rusqlite::MAIN_DB).unwrap_or(false) {
+            return Err(BookError::Io {
                 path: p,
-                found,
-                supported: BOOK_FORMAT,
+                reason: "the file is read-only, so changes could not be saved".into(),
             });
         }
-        // The tables must be there; a damaged book is reported, not guessed at.
-        for table in ["doc", "photos", "pasted"] {
-            conn.prepare(&format!("SELECT 1 FROM {table} LIMIT 1"))
-                .map_err(|_| not_a_book())?;
-        }
+        // Keep the lock once taken, so another Tidings cannot write to it.
+        conn.pragma_update(None, "locking_mode", "EXCLUSIVE")
+            .and_then(|()| conn.execute_batch("BEGIN EXCLUSIVE; COMMIT;"))
+            .map_err(|e| map_err(&p, e))?;
         Ok(BookFile { conn, path: p })
     }
 
@@ -201,17 +264,24 @@ impl BookFile {
     /// Replaces one photo's record, keeping its place in the order.
     pub fn update_photo(&mut self, photo: &PhotoRecord) -> Result<(), BookError> {
         let json = self.json(photo)?;
-        self.conn
+        let n = self
+            .conn
             .execute(
                 "UPDATE photos SET path = ?2, json = ?3 WHERE id = ?1",
                 rusqlite::params![photo.id, photo.path(), json],
             )
-            .map(|_| ())
-            .map_err(|e| self.err(e))
+            .map_err(|e| self.err(e))?;
+        if n == 0 {
+            return Err(BookError::Io {
+                path: self.path.clone(),
+                reason: format!("the book has no photo {}", photo.id),
+            });
+        }
+        Ok(())
     }
 
-    /// Removes those photos. Pasted pictures stay in the file until it is saved
-    /// as a copy, so an undone removal loses nothing.
+    /// Removes those photos. Pasted pictures stay in the file (and in copies of
+    /// it), so an undone removal loses nothing.
     pub fn remove_photos(&mut self, ids: &[String]) -> Result<(), BookError> {
         let run = |conn: &mut Connection| -> rusqlite::Result<()> {
             let tx = conn.transaction()?;
@@ -242,22 +312,27 @@ impl BookFile {
     pub fn pasted(&self, id: &str) -> Result<Vec<u8>, BookError> {
         self.conn
             .query_row("SELECT png FROM pasted WHERE id = ?1", [id], |r| r.get(0))
-            .map_err(|e| self.err(e))
+            .optional()
+            .map_err(|e| self.err(e))?
+            .ok_or_else(|| BookError::Io {
+                path: self.path.clone(),
+                reason: format!("the book has no pasted picture {id}"),
+            })
     }
 
     /// Writes a complete copy of the book to a new file. An existing file is
-    /// never overwritten.
+    /// never overwritten, and a failed copy leaves nothing behind.
     pub fn save_copy(&self, to: &Path) -> Result<(), BookError> {
         if to.exists() {
-            return Err(BookError::Io {
-                path: name(to),
-                reason: "the file already exists".into(),
-            });
+            return Err(already_there(to));
         }
-        self.conn
-            .execute("VACUUM INTO ?1", [name(to)])
-            .map(|_| ())
-            .map_err(|e| map_err(&name(to), e))
+        let part = part_of(to);
+        let _ = std::fs::remove_file(&part);
+        if let Err(e) = self.conn.execute("VACUUM INTO ?1", [name(&part)]) {
+            let _ = std::fs::remove_file(&part);
+            return Err(map_err(&name(to), e));
+        }
+        finish(&part, to)
     }
 }
 
@@ -465,5 +540,120 @@ mod tests {
         assert!(matches!(b.save_copy(&to), Err(BookError::Io { .. })));
         assert_eq!(fs::read(&to).unwrap(), b"keep me");
         assert!(p.exists());
+    }
+
+    /// A WAL-mode database left "hot": its rows are only in the -wal file, as
+    /// after a crash. Returns the folder's files and their bytes.
+    fn foreign_wal_db(p: &Path, app: &str, format: &str) {
+        let src = tempfile::tempdir().unwrap();
+        let sp = src.path().join("x.tidings");
+        let c = rusqlite::Connection::open(&sp).unwrap();
+        c.pragma_update(None, "journal_mode", "WAL").unwrap();
+        c.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+        c.execute_batch("CREATE TABLE meta(key TEXT, value TEXT);")
+            .unwrap();
+        c.execute(
+            "INSERT INTO meta VALUES('app', ?1), ('format', ?2)",
+            [app, format],
+        )
+        .unwrap();
+        // Copy while the connection is still open, so the -wal holds the rows.
+        for ext in ["", "-wal", "-shm"] {
+            let from = format!("{}{ext}", sp.display());
+            let to = format!("{}{ext}", p.display());
+            if Path::new(&from).exists() {
+                fs::copy(from, to).unwrap();
+            }
+        }
+        drop(c);
+    }
+
+    fn files_in(d: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_foreign_wal_database_is_left_exactly_alone() {
+        for (app, format) in [("owlbum", "1"), ("tidings", "9")] {
+            let d = tempfile::tempdir().unwrap();
+            let p = d.path().join("x.tidings");
+            foreign_wal_db(&p, app, format);
+            let listing = files_in(d.path());
+            let bytes = |d: &Path| -> Vec<Vec<u8>> {
+                // The -shm file is only a shared-memory index that any reader
+                // rewrites; the database and its -wal must not change.
+                files_in(d)
+                    .iter()
+                    .filter(|f| !f.ends_with("-shm"))
+                    .map(|f| fs::read(d.join(f)).unwrap())
+                    .collect()
+            };
+            let before = bytes(d.path());
+            assert!(BookFile::open(&p).is_err());
+            assert_eq!(files_in(d.path()), listing, "files changed for {app}");
+            assert_eq!(bytes(d.path()), before, "bytes changed for {app}");
+        }
+    }
+
+    #[test]
+    fn a_read_only_book_is_reported_when_opened() {
+        let d = tempfile::tempdir().unwrap();
+        let (p, b) = new_book(d.path());
+        drop(b);
+        let mut perm = fs::metadata(&p).unwrap().permissions();
+        perm.set_readonly(true);
+        fs::set_permissions(&p, perm.clone()).unwrap();
+        let r = BookFile::open(&p);
+        #[allow(clippy::permissions_set_readonly_false)]
+        perm.set_readonly(false);
+        fs::set_permissions(&p, perm).unwrap();
+        match r {
+            Err(BookError::Io { reason, .. }) => assert!(reason.contains("read-only"), "{reason}"),
+            Err(e) => panic!("wrong error {e:?}"),
+            Ok(_) => panic!("opened a read-only book"),
+        }
+    }
+
+    #[test]
+    fn a_book_open_in_one_place_is_busy_in_another() {
+        let d = tempfile::tempdir().unwrap();
+        let (p, first) = new_book(d.path());
+        assert!(matches!(BookFile::open(&p), Err(BookError::Busy { .. })));
+        drop(first);
+        assert!(BookFile::open(&p).is_ok());
+    }
+
+    #[test]
+    fn unknown_ids_give_plain_errors() {
+        let d = tempfile::tempdir().unwrap();
+        let (_p, mut b) = new_book(d.path());
+        match b.update_photo(&photo("ghost", "/g")) {
+            Err(BookError::Io { reason, .. }) => assert!(reason.contains("ghost"), "{reason}"),
+            other => panic!("{other:?}"),
+        }
+        match b.pasted("ghost") {
+            Err(BookError::Io { reason, .. }) => {
+                assert!(reason.contains("no pasted picture"), "{reason}")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn create_and_save_copy_leave_no_part_files() {
+        let d = tempfile::tempdir().unwrap();
+        let (_p, b) = new_book(d.path());
+        b.save_copy(&d.path().join("c.tidings")).unwrap();
+        assert_eq!(files_in(d.path()), ["c.tidings", "x.tidings"]);
+        // A failed copy leaves nothing behind either.
+        let bad = d.path().join("no-such-folder").join("c.tidings");
+        assert!(b.save_copy(&bad).is_err());
+        assert!(!d.path().join("no-such-folder").exists());
+        assert_eq!(files_in(d.path()), ["c.tidings", "x.tidings"]);
     }
 }

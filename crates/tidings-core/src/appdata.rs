@@ -7,6 +7,7 @@ use ts_rs::TS;
 
 /// What the program remembers between runs.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+#[serde(default)]
 pub struct Settings {
     pub theme: String,
     pub recent_books: Vec<String>,
@@ -52,7 +53,8 @@ fn data_dir_from(
     }
     match set(home) {
         Some(h) => h.join(".local").join("share").join("tidings"),
-        None => PathBuf::from("TidingsData"),
+        // Never a folder relative to wherever the program was started.
+        None => std::env::temp_dir().join("TidingsData"),
     }
 }
 
@@ -68,16 +70,35 @@ fn load_settings_in(dir: &Path) -> Settings {
 }
 
 fn save_settings_in(dir: &Path, s: &Settings) -> std::io::Result<()> {
+    use std::io::Write;
     std::fs::create_dir_all(dir)?;
+    let file = settings_file(dir);
+    // A file that exists but cannot be read as settings is kept as
+    // settings.json.bad before it is replaced.
+    if let Ok(text) = std::fs::read_to_string(&file)
+        && serde_json::from_str::<Settings>(&text).is_err()
+    {
+        std::fs::write(dir.join("settings.json.bad"), text)?;
+    }
     let part = dir.join("settings.json.part");
     let text = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
-    std::fs::write(&part, text)?;
-    std::fs::rename(&part, settings_file(dir)).inspect_err(|_| {
+    let written = (|| {
+        let mut f = std::fs::File::create(&part)?;
+        f.write_all(text.as_bytes())?;
+        f.sync_all()?;
+        std::fs::rename(&part, &file)
+    })();
+    if written.is_err() {
         let _ = std::fs::remove_file(&part);
-    })
+    }
+    written
 }
 
+/// One read-modify-write of the settings at a time.
+static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn note_recent_in(dir: &Path, path: &str) {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = load_settings_in(dir);
     s.recent_books.retain(|p| p != path);
     s.recent_books.insert(0, path.to_string());
@@ -94,6 +115,7 @@ pub fn load_settings() -> Settings {
 
 /// Writes `settings.json.part` then renames it over `settings.json`.
 pub fn save_settings(s: &Settings) -> std::io::Result<()> {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     save_settings_in(&data_dir(), s)
 }
 
@@ -166,5 +188,40 @@ mod tests {
             data_dir_from(Some("X:/override".into()), None, None),
             PathBuf::from("X:/override")
         );
+    }
+
+    #[test]
+    fn a_corrupt_file_is_kept_as_bad_before_it_is_overwritten() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("settings.json"), "{ not json").unwrap();
+        note_recent_in(d.path(), "a");
+        assert_eq!(
+            fs::read_to_string(d.path().join("settings.json.bad")).unwrap(),
+            "{ not json"
+        );
+        assert_eq!(load_settings_in(d.path()).recent_books, ["a"]);
+    }
+
+    #[test]
+    fn a_good_file_makes_no_bad_copy() {
+        let d = tempfile::tempdir().unwrap();
+        note_recent_in(d.path(), "a");
+        note_recent_in(d.path(), "b");
+        assert!(!d.path().join("settings.json.bad").exists());
+    }
+
+    #[test]
+    fn a_file_missing_later_fields_still_loads() {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
+        let s = load_settings_in(d.path());
+        assert_eq!(s.theme, "dark");
+        assert!(s.recent_books.is_empty());
+    }
+
+    #[test]
+    fn with_no_known_folder_the_temp_dir_is_used_not_a_relative_one() {
+        let p = data_dir_from(None, None, None);
+        assert!(p.is_absolute(), "{p:?}");
     }
 }
