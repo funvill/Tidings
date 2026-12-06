@@ -1,0 +1,34 @@
+[workspace]
+resolver = "3"
+members = ["crates/tidings-core", "src-tauri"]
+default-members = ["crates/tidings-core", "src-tauri"]
+
+[workspace.package]
+# The one source of the program's version.
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/funvill/Tidings"
+authors = ["Tidings contributors"]
+
+# Shared dependency versions. A crate names a dependency with
+# `name.workspace = true` so the version is chosen in one place.
+[workspace.dependencies]
+tidings-core = { path = "crates/tidings-core" }
+tauri = "2"
+tauri-build = "2"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.dev]
+# Smaller debug info keeps the target directory small.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
