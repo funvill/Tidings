@@ -11,7 +11,7 @@ use crate::api::{AddResult, FilesDropped, FindResult, OpenRequest, OpenedBook, P
 use crate::appdata::Settings;
 use crate::error::{ExportProblem, ExportProgress};
 use crate::import::PhotoRecord;
-use crate::print::PrintJob;
+use crate::print::{FontCoverage, PrintJob};
 
 /// The ts-rs settings. 64-bit integers are plain numbers.
 fn config() -> Config {
@@ -55,6 +55,7 @@ pub fn render() -> BTreeMap<String, String> {
     c.visit::<ExportProgress>();
     c.visit::<PhotoRecord>();
     c.visit::<Settings>();
+    c.visit::<FontCoverage>();
     c.visit::<Problem>();
     c.visit::<OpenedBook>();
     c.visit::<AddResult>();

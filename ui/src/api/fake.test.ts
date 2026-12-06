@@ -142,3 +142,18 @@ describe("the fake's new book without overwrite", () => {
     expect(f.control.readBook("old.tidings")?.docJson).toBe('{"old":1}');
   });
 });
+
+describe("the fake's saved layouts", () => {
+  it("saves, lists in id order, replaces and deletes; refuses an unsafe id", async () => {
+    const f = createFakeApi();
+    await f.layoutsSave("b", '{"id":"b"}');
+    await f.layoutsSave("a", '{"id":"a"}');
+    expect(await f.layoutsList()).toEqual(['{"id":"a"}', '{"id":"b"}']);
+    await f.layoutsSave("a", '{"id":"a","v":2}');
+    await f.layoutsDelete("b");
+    await f.layoutsDelete("b");
+    expect(await f.layoutsList()).toEqual(['{"id":"a","v":2}']);
+    await expect(f.layoutsSave("../x", "{}")).rejects.toMatchObject({ kind: "Other" });
+    await expect(f.layoutsDelete("a/b")).rejects.toMatchObject({ kind: "Other" });
+  });
+});

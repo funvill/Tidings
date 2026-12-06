@@ -4,8 +4,21 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
 use super::model::{Align, FontKey};
 use crate::error::PrintError;
+
+/// The characters one font family can draw, as inclusive code point ranges,
+/// so the page can warn about text the book cannot print.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
+pub struct FontCoverage {
+    /// The family as the print list names it, such as `Source Serif 4`.
+    pub family: String,
+    /// Sorted, non-overlapping `(first, last)` code points, both included.
+    pub ranges: Vec<(u32, u32)>,
+}
 
 /// The book's fonts, read from static `.ttf` files.
 ///
@@ -89,6 +102,27 @@ impl FontSet {
         Ok(FontSet { fonts })
     }
 
+    /// The characters each family can draw, by the family name inside the
+    /// font file, in name order. The Regular file is read; Bold covers the
+    /// same characters.
+    pub fn coverage(&self) -> Vec<FontCoverage> {
+        let mut out: Vec<FontCoverage> = self
+            .fonts
+            .iter()
+            .filter(|((_, bold), _)| !bold)
+            .filter_map(|((stem, _), data)| {
+                let face = rustybuzz::ttf_parser::Face::parse(data, 0).ok()?;
+                let family = family_name(&face).unwrap_or_else(|| stem.clone());
+                Some(FontCoverage {
+                    family,
+                    ranges: code_point_ranges(&face),
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.family.cmp(&b.family));
+        out
+    }
+
     /// The raw font file, for embedding in the PDF.
     pub fn font_data(&self, font: &FontKey) -> Result<&[u8], PrintError> {
         self.fonts
@@ -160,6 +194,42 @@ impl FontSet {
             text,
         })
     }
+}
+
+/// The family name inside the font file (typographic family, else family).
+fn family_name(face: &rustybuzz::ttf_parser::Face) -> Option<String> {
+    use rustybuzz::ttf_parser::name_id;
+    [name_id::TYPOGRAPHIC_FAMILY, name_id::FAMILY]
+        .into_iter()
+        .find_map(|id| {
+            face.names()
+                .into_iter()
+                .filter(|n| n.name_id == id)
+                .find_map(|n| n.to_string())
+        })
+}
+
+/// Every code point the font's Unicode character maps cover, as sorted,
+/// merged inclusive ranges.
+fn code_point_ranges(face: &rustybuzz::ttf_parser::Face) -> Vec<(u32, u32)> {
+    let mut points = std::collections::BTreeSet::new();
+    if let Some(cmap) = face.tables().cmap {
+        for sub in cmap.subtables.into_iter().filter(|s| s.is_unicode()) {
+            sub.codepoints(|cp| {
+                if sub.glyph_index(cp).is_some() {
+                    points.insert(cp);
+                }
+            });
+        }
+    }
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for cp in points {
+        match ranges.last_mut() {
+            Some(last) if last.1 + 1 == cp => last.1 = cp,
+            _ => ranges.push((cp, cp)),
+        }
+    }
+    ranges
 }
 
 /// The text each glyph stands for, for `ToUnicode`. `glyphs` is each glyph's
@@ -250,6 +320,112 @@ mod tests {
 
     fn fonts() -> FontSet {
         FontSet::load(&fonts_dir()).unwrap()
+    }
+
+    fn serif(bold: bool) -> FontKey {
+        FontKey {
+            family: "Source Serif 4".into(),
+            bold,
+        }
+    }
+
+    fn caveat(bold: bool) -> FontKey {
+        FontKey {
+            family: "Caveat".into(),
+            bold,
+        }
+    }
+
+    #[test]
+    fn every_book_family_and_weight_shapes_a_line() {
+        let f = fonts();
+        for (name, make) in [
+            ("Inter", inter as fn(bool) -> FontKey),
+            ("Source Serif 4", serif),
+            ("Caveat", caveat),
+        ] {
+            let r = f
+                .shape_line(&make(false), "Hamburgefonstiv 1999", 24.0)
+                .unwrap();
+            let b = f
+                .shape_line(&make(true), "Hamburgefonstiv 1999", 24.0)
+                .unwrap();
+            assert!(
+                r.glyphs.len() >= 18 && r.glyphs.iter().all(|g| g.id != 0),
+                "{name}"
+            );
+            assert!(r.width > 100.0 && r.width < 400.0, "{name} {}", r.width);
+            assert!(b.glyphs.iter().all(|g| g.id != 0), "{name} bold");
+            assert!(
+                b.width > r.width,
+                "{name}: bold {} regular {}",
+                b.width,
+                r.width
+            );
+            // Different fonts, not one file loaded twice.
+            assert!(f.font_data(&make(false)).unwrap() != f.font_data(&make(true)).unwrap());
+        }
+        let w = |k: &FontKey| f.shape_line(k, "Japan", 24.0).unwrap().width;
+        assert!(w(&inter(false)) != w(&serif(false)) && w(&serif(false)) != w(&caveat(false)));
+    }
+
+    #[test]
+    fn the_family_names_are_the_ones_in_the_print_list() {
+        // The family string is matched with its spaces taken out, so the
+        // page's "Source Serif 4" finds SourceSerif4-Regular.ttf.
+        let f = fonts();
+        assert!(f.font_data(&serif(false)).is_ok());
+        let squeezed = FontKey {
+            family: "SourceSerif4".into(),
+            bold: true,
+        };
+        assert!(f.font_data(&squeezed).is_ok());
+    }
+
+    #[test]
+    fn coverage_lists_each_family_by_its_name() {
+        let c = fonts().coverage();
+        let names: Vec<&str> = c.iter().map(|c| c.family.as_str()).collect();
+        assert_eq!(names, ["Caveat", "Inter", "Source Serif 4"]);
+    }
+
+    fn covers(c: &FontCoverage, ch: char) -> bool {
+        c.ranges
+            .iter()
+            .any(|&(a, b)| a <= ch as u32 && ch as u32 <= b)
+    }
+
+    #[test]
+    fn coverage_has_latin_and_not_emoji() {
+        for c in fonts().coverage() {
+            for ch in ['A', 'z', '0', '\u{e9}', '\u{fc}', '\u{2019}'] {
+                assert!(covers(&c, ch), "{} lacks {ch:?}", c.family);
+            }
+            for ch in ['\u{1f600}', '\u{4f60}'] {
+                assert!(!covers(&c, ch), "{} has {ch:?}", c.family);
+            }
+            assert!(
+                c.ranges.windows(2).all(|w| w[0].1 + 1 < w[1].0),
+                "{}",
+                c.family
+            );
+            assert!(c.ranges.iter().all(|&(a, b)| a <= b));
+        }
+    }
+
+    #[test]
+    fn what_coverage_says_is_what_shaping_does() {
+        let f = fonts();
+        for c in f.coverage() {
+            let key = FontKey {
+                family: c.family.clone(),
+                bold: false,
+            };
+            for ch in ['e', '\u{e9}', '\u{1f600}', '\u{4f60}', '\u{20ac}'] {
+                let shapes = f.shape_line(&key, &ch.to_string(), 12.0).is_ok();
+                assert_eq!(covers(&c, ch), shapes, "{} {ch:?}", c.family);
+            }
+        }
     }
 
     #[test]

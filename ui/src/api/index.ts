@@ -6,6 +6,7 @@ import type { Api } from "./types";
 
 export type { Api, BookApi, ExportApi, SettingsApi } from "./types";
 export type { AddResult } from "./bindings/AddResult";
+export type { FontCoverage } from "./bindings/FontCoverage";
 export type { FindResult } from "./bindings/FindResult";
 export type { FilesDropped } from "./bindings/FilesDropped";
 export type { OpenRequest } from "./bindings/OpenRequest";

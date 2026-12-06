@@ -429,6 +429,50 @@ pub async fn photos_read_info_again(
     blocking(app, move |state| books::read_info_again(state, &ids)).await
 }
 
+/// The characters each book font can draw, so the page can warn about text
+/// that cannot be printed. Empty if the fonts cannot be read.
+#[tauri::command]
+pub async fn font_coverage(app: AppHandle) -> Vec<tidings_core::print::FontCoverage> {
+    let dir = fonts_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        FontSet::load(&dir)
+            .map(|fonts| fonts.coverage())
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// The saved page layouts, each as its JSON text.
+#[tauri::command]
+pub async fn layouts_list() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        tidings_core::layouts_store::list_in(&tidings_core::appdata::data_dir())
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Saves a page layout as `<data>/layouts/<id>.json`.
+#[tauri::command]
+pub async fn layouts_save(id: String, json: String) -> Result<(), Problem> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tidings_core::layouts_store::save_in(&tidings_core::appdata::data_dir(), &id, &json)
+    })
+    .await
+    .map_err(Problem::other)?
+}
+
+/// Deletes a saved page layout.
+#[tauri::command]
+pub async fn layouts_delete(id: String) -> Result<(), Problem> {
+    tauri::async_runtime::spawn_blocking(move || {
+        tidings_core::layouts_store::delete_in(&tidings_core::appdata::data_dir(), &id)
+    })
+    .await
+    .map_err(Problem::other)?
+}
+
 /// What the first launch's command line asked to open; the page asks once,
 /// after it is listening for `open-request`.
 #[tauri::command]

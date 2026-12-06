@@ -59,6 +59,14 @@ export interface FakeControls {
 
 export type FakeApi = Api & { control: FakeControls };
 
+/** A stand-in for the fonts' character maps: basic and extended Latin and common punctuation. */
+const LATIN_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x20, 0x7e],
+  [0xa0, 0x17f],
+  [0x2010, 0x2027],
+  [0x20ac, 0x20ac],
+];
+
 function problem(kind: string, fields: Record<string, unknown> = {}): Problem {
   return { kind, detail: JSON.stringify(fields) };
 }
@@ -98,6 +106,7 @@ export function createFakeApi(): FakeApi {
   const pastes: (AddResult | Problem)[] = [];
   const photoPicks: string[][] = [];
   const bookPicks: (string | null)[] = [];
+  const layouts = new Map<string, string>();
   const newBookPicks: (string | null)[] = [];
   let launch: OpenRequest = { books: [], photos: [] };
   const dropped: Handlers<FilesDropped> = new Set();
@@ -275,6 +284,18 @@ export function createFakeApi(): FakeApi {
     pickPhotos: vi.fn(async () => photoPicks.shift() ?? []),
     pickBook: vi.fn(async () => bookPicks.shift() ?? null),
     pickNewBook: vi.fn(async () => newBookPicks.shift() ?? null),
+    fontCoverage: vi.fn(async () =>
+      ["Caveat", "Inter", "Source Serif 4"].map((family) => ({ family, ranges: LATIN_RANGES.map(([a, b]): [number, number] => [a, b]) })),
+    ),
+    layoutsList: vi.fn(async () => [...layouts.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, json]) => json)),
+    layoutsSave: vi.fn(async (id: string, json: string) => {
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw problem("Other");
+      layouts.set(id, json);
+    }),
+    layoutsDelete: vi.fn(async (id: string) => {
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(id)) throw problem("Other");
+      layouts.delete(id);
+    }),
     openRequestTake: vi.fn(async () => {
       const request = launch;
       launch = { books: [], photos: [] };
@@ -328,6 +349,7 @@ export function createFakeApi(): FakeApi {
     pastes.length = 0;
     photoPicks.length = 0;
     bookPicks.length = 0;
+    layouts.clear();
     newBookPicks.length = 0;
     launch = { books: [], photos: [] };
     dropped.clear();

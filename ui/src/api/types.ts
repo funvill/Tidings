@@ -4,6 +4,7 @@
 import type { AddResult } from "./bindings/AddResult";
 import type { ExportProgress } from "./bindings/ExportProgress";
 import type { FilesDropped } from "./bindings/FilesDropped";
+import type { FontCoverage } from "./bindings/FontCoverage";
 import type { FindResult } from "./bindings/FindResult";
 import type { OpenRequest } from "./bindings/OpenRequest";
 import type { OpenedBook } from "./bindings/OpenedBook";
@@ -77,6 +78,14 @@ export interface BookApi {
   pickBook(): Promise<string | null>;
   /** Asks where to save a new book; null when the person closes the dialog. */
   pickNewBook(suggestedName: string): Promise<string | null>;
+  /** The characters each book font can draw, by family name (`Inter`, `Source Serif 4`, `Caveat`). */
+  fontCoverage(): Promise<FontCoverage[]>;
+  /** The saved page layouts, each as its JSON text (the page parses it). */
+  layoutsList(): Promise<string[]>;
+  /** Saves a layout under `id` (letters, digits, dash, underscore); anything else rejects with a Problem. */
+  layoutsSave(id: string, json: string): Promise<void>;
+  /** Deletes a saved layout; one that is not there is not an error. */
+  layoutsDelete(id: string): Promise<void>;
   /** What the first launch's command line asked to open; resolves once, then empty. */
   openRequestTake(): Promise<OpenRequest>;
   /** Files dropped on the window; x and y are CSS pixels from its corner. */

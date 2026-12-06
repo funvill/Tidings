@@ -10,6 +10,8 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // The book fonts are served from ../resources/fonts, outside this folder.
+    fs: { allow: [".."] },
     // Tauri watches the Rust side itself.
     watch: { ignored: ["**/src-tauri/**"] },
   },
