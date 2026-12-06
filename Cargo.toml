@@ -33,6 +33,14 @@ jpeg-encoder = { version = "0.7.1", features = ["simd"] }
 moxcms = "0.8.1"
 # Shaping text lines for the PDF: kerning and ligatures, as a browser does.
 rustybuzz = "0.20.1"
+# Writing the PDF: a classic cross-reference table, a chosen header version.
+pdf-writer = "0.15.0"
+# Embedding only the glyphs a book uses.
+subsetter = "0.2.6"
+# Compressing content streams and font files (FlateDecode).
+miniz_oxide = "0.9.1"
+# Reading a finished PDF back to check it.
+lopdf = { version = "0.48.0", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

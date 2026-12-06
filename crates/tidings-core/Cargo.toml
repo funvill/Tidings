@@ -13,9 +13,13 @@ publish = false
 fast_image_resize.workspace = true
 image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 jpeg-encoder.workspace = true
+lopdf.workspace = true
+miniz_oxide.workspace = true
 moxcms.workspace = true
+pdf-writer.workspace = true
 rustybuzz.workspace = true
 serde.workspace = true
+subsetter.workspace = true
 thiserror.workspace = true
 ts-rs.workspace = true
 
