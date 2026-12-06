@@ -10,7 +10,7 @@
 
 import { current, isDraft } from 'immer';
 import { BLURB_12, coverSize, maxPages, spinePt } from './blurb';
-import { applyLayout, layoutsFor, onSide, shuffleLayout, textOnSide, type LayoutDef } from './layouts';
+import { applyLayout, inReadingOrder, layoutsFor, onSide, shuffleLayout, textOnSide, type LayoutDef } from './layouts';
 import { pageCount, usedPhotoIds, type Book, type BookSettings, type Color, type Crop, type Frame, type Rect, type Spread, type TextBox, type TextStyle } from './model';
 import type { Handle } from './snap';
 
@@ -678,9 +678,13 @@ function relay(spread: Spread, side: Side, def: LayoutDef, settings: BookSetting
   const frames = spread.frames.slice(spread.frames.length - def.frames.length);
   const texts = spread.texts.slice(spread.texts.length - def.texts.length);
 
+  // applyLayout fills the frames in the reading order of the old ones, so a photo placed twice keeps each copy's crop.
+  const byPhoto = inReadingOrder(oldFrames);
   for (const f of frames) {
-    const was = oldFrames.find((o) => o.photoId !== null && o.photoId === f.photoId);
-    if (was?.crop) f.crop = refitCrop(was.crop, was.rect, f.rect);
+    const i = byPhoto.findIndex((o) => o.photoId !== null && o.photoId === f.photoId);
+    if (i < 0) continue;
+    const was = byPhoto.splice(i, 1)[0]!;
+    if (was.crop) f.crop = refitCrop(was.crop, was.rect, f.rect);
   }
   if (oldFrames.length === frames.length) {
     const unused = [...oldFrames];

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { chooseLayout, edgeToEdgeOf, framesOn, layoutOn, onlyPageOf, setEdgeToEdge, setLocked, setPagePaper, shufflePage, shuffleTarget, tidyPage } from "../book/edit";
+import { chooseLayout, edgeToEdgeOf, framesOn, onlyPageOf, setEdgeToEdge, setLocked, setPagePaper, shufflePage, shuffleTarget, tidyPage } from "../book/edit";
 import { layoutFromPage, layoutsFor, onSide, type LayoutDef } from "../book/layouts";
 import type { Book, Spread } from "../book/model";
 import { useBook } from "../book/store";
@@ -108,8 +108,8 @@ export function PagePanel({ book, index, side }: { book: Book; index: number; si
   const st = () => useBook.getState();
 
   const choose = (def: LayoutDef) => {
-    // The layout the page has already, inside the margin: nothing to do, and no undo step.
-    if (layoutOn(spread, side, book.settings, all, only)?.id === def.id) return;
+    // The layout the page has already (the pressed tile), edge to edge or not: nothing to do, and no undo step.
+    if (current?.id === def.id) return;
     let out: string[] = [];
     st().change(editorText.chooseLayout, (d) => void (out = chooseLayout(d, spread.id, side, def)));
     if (out.length > 0) showToast({ kind: "info", message: editorText.movedToNotPlaced(out.length) });
@@ -159,7 +159,7 @@ export function PagePanel({ book, index, side }: { book: Book; index: number; si
         description={edgeNote}
         checked={edge.on}
         disabled={edge.why !== null}
-        onChange={(on) => st().change(editorText.edgeToEdge, (d) => setEdgeToEdge(d, spread.id, side, on, all))}
+        onChange={(on) => st().change(editorText.edgeToEdge, (d) => void setEdgeToEdge(d, spread.id, side, on, all))}
       />
       <Checkbox
         label={editorText.lockPages}

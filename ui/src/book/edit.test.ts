@@ -802,6 +802,22 @@ describe('chooseLayout keeps crops', () => {
   });
 });
 
+describe('the same photo twice on a page', () => {
+  it('keeps each copy its own crop when the page is laid out again', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'right', 'side-by-side', ['a', 'a']);
+    const s = b.spreads[3]!;
+    const [first, second] = [...s.frames].sort((p, q) => p.rect.x - q.rect.x);
+    setCrop(b, first!.id, { x: 0.1, y: 0.1, w: 0.2, h: 0.4 }, 4 / 3);
+    setCrop(b, second!.id, { x: 0.6, y: 0.5, w: 0.2, h: 0.4 }, 4 / 3);
+    s.editedByHand = false;
+    setEdgeToEdge(b, spreadId(b), 'right', true, BUILT_IN_LAYOUTS);
+    const [l, r] = [...s.frames].sort((p, q) => p.rect.x - q.rect.x);
+    expect(l!.crop!.x + l!.crop!.w / 2).toBeCloseTo(0.2, 6);
+    expect(r!.crop!.x + r!.crop!.w / 2).toBeCloseTo(0.7, 6);
+  });
+});
+
 describe('a caption size change', () => {
   it('lays out again the pages whose layouts have caption room or a caption line, with the plan from before', () => {
     const b = bookOf12();

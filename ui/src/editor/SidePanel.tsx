@@ -1,4 +1,5 @@
 import { useEffect, useId, type ReactNode } from "react";
+import { editsText, overlayOpen } from "../app/overlay";
 import { spreadPages } from "../book/model";
 import { useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
@@ -32,6 +33,20 @@ export function SidePanel({ measure: given }: SidePanelProps) {
   const headingId = useId();
 
   useEffect(() => void loadSavedLayouts(), []);
+  // Escape goes back from a page to the Book wherever the focus is (the
+  // strip, a control in this panel), unless a key handler, a menu or a
+  // dialog has it, or the person is typing.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || overlayOpen() || editsText(e.target)) return;
+      const st = useBook.getState();
+      if (st.page === null) return;
+      st.selectItems([]);
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   if (book === null) return null;
   const spread = book.spreads[index];

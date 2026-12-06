@@ -227,10 +227,10 @@ function footerScale(layout: Pick<LayoutDef, 'footerLines'>, box: Rect, settings
 }
 
 /** Frames in reading order: rows top to bottom (frames within 1 pt of a row's first share it), then left to right. */
-function inReadingOrder(frames: Frame[]): Frame[] {
+export function inReadingOrder<F extends Pick<Frame, 'rect'>>(frames: F[]): F[] {
   const byY = [...frames].sort((a, b) => a.rect.y - b.rect.y);
-  const out: Frame[] = [];
-  let row: Frame[] = [];
+  const out: F[] = [];
+  let row: F[] = [];
   let rowY = 0;
   const flush = () => out.push(...row.sort((a, b) => a.rect.x - b.rect.x));
   for (const f of byY) {

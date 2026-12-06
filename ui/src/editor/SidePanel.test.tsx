@@ -214,6 +214,20 @@ describe("the Page panel", () => {
     expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
   });
 
+  it("goes back to the Book with Escape from the page strip's Page settings and from a control in the panel", async () => {
+    await makeBook({ photos: photoPaths(2) });
+    await openInApp();
+    await userEvent.click(screen.getByRole("button", { name: "Pages menu" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Page settings" }));
+    expect(within(panel()).getByRole("heading", { name: /^Page/ })).toBeInTheDocument();
+    await userEvent.keyboard("{Escape}");
+    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    act(() => useBook.getState().selectPage(useBook.getState().view.spreadIndex === 0 ? "right" : "left"));
+    within(panel()).getByRole("checkbox", { name: "Lock pages" }).focus();
+    await userEvent.keyboard("{Escape}");
+    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+  });
+
   it("applies a layout with fewer frames, says how many photos moved to Not placed, and undo puts them back", async () => {
     await makeBook({
       photos: photoPaths(6),
@@ -292,6 +306,21 @@ describe("the Page panel", () => {
     act(() => useBook.getState().selectPage("left"));
     renderPanel();
     await userEvent.click(within(panel()).getByRole("button", { name: "2 × 2 grid" }));
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("does nothing either when the pressed layout of an edge-to-edge page is chosen", async () => {
+    openWith((b) => laidOut(b, 2, "grid-2x2", ["a", "b", "c", "d"]));
+    act(() => useBook.getState().selectPage("left"));
+    renderPanel();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Edge to edge" }));
+    const rects = book().spreads[2]!.frames.map((f) => ({ ...f.rect }));
+    act(() => useBook.getState().settle());
+    const tile = within(panel()).getByRole("button", { name: "2 × 2 grid" });
+    expect(tile).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(tile);
+    expect(book().spreads[2]!.frames.map((f) => f.rect)).toEqual(rects);
+    act(() => useBook.getState().undo());
     expect(useBook.getState().canUndo).toBe(false);
   });
 
