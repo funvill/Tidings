@@ -108,13 +108,13 @@ The page count is always even. Adding or deleting works in whole spreads (two pa
 
 - **Frames.** A frame is a rectangle that holds one photo, or is empty. It has a position and size, the photo's crop (which part of the photo shows; the photo always covers the frame), and an optional **caption**. Frame positions are stored per spread, so a frame may run across the fold.
 - **Text boxes.** Free text anywhere on a page: a title, a paragraph, a date.
-- **Paper colour.** One for the book: white (the default), black, or a picked colour.
+- **Paper colour.** White (the default), black, or a picked colour. The book has a default and any page can have its own (section 17).
 
 A frame that crosses the fold is split at the fold when exported: half on each PDF page. Blurb's pages have no bleed at the binding edge, so the picture simply meets itself at the fold. The print checks note it, because a little of the picture is lost in the binding.
 
 ### Layouts
 
-A **layout** is a named arrangement of 1 to 6 frames for one page, or for a whole spread. Layouts are data: fractions of the area inside the margin, so one set serves any page size. The first version ships a small gallery (about 20 page layouts and a few spread layouts, including a full-bleed page, a full-bleed spread, and layouts suited to landscape, portrait and mixed photos). The builder chooses the exact set.
+A **layout** is a named arrangement of photo frames and text places for one page, or for a whole spread. It may hold one frame or a dense grid (the owner's own layouts go up to 81 frames). Layouts are data: fractions of the area inside the margin, so one set serves any page size. The first version's gallery is the owner's own saved layouts, recreated (section 17), plus a few more for 3, 5, 7 and 8 photos.
 
 Two book-wide settings shape every layout: the **gap** between photos and the **margin** around the page. Any page can be switched to edge to edge.
 
@@ -215,7 +215,7 @@ The left column lists the book's photos as Owlbum-style square tiles, with a gol
 The draft uses **every** photo in the library and decides only how to arrange them. It does not judge sharpness and does not drop near-duplicates; choosing is Owlbum's job.
 
 - **Order:** by date taken. Photos with no date keep the order they arrived in, after the dated ones.
-- **Page count:** the person sets a target; the draft suggests one from the number of photos (about 2 to 3 photos per page), within the paper's limits and always even.
+- **Page count:** the person sets a target; the draft suggests one from the number of photos (about 5 to 6 photos per page by default; see section 17), within the paper's limits and always even.
 - **Grouping:** photos are dealt onto pages in order. A change of day is a preferred place to start a new page.
 - **Size:** favourites, and photos much wider than tall, get the large frames: a full page, or a spread for a true panorama. Photos too small to print well at a large size get the small frames.
 - **Layout choice:** for each page, a layout whose frame shapes suit the photos' shapes, with enough variety that the book doesn't look stamped out.
@@ -403,8 +403,58 @@ A plan will break this down. The intended order **(my call)**:
 
 ## 16. Left to the builder
 
-- The exact set of layouts in the gallery.
+- The exact shapes of the added layouts for 3, 5, 7 and 8 photos.
 - The draft's thresholds (what counts as a panorama, how many photos per page, the DPI below which a photo gets a small frame).
 - The Rust PDF, image and font libraries, chosen against the constraints in section 10.
 - The book file's table layout and the JSON document's field names.
 - Keyboard shortcuts, following Owlbum's where the same action exists.
+
+## 17. Decisions made after the design was approved
+
+The owner answered three more rounds of questions on 2026-12-06 and pointed at their past Blurb books. Where this section and an earlier one disagree, this section is right.
+
+### What the owner's past books show
+
+Eight BookWright books and a folder of saved layouts were read (read-only) at `\chipkin_nas\stevenault.projects	.photobook`.
+
+- Books run 80 to 160 pages and hold 400 to 940 photos.
+- A page usually has 4 to 7 photos. Six is the most common. Some pages have 16 to 25.
+- The saved layouts are grids: 2 × 2, 2 × 3, 3 × 2, 5 × 5, 9 × 9, a 4 × 4 across a spread, a single large photo, two side by side, a full spread, a grid with a caption under each photo, and a page of a heading over two columns of text.
+- Most pages are white. About 20 pages in each book are black, and one book is black throughout.
+- Most layouts draw a 1 pt white line round each photo.
+- Text is Arial: a caption line at the foot of the page, and captions under photos.
+- Covers are ImageWrap on Premium Matte or Premium Lustre paper (one older book has a dust jacket).
+- The cover widths in the files (1793, 1801, 1814 and 1826 pt) match "1760 plus the spine" from section 10, and every page is 855 × 864 pt.
+
+### Decided by the owner
+
+- **Size:** Tidings is built and tested for 1,000 photos and 240 pages.
+- **The gallery** is the owner's saved layouts, recreated from the `MyLayouts` files (JSON, in points, for this page size): large single, side by side, 2 × 2, 2 × 3, 3 × 2, the mixed 2 × 2 with text, 5 × 5, the grid with a caption under each photo, 9 × 9, 4 × 4 across a spread, full spread, and the two-column text page. Layouts for 3, 5, 7 and 8 photos are added.
+- **Layouts can hold text places** as well as photo frames: a caption line at the foot of the page, a caption under each photo, a heading and columns.
+- **Saving layouts:** the page being edited can be saved as a layout and used in any book. Saved layouts are small files in Tidings' data folder.
+- **Draft density:** about 5 or 6 photos a page by default, with a setting from roomy (2 to 3) to dense (9 or more).
+- **Title page:** the draft makes page 1 a title page (the book's name, an optional subtitle, optionally one photo). Photos start on page 2.
+- **Default look:** white paper, a margin of half an inch, an eighth of an inch between photos. Full-bleed pages are for favourites and panoramas.
+- **Paper colour per page**, with the book's colour as the default.
+- **Photo border:** a book setting, none or a thin line in a chosen colour, 1 pt white by default. Any page or photo can turn it off. This is in the first version.
+- **Page text is Latin-alphabet only.** The editor marks a character the font lacks as it is typed, well before export.
+- **Caption suggestions** also offer the photo's date and place name.
+- **Exporting with warnings:** the list is shown once with **Export anyway** and **Review**. Errors still block the Blurb export.
+- **New book** suggests `Documents\Tidings` the first time, then the folder used last, and preselects Premium Matte paper.
+- **Inter** is the default font for page text.
+- **Old `.blurb` books are not imported.**
+- **Inter's static font files** may be downloaded from Inter's official release for the build.
+
+### My calls, not yet confirmed by the owner
+
+The owner closed the questions before answering these, so each stands as the designer's choice and can be overruled.
+
+- **Group by:** the draft starts a new page when the day changes, or the month for a book spanning more than about two months; the setting is day, month or none.
+- **Footer line:** when a layout has a caption line at the foot of the page, the draft can fill it with the page's dates and place ("14 to 16 April 2026 · Kyoto"). Off by default.
+- **Dropping into a grid:** dropping onto a photo swaps or replaces it. Dropping between two photos inserts it and moves the following photos along; the last moves to **Not placed** when the page is full.
+- **Removing a photo** leaves its frame empty. **Tidy page** picks a layout for the photos that remain.
+- **The cover's front and back** can use the layout gallery, as well as the two starting designs.
+- **Text boxes are plain text:** paragraphs, with one font, size and colour for the whole box.
+- **After a Blurb export:** **Show in folder** and **Open Blurb's uploader**, which opens Blurb's page in the browser only when clicked.
+- **Printed page numbers** keep waiting for a later version.
+
