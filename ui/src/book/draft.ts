@@ -478,7 +478,6 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
   let groups = groupPhotos(ordered, mode);
   const regularOf = (group: readonly DraftPhoto[]) => group.filter((p) => !features.has(p.id)).length;
   const needed = () => groups.reduce((sum, group) => sum + Math.ceil(regularOf(group) / most), 0);
-  const withPhotos = () => groups.filter((group) => regularOf(group) > 0).length;
   const regularPages = () => usable - featureCost(features);
   /** Joins the two neighbouring groups with the fewest ordinary photos between them. */
   const mergeSmallest = () => {
@@ -494,18 +493,19 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
     groups = [...groups.slice(0, best), [...(groups[best] as DraftPhoto[]), ...(groups[best + 1] as DraftPhoto[])], ...groups.slice(best + 2)];
   };
 
-  // More groups than pages: neighbouring small groups share pages.
-  while (groups.length > 1 && withPhotos() > regularPages()) mergeSmallest();
-  // Photos that do not fit even at the densest layouts: the book grows.
+  // Each group needs a page of its own, and every photo a frame even at the
+  // densest layouts: when they do not have them, the book grows.
   if (needed() > regularPages()) {
-    bookPages = clampPages(Math.max(bookPages, title + featureCost(features) + needed()), paper);
-    usable = bookPages - title;
+    const wanted = title + featureCost(features) + needed();
+    bookPages = clampPages(Math.max(bookPages, wanted), paper);
+    usable = Math.min(bookPages - title, wanted >= MIN_PAGES - 1 ? bookPages - title : wanted - title);
   }
-  // Still too many: no feature pages, fewer groups, and then the rest is left out.
+  // At the paper's maximum: neighbouring small groups share pages, then there
+  // are no feature pages, and then the rest is left out.
+  while (groups.length > 1 && needed() > regularPages()) mergeSmallest();
   const notPlaced: string[] = [];
   if (needed() > regularPages()) {
     features = new Map();
-    while (groups.length > 1 && needed() > regularPages()) mergeSmallest();
     if (needed() > regularPages()) {
       const room = regularPages() * most;
       const all = groups.flat();

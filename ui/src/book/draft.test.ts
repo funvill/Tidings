@@ -324,9 +324,21 @@ describe('makeDraft: order and groups', () => {
     expect(multiDay).toBe(true);
   });
 
-  it('more day groups than pages still places every photo', () => {
+  it('gives each day a page of its own, growing the book for it', () => {
+    const photos = Array.from({ length: 40 }, (_, i) => photo(`p${i}`, { taken: dayStamp(i) }));
+    for (const targetPages of [null, 20]) {
+      const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'day', targetPages }), TITLE);
+      expect(r.pageCount).toBe(42);
+      const pages = pagesOf(r);
+      for (let i = 0; i < 40; i++) expect(photosOn(pages[i + 1]!)).toEqual([`p${i}`]);
+      checkInvariants(photos, r, 'premium-matte', 'a day a page');
+    }
+  });
+
+  it('more day groups than the paper has pages: days share pages and every photo is placed', () => {
     const photos = Array.from({ length: 300 }, (_, i) => photo(`p${i}`, { taken: dayStamp(i) }));
     const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'day' }), TITLE);
+    expect(r.pageCount).toBe(240);
     expect(r.notPlaced).toEqual([]);
     checkInvariants(photos, r, 'premium-matte', 'many days');
   });
@@ -389,11 +401,11 @@ describe('makeDraft: features', () => {
   });
 
   it('a favourite beyond the cap goes in its page’s largest frame', () => {
-    // Twelve favourites in a 20-page book: only five can have pages.
+    // Twelve favourites among 60 photos three to a page: only five can have pages.
     const photos = Array.from({ length: 60 }, (_, i) =>
-      photo(`p${i}`, { taken: `2026-01-01T10:${String(i).padStart(2, '0')}:00`, width: 3000, height: 2000, favourite: i % 5 === 2 }),
+      photo(`p${i}`, { taken: `2026-01-01T10:${String(i).padStart(2, '0')}:00`, width: 3000, height: 3000, favourite: i % 5 === 2 }),
     );
-    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ targetPages: 20, groupBy: 'none' }), TITLE);
+    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ density: 3, groupBy: 'none' }), TITLE);
     const favs = new Set(photos.filter((p) => p.favourite).map((p) => p.id));
     let checked = 0;
     for (const page of pagesOf(r)) {
@@ -401,10 +413,12 @@ describe('makeDraft: features', () => {
       if (here.length < 2) continue;
       const fav = here.filter((f) => favs.has(f.photoId!));
       if (fav.length === 0) continue;
-      const largest = Math.max(...here.map((f) => f.rect.w * f.rect.h));
+      const areas = here.map((f) => f.rect.w * f.rect.h);
+      const largest = Math.max(...areas);
       const favLargest = Math.max(...fav.map((f) => f.rect.w * f.rect.h));
       expect(favLargest).toBeCloseTo(largest, 6);
-      checked++;
+      // Only a page whose frames differ in size proves anything.
+      if (Math.min(...areas) < largest * 0.9) checked++;
     }
     expect(checked).toBeGreaterThan(0);
   });
@@ -633,6 +647,9 @@ describe('makeDraft: the 403-photo book', () => {
     const layouts = new Map<string, number>();
     let features = 0;
     let empty = 0;
+    const byId = new Map(photos.map((p) => [p.id, p]));
+    const halfCropped = new Map<string, number>();
+    let placedCount = 0;
     for (const page of pages.slice(1)) {
       const n = photosOn(page).length;
       if (n === 0) empty++;
@@ -640,6 +657,12 @@ describe('makeDraft: the 403-photo book', () => {
       const id = layoutOf(page) ?? 'none';
       layouts.set(id, (layouts.get(id) ?? 0) + 1);
       if (['large', 'full-page', 'spread-full'].includes(id) && n === 1) features++;
+      for (const f of page.frames) {
+        if (f.photoId === null) continue;
+        placedCount++;
+        const p = byId.get(f.photoId)!;
+        if (Math.abs(Math.log(p.width / p.height) - Math.log(f.rect.w / f.rect.h)) > LOG2) halfCropped.set(id, (halfCropped.get(id) ?? 0) + 1);
+      }
     }
     const months = new Set(photos.map((p) => p.taken!.slice(0, 7))).size;
     const summary = {
@@ -649,6 +672,8 @@ describe('makeDraft: the 403-photo book', () => {
       layouts: Object.fromEntries([...layouts].sort()),
       featurePages: features,
       emptyPages: empty,
+      photosPlaced: placedCount,
+      croppedByOverHalf: Object.fromEntries([...halfCropped].sort()),
       groups: `${resolveGroupBy(photos, 'auto')} (${months})`,
     };
     console.log(`403-photo draft: ${JSON.stringify(summary)}`);
