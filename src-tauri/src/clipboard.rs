@@ -61,9 +61,18 @@ pub fn paths_in_text(text: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The picture as PNG.
-pub fn encode_png(picture: &Picture) -> Result<Vec<u8>, Problem> {
-    let image = image::RgbaImage::from_raw(picture.width, picture.height, picture.rgba.clone())
+/// Pictures over this many pixels are refused: a copy in memory is four
+/// bytes a pixel, and two or three are alive while it is encoded.
+const MAX_PIXELS: u64 = 100_000_000;
+
+/// The picture as PNG. Takes the picture, so its pixels are not copied.
+pub fn encode_png(picture: Picture) -> Result<Vec<u8>, Problem> {
+    if u64::from(picture.width) * u64::from(picture.height) > MAX_PIXELS {
+        return Err(Problem::other(
+            "The picture on the clipboard is too large (over 100 megapixels)",
+        ));
+    }
+    let image = image::RgbaImage::from_raw(picture.width, picture.height, picture.rgba)
         .ok_or_else(|| Problem::other("The clipboard's picture is damaged"))?;
     let mut png = Vec::new();
     image
@@ -91,24 +100,27 @@ fn read_text() -> Option<String> {
     arboard::Clipboard::new().ok()?.get_text().ok()
 }
 
-/// Adds what the system clipboard holds: copied files, else a picture (kept
-/// inside the book as PNG), else the picture files its text names. Blocks
-/// while it reads, so callers run it off the UI thread.
-pub fn paste(state: &AppState) -> Result<AddResult, Problem> {
-    let mut picture = None;
+/// `paste` from the three readers, so a test can say what is on the clipboard.
+pub fn paste_with(
+    state: &AppState,
+    files: impl FnOnce() -> Vec<PathBuf>,
+    picture: impl FnOnce() -> Option<Picture>,
+    text: impl FnOnce() -> Option<String>,
+) -> Result<AddResult, Problem> {
+    let mut held = None;
     let what = plan(
-        read_files,
+        files,
         || {
-            picture = read_picture();
-            picture.is_some()
+            held = picture();
+            held.is_some()
         },
-        read_text,
+        text,
     );
     match what {
         Plan::Files(paths) => add_photos(state, &paths),
         Plan::Picture => {
-            let picture = picture.ok_or_else(Problem::nothing_to_paste)?;
-            let record = add_pasted_png(state, &encode_png(&picture)?)?;
+            let picture = held.ok_or_else(Problem::nothing_to_paste)?;
+            let record = add_pasted_png(state, &encode_png(picture)?)?;
             Ok(AddResult {
                 added: vec![record],
                 ..AddResult::default()
@@ -118,9 +130,18 @@ pub fn paste(state: &AppState) -> Result<AddResult, Problem> {
     }
 }
 
+/// Adds what the system clipboard holds: copied files, else a picture (kept
+/// inside the book as PNG), else the picture files its text names. Blocks
+/// while it reads, so callers run it off the UI thread.
+pub fn paste(state: &AppState) -> Result<AddResult, Problem> {
+    paste_with(state, read_files, read_picture, read_text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::books::new_book;
+    use std::path::Path;
     use tidings_core::fixtures::write_test_photos;
 
     fn files(list: &[&str]) -> impl FnOnce() -> Vec<PathBuf> {
@@ -186,7 +207,7 @@ mod tests {
             height: 1,
             rgba: vec![255, 0, 0, 255, 0, 255, 0, 255],
         };
-        let png = encode_png(&picture).unwrap();
+        let png = encode_png(picture).unwrap();
         assert_eq!(&png[..4], b"\x89PNG");
         let back = image::load_from_memory(&png).unwrap();
         assert_eq!((back.width(), back.height()), (2, 1));
@@ -199,6 +220,58 @@ mod tests {
             height: 2,
             rgba: vec![0; 3],
         };
-        assert!(encode_png(&picture).is_err());
+        assert!(encode_png(picture).is_err());
+    }
+
+    #[test]
+    fn a_picture_over_a_hundred_megapixels_is_refused_plainly() {
+        let picture = Picture {
+            width: 10_001,
+            height: 10_001,
+            rgba: Vec::new(),
+        };
+        let problem = encode_png(picture).unwrap_err();
+        assert_eq!(problem.kind, "Other");
+        assert!(problem.detail.contains("too large"), "{}", problem.detail);
+    }
+
+    fn open_book_in(dir: &Path) -> AppState {
+        let state = AppState::default();
+        new_book(&state, &dir.join("data"), &dir.join("b.tidings"), "{}").unwrap();
+        state
+    }
+
+    #[test]
+    fn pasting_the_text_hello_is_nothing_to_paste() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open_book_in(dir.path());
+        let problem = paste_with(&state, Vec::new, || None, || Some("hello".into())).unwrap_err();
+        assert_eq!(problem.kind, "NothingToPaste");
+    }
+
+    #[test]
+    fn pasting_two_lines_where_one_is_a_picture_adds_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open_book_in(dir.path());
+        let photo = write_test_photos(&dir.path().join("p"), 1)
+            .unwrap()
+            .remove(0);
+        let text = format!("hello\n{}\n", photo.display());
+        let result = paste_with(&state, Vec::new, || None, move || Some(text)).unwrap();
+        assert_eq!(result.added.len(), 1);
+        assert!(result.refused.is_empty());
+    }
+
+    #[test]
+    fn pasting_a_picture_stores_it_as_png_in_the_book() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open_book_in(dir.path());
+        let picture = Picture {
+            width: 2,
+            height: 1,
+            rgba: vec![0; 8],
+        };
+        let result = paste_with(&state, Vec::new, move || Some(picture), || None).unwrap();
+        assert_eq!(result.added[0].file_name, "Pasted picture.png");
     }
 }

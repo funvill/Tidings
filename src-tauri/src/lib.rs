@@ -55,7 +55,7 @@ pub fn run() {
                 let scale = window.scale_factor().unwrap_or(1.0);
                 let _ = window.emit(
                     "files-dropped",
-                    launch::files_dropped(paths, position.x, position.y, scale),
+                    launch::files_dropped(paths, position.x, position.y, launch::drop_scale(scale)),
                 );
             }
         })
@@ -86,7 +86,11 @@ pub fn run() {
         ])
         .setup(|app| {
             // The command line of this launch, kept until the page asks.
-            let args: Vec<String> = std::env::args().skip(1).collect();
+            // A name that is not Unicode is kept as far as it goes, not a panic.
+            let args: Vec<String> = std::env::args_os()
+                .skip(1)
+                .map(|a| a.to_string_lossy().into_owned())
+                .collect();
             let cwd = std::env::current_dir().unwrap_or_default();
             *app.state::<state::AppState>()
                 .pending_open

@@ -40,6 +40,8 @@ export interface FakeControls {
   emitExportProgress(progress: ExportProgress): void;
   /** Takes a photo's file away, so opening its book lists it as missing. */
   deleteFile(path: string): void;
+  /** Forgets every book, queue, listener and recorded call. */
+  reset(): void;
   /** The book that is open, if any, as the "disk" holds it. */
   openBook(): { path: string; docJson: string; photos: PhotoRecord[] } | null;
 }
@@ -131,7 +133,11 @@ export function createFakeApi(): FakeApi {
     pickProfile: vi.fn(async () => "C:\\profiles\\Blurb_ICC_Profile.icc"),
 
     bookNew: vi.fn(async (path: string, docJson: string) => {
-      if (disk.has(path)) throw problem("Io", { path, reason: "The file already exists." });
+      // The dialog has asked "Replace?", so a file that is there is replaced,
+      // unless it is the book that is open.
+      if (path === current) {
+        throw problem("Io", { path, reason: "That book is open, so it cannot be replaced." });
+      }
       disk.set(path, { docJson, photos: [] });
       current = path;
       settings = { ...settings, recent_books: [path, ...settings.recent_books.filter((p) => p !== path)] };
@@ -160,13 +166,16 @@ export function createFakeApi(): FakeApi {
     photosAdd: vi.fn(async (paths: string[]) => {
       const book = stored();
       const result: AddResult = { added: [], already: [], refused: [] };
-      for (const path of paths) {
+      // Folders are not modelled; the shell sorts the paths and drops repeats.
+      for (const path of [...new Set(paths)].sort()) {
         const ext = extension(path);
         const name = baseName(path);
         if (RAW.includes(ext) || VIDEOS.includes(ext)) {
           result.refused.push({ name, reason: RAW_OR_VIDEO });
         } else if (!PICTURES.includes(ext)) {
           result.refused.push({ name, reason: "This is not a picture" });
+        } else if (gone.has(path)) {
+          result.refused.push({ name, reason: "The file is not there any more." });
         } else {
           const have = [...book.photos, ...result.added].find(
             (p) => p.source.kind === "File" && sameFile(p.source.path, path),
@@ -210,6 +219,7 @@ export function createFakeApi(): FakeApi {
   };
 
   const control: FakeControls = {
+    reset: () => {},
     queuePaste: (result) => void pastes.push(result),
     queuePickPhotos: (paths) => void photoPicks.push(paths),
     queuePickBook: (path) => void bookPicks.push(path),
@@ -227,5 +237,23 @@ export function createFakeApi(): FakeApi {
     },
   };
 
+  control.reset = () => {
+    settings = { theme: "system", recent_books: [], last_folder: null };
+    disk.clear();
+    gone.clear();
+    current = null;
+    counter = 0;
+    pastes.length = 0;
+    photoPicks.length = 0;
+    bookPicks.length = 0;
+    newBookPicks.length = 0;
+    launch = { books: [], photos: [] };
+    dropped.clear();
+    opened.clear();
+    progress.clear();
+    for (const method of Object.values(api)) {
+      if (vi.isMockFunction(method)) method.mockClear();
+    }
+  };
   return { ...api, control };
 }

@@ -17,6 +17,18 @@ pub fn files_dropped(paths: &[PathBuf], x: f64, y: f64, scale: f64) -> FilesDrop
     }
 }
 
+/// The scale to divide a drop position by. Windows reports device pixels.
+/// On Linux wry passes GTK's logical pixels, already in CSS pixels, so
+/// dividing again would halve the position at a scale of 2 (unverified on a
+/// HiDPI Linux machine; see docs/print-facts.md).
+pub fn drop_scale(window_scale: f64) -> f64 {
+    if cfg!(target_os = "linux") {
+        1.0
+    } else {
+        window_scale
+    }
+}
+
 /// What a launch asks to open. `args` are the command line without the
 /// program name; a relative path is taken from `cwd`, where that launch ran.
 pub fn request_from_args(args: &[String], cwd: &Path) -> OpenRequest {
@@ -43,6 +55,12 @@ mod tests {
         let e = files_dropped(&[PathBuf::from("a.jpg")], 300.0, 150.0, 1.5);
         assert_eq!((e.x, e.y), (200.0, 100.0));
         assert_eq!(e.paths, ["a.jpg"]);
+    }
+
+    #[test]
+    fn a_drop_is_scaled_on_windows_but_not_on_linux() {
+        let want = if cfg!(target_os = "linux") { 1.0 } else { 2.0 };
+        assert_eq!(drop_scale(2.0), want);
     }
 
     #[test]

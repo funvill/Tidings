@@ -166,3 +166,6 @@ What Tauri 2 documents:
 - Mark: Windows **confirmed**; Linux **from one source**.
 
 **Approach for the editor plan:** keep `dragDropEnabled` at its default (true) so photo files and folders dropped from outside report their `paths` and `position`; convert the physical position to the page's pixels (divide by the window's scale factor and subtract the webview's offset) and hit-test it against the frames. Build every drag **inside** the window (library tile to a frame, frame to frame, spread items) with pointer events, not HTML5 drag and drop, as Owlbum does for its own tiles. That works the same on Windows and Linux and needs no config switch. Dragging photos out of Tidings is not needed in the first version. This is not built in this plan.
+
+
+**Drop position on Linux (unverified):** wry passes GTK's logical pixels on Linux and physical pixels on Windows, so the shell divides by the scale factor only on Windows (`launch::drop_scale`). This has not been checked on a HiDPI Linux machine.

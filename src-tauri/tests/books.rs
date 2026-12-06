@@ -1,11 +1,15 @@
 //! The book and photo functions behind the commands, on a temporary folder.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use tidings_core::appdata::load_settings_in;
+use tidings_core::bookfile::BookFile;
 use tidings_core::fixtures::write_test_photos;
-use tidings_lib::books::{add_pasted_png, add_photos, close_book, new_book, open_book};
+use tidings_core::import::{PhotoSource, read_photo};
+use tidings_lib::books::{
+    add_pasted_png, add_photos, add_photos_with, close_book, new_book, open_book, read_info_again,
+};
 use tidings_lib::state::AppState;
 
 struct Rig {
@@ -168,5 +172,152 @@ fn a_pasted_picture_is_kept_in_the_book_and_survives_a_reopen() {
     assert!(opened.missing.is_empty());
 }
 
-#[allow(dead_code)]
-fn unused(_: &Path) {}
+#[test]
+fn two_adds_of_the_same_photo_that_overlap_leave_it_in_the_library_once() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(1);
+    let inner = std::cell::RefCell::new(None);
+    let outer = add_photos_with(&rig.state, &paths, &|| {
+        *inner.borrow_mut() = Some(add_photos(&rig.state, &paths).unwrap());
+    })
+    .unwrap();
+    let inner = inner.into_inner().unwrap();
+    assert_eq!(inner.added.len(), 1);
+    assert!(outer.added.is_empty());
+    assert_eq!(outer.already, [inner.added[0].id.clone()]);
+    close_book(&rig.state);
+    let opened = open_book(&rig.state, &rig.data(), &rig.book("b.tidings")).unwrap();
+    assert_eq!(opened.photos.len(), 1);
+}
+
+#[test]
+fn a_failed_open_leaves_the_open_book_open() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(1);
+    let bad = open_book(&rig.state, &rig.data(), &rig.book("nothing.tidings"));
+    assert!(bad.is_err());
+    let not_a_book = rig.book("text.tidings");
+    fs::write(&not_a_book, b"not a book at all").unwrap();
+    assert!(open_book(&rig.state, &rig.data(), &not_a_book).is_err());
+    assert_eq!(add_photos(&rig.state, &paths).unwrap().added.len(), 1);
+}
+
+#[test]
+fn a_failed_new_book_leaves_the_open_book_open() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(1);
+    let nowhere = rig.dir.path().join("no-such-folder").join("x.tidings");
+    assert!(new_book(&rig.state, &rig.data(), &nowhere, "{}").is_err());
+    assert_eq!(add_photos(&rig.state, &paths).unwrap().added.len(), 1);
+}
+
+#[test]
+fn opening_a_different_book_swaps_it_in() {
+    let rig = Rig::new();
+    rig.start();
+    new_book(
+        &rig.state,
+        &rig.data(),
+        &rig.book("second.tidings"),
+        r#"{"n":2}"#,
+    )
+    .unwrap();
+    // The first was closed by the swap, so it can be opened again.
+    let first = open_book(&rig.state, &rig.data(), &rig.book("b.tidings")).unwrap();
+    assert_eq!(first.doc_json, "{}");
+}
+
+#[test]
+fn a_new_book_replaces_an_existing_file_that_is_not_open() {
+    let rig = Rig::new();
+    let old = rig.book("old.tidings");
+    new_book(&rig.state, &rig.data(), &old, r#"{"old":true}"#).unwrap();
+    close_book(&rig.state);
+    rig.start();
+    new_book(&rig.state, &rig.data(), &old, r#"{"new":true}"#).unwrap();
+    close_book(&rig.state);
+    let again = open_book(&rig.state, &rig.data(), &old).unwrap();
+    assert_eq!(again.doc_json, r#"{"new":true}"#);
+    assert!(!rig.dir.path().join("old.tidings.new").exists());
+}
+
+#[test]
+fn a_new_book_cannot_replace_the_book_that_is_open() {
+    let rig = Rig::new();
+    rig.start();
+    let problem = new_book(&rig.state, &rig.data(), &rig.book("b.tidings"), "{}").unwrap_err();
+    assert_eq!(problem.kind, "Io");
+    assert!(problem.detail.contains("is open"), "{}", problem.detail);
+    assert_eq!(
+        add_photos(&rig.state, &rig.photos(1)).unwrap().added.len(),
+        1
+    );
+}
+
+#[test]
+fn reading_info_again_leaves_a_missing_photo_as_it_was() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(2);
+    let sidecar = paths[0].with_file_name("photo-01.jpg.xmp");
+    fs::write(
+        &sidecar,
+        r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Kept</rdf:li></rdf:Alt></dc:title></rdf:Description></rdf:RDF></x:xmpmeta>"#,
+    )
+    .unwrap();
+    let mut added = add_photos(&rig.state, &paths).unwrap().added;
+    let kept = added.remove(0);
+    assert_eq!(kept.info.title, "Kept");
+    // The photo and its sidecar are both gone: there is nothing to read.
+    fs::remove_file(&paths[0]).unwrap();
+    fs::remove_file(&sidecar).unwrap();
+    let again = read_info_again(&rig.state, &[kept.id.clone(), added[0].id.clone()]).unwrap();
+    assert_eq!(again.len(), 2);
+    assert_eq!(again[0], kept);
+    close_book(&rig.state);
+    let opened = open_book(&rig.state, &rig.data(), &rig.book("b.tidings")).unwrap();
+    assert_eq!(opened.photos[0], kept);
+}
+
+#[test]
+fn a_book_file_updates_several_photos_all_or_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f.tidings");
+    let photos = write_test_photos(dir.path(), 2).unwrap();
+    let mut file = BookFile::create(&path, "{}").unwrap();
+    let mut records: Vec<_> = photos.iter().map(|p| read_photo(p).unwrap()).collect();
+    file.add_photos(&records).unwrap();
+    for r in &mut records {
+        r.info.title = "T".into();
+    }
+    file.update_photos(&records).unwrap();
+    assert!(file.photos().unwrap().iter().all(|p| p.info.title == "T"));
+    // One unknown id fails the whole batch.
+    records[1].id = "nope".into();
+    records[0].info.title = "U".into();
+    assert!(file.update_photos(&records).is_err());
+    assert_eq!(file.photos().unwrap()[0].info.title, "T");
+}
+
+#[test]
+fn a_pasted_picture_and_its_photo_are_written_together_or_not_at_all() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("f.tidings");
+    let mut file = BookFile::create(&path, "{}").unwrap();
+    let mut record = read_photo(&write_test_photos(dir.path(), 1).unwrap()[0]).unwrap();
+    record.source = PhotoSource::Pasted {
+        id: "blob-1".into(),
+    };
+    file.add_pasted_photo(b"png", &record).unwrap();
+    assert_eq!(file.pasted("blob-1").unwrap(), b"png");
+    assert_eq!(file.photos().unwrap().len(), 1);
+    // The same photo id twice fails, and the second blob is not kept.
+    record.source = PhotoSource::Pasted {
+        id: "blob-2".into(),
+    };
+    assert!(file.add_pasted_photo(b"png2", &record).is_err());
+    assert!(file.pasted("blob-2").is_err());
+}

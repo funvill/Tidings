@@ -124,6 +124,20 @@ pub fn set_theme(theme: &str) -> std::io::Result<()> {
     set_theme_in(&data_dir(), theme)
 }
 
+/// `set_last_folder` for a given data folder.
+pub fn set_last_folder_in(dir: &Path, folder: &str) -> std::io::Result<()> {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load_settings_in(dir);
+    s.last_folder = Some(folder.to_string());
+    save_settings_in(dir, &s)
+}
+
+/// Remembers the folder the last pick was made in, changing only that
+/// setting, under the settings lock.
+pub fn set_last_folder(folder: &str) -> std::io::Result<()> {
+    set_last_folder_in(&data_dir(), folder)
+}
+
 /// The saved settings, or the defaults when missing or unreadable. A corrupt
 /// file is left where it is.
 pub fn load_settings() -> Settings {
@@ -250,6 +264,17 @@ mod tests {
         note_recent_in(d.path(), "a");
         assert_eq!(fs::read(d.path().join("settings.json.bad")).unwrap(), bytes);
         assert_eq!(load_settings_in(d.path()).recent_books, ["a"]);
+    }
+
+    #[test]
+    fn set_last_folder_changes_only_the_folder() {
+        let d = tempfile::tempdir().unwrap();
+        set_theme_in(d.path(), "dark").unwrap();
+        note_recent_in(d.path(), "a.tidings");
+        set_last_folder_in(d.path(), "C:/pics").unwrap();
+        let s = load_settings_in(d.path());
+        assert_eq!(s.last_folder.as_deref(), Some("C:/pics"));
+        assert_eq!((s.theme.as_str(), s.recent_books.len()), ("dark", 1));
     }
 
     #[test]

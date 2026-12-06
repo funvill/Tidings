@@ -66,4 +66,57 @@ describe("the fake shell", () => {
     expect((await f.openRequestTake()).books).toEqual(["a.tidings"]);
     expect((await f.openRequestTake()).books).toEqual([]);
   });
+
+  it("keeps the open book open when another cannot be opened", async () => {
+    const f = createFakeApi();
+    await f.bookNew("a.tidings", "{}");
+    await expect(f.bookOpen("nothing.tidings")).rejects.toMatchObject({ kind: "Io" });
+    await expect(f.photosAdd(["x.jpg"])).resolves.toMatchObject({ added: [{ file_name: "x.jpg" }] });
+  });
+
+  it("replaces a book that is not open, and refuses to replace the one that is", async () => {
+    const f = createFakeApi();
+    await f.bookNew("old.tidings", '{"old":1}');
+    await f.bookNew("b.tidings", "{}");
+    await f.bookNew("old.tidings", '{"new":1}');
+    await f.bookClose();
+    expect((await f.bookOpen("old.tidings")).doc_json).toBe('{"new":1}');
+    await expect(f.bookNew("old.tidings", "{}")).rejects.toMatchObject({ kind: "Io" });
+  });
+
+  it("sorts what it adds and refuses, once each, like the shell", async () => {
+    const f = createFakeApi();
+    await f.bookNew("a.tidings", "{}");
+    const r = await f.photosAdd(["C:/p/z.jpg", "C:/p/b.txt", "C:/p/a.jpg", "C:/p/a.jpg", "C:/p/a.cr2"]);
+    expect(r.added.map((p) => p.file_name)).toEqual(["a.jpg", "z.jpg"]);
+    expect(r.refused.map((x) => x.name)).toEqual(["a.cr2", "b.txt"]);
+  });
+
+  it("refuses a picture whose file is gone", async () => {
+    const f = createFakeApi();
+    await f.bookNew("a.tidings", "{}");
+    f.control.deleteFile("C:/p/gone.jpg");
+    const r = await f.photosAdd(["C:/p/gone.jpg"]);
+    expect(r.added).toEqual([]);
+    expect(r.refused).toEqual([{ name: "gone.jpg", reason: "The file is not there any more." }]);
+  });
+
+  it("forgets everything on reset, and the shared api is reset after each test", async () => {
+    const f = createFakeApi();
+    await f.bookNew("a.tidings", "{}");
+    f.control.queuePickBook("x");
+    f.control.reset();
+    expect(f.control.openBook()).toBeNull();
+    expect(await f.pickBook()).toBeNull();
+    expect((await f.settings.get()).recent_books).toEqual([]);
+  });
+
+  it("starts each test with the shared api empty (part one: leave something behind)", async () => {
+    await (api as FakeApi).bookNew("leak.tidings", "{}");
+    expect((api as FakeApi).control.openBook()).not.toBeNull();
+  });
+
+  it("starts each test with the shared api empty (part two: it is gone)", () => {
+    expect((api as FakeApi).control.openBook()).toBeNull();
+  });
 });
