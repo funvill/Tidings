@@ -23,8 +23,7 @@
 .td-start__body {
   display: flex;
   flex: 1;
-  align-items: center;
-  justify-content: center;
+  min-height: 0;
 }
 
 .td-start__tools {
@@ -35,6 +34,11 @@
 
 .td-start__body {
   overflow-y: auto;
+}
+
+/* Centred by its margins, so a long list scrolls instead of being cut off at the top. */
+.td-start__column {
+  margin: auto;
 }
 
 .td-start__column {

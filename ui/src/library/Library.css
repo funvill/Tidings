@@ -21,13 +21,15 @@
   align-self: flex-start;
 }
 
-/* The filter fills the column; its three choices share the width. */
+/* The filter fills the column; its three choices share the width, and
+   wrap onto a second line when the counts do not fit beside each other. */
 .td-library__head .td-segmented {
   display: flex;
+  flex-wrap: wrap;
 }
 
 .td-library__head .td-segmented__segment {
-  flex: 1;
+  flex: 1 1 auto;
   justify-content: center;
   padding: 0 var(--space-2);
   white-space: nowrap;

@@ -12,7 +12,6 @@ import {
   TextField,
   type MenuEntry,
 } from "../controls";
-import { focusableIn } from "../controls/focus";
 import { Icon } from "../icons";
 import { Library } from "../library/Library";
 import { pastePhotos } from "../library/adding";
@@ -22,8 +21,14 @@ import { closeBook, saveCopy } from "./session";
 import { applyTheme, currentThemeSetting, type ThemeSetting } from "./theme";
 import "./BookWindow.css";
 
-const LIBRARY = { initial: 280, min: 220, max: 520 };
-const SIDE = { initial: 280, min: 220, max: 440 };
+// At the 960 px narrowest window, both at their widest still leave the pages 188 px.
+const LIBRARY = { initial: 280, min: 220, max: 400 };
+const SIDE = { initial: 280, min: 220, max: 360 };
+
+/** A saved width, kept inside the column's limits; the default when there is none. */
+function within(saved: number | null, limits: { initial: number; min: number; max: number }): number {
+  return saved === null ? limits.initial : Math.min(limits.max, Math.max(limits.min, saved));
+}
 
 /** Whether a key press is typing into a field, which keeps its keys. */
 function typing(target: EventTarget | null): boolean {
@@ -105,9 +110,9 @@ function useColumns() {
       .get()
       .then((s) => {
         if (!live) return;
-        if (s.library_width !== null) setLibrary(s.library_width);
-        if (s.side_width !== null) setSide(s.side_width);
-        widths.current = { library: s.library_width ?? LIBRARY.initial, side: s.side_width ?? SIDE.initial };
+        widths.current = { library: within(s.library_width, LIBRARY), side: within(s.side_width, SIDE) };
+        setLibrary(widths.current.library);
+        setSide(widths.current.side);
       })
       .catch(() => {});
     return () => {
@@ -145,7 +150,8 @@ export function BookWindow() {
         const step = e.shiftKey ? -1 : 1;
         const next = list[at < 0 ? (e.shiftKey ? list.length - 1 : 0) : (at + step + list.length) % list.length];
         if (next === undefined) return;
-        const target = next.querySelector<HTMLElement>("[role='listbox']") ?? focusableIn(next)[0] ?? next;
+        // The library's grid takes the keys; elsewhere the region itself does.
+        const target = next.querySelector<HTMLElement>("[role='listbox']") ?? next;
         target.focus();
         return;
       }

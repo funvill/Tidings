@@ -77,12 +77,16 @@ export function PhotoGrid({
     if (top !== scrollTop) scrollTo(top);
   };
 
-  // After an add, the photo named first is brought into view.
-  const lastReveal = useRef(reveal);
+  // After an add, the photo named first is brought into view: once it is in
+  // the list, which may be a draw later, when the filter has switched to All.
+  // A grid that has just appeared shows the keyboard's photo too.
+  const lastReveal = useRef<number | null>(null);
   useEffect(() => {
     if (lastReveal.current === reveal) return;
+    const index = indexOf(current);
+    if (index < 0 && current !== null && lastReveal.current !== null) return;
     lastReveal.current = reveal;
-    show(indexOf(current));
+    show(index);
   });
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

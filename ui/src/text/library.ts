@@ -71,8 +71,6 @@ export const libraryText = {
     if (cover) return "Used on the cover";
     return `Used on ${list}`;
   },
-  pasted: "Pasted picture, kept inside the book",
-  selectedCount: (n: number) => `${photos(n)} selected`,
 };
 
 /** "14 Apr 2026, 09:30" from the shell's ISO local time, or null when there is none. */

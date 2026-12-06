@@ -113,6 +113,33 @@ describe("the library", () => {
     expect(tile("IMG_0002.jpg")).toHaveAttribute("aria-selected", "true");
   });
 
+  it("scrolls to a photo added again far down the grid, under All and from Favourites", async () => {
+    await makeBook({ photos: photoPaths(1000), favourites: ["IMG_0001.jpg"] });
+    await openInApp();
+    fake.control.queuePickPhotos(["C:\\Photos\\IMG_0900.jpg"]);
+    await userEvent.click(screen.getByRole("button", { name: "Add photos…" }));
+    expect(await screen.findByRole("option", { name: "IMG_0900.jpg" })).toHaveAttribute("aria-selected", "true");
+
+    await userEvent.click(screen.getByRole("radio", { name: "Favourites 1" }));
+    fake.control.queuePickPhotos(["C:\\Photos\\IMG_0800.jpg"]);
+    await userEvent.click(screen.getByRole("button", { name: "Add photos…" }));
+    expect(await screen.findByRole("option", { name: "IMG_0800.jpg" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("radio", { name: "All 1000" })).toBeChecked();
+  });
+
+  it("acts only on selected photos the filter shows", async () => {
+    await makeBook({ photos: photoPaths(3), favourites: ["IMG_0001.jpg", "IMG_0002.jpg"] });
+    await openInApp();
+    await userEvent.click(screen.getByRole("radio", { name: "Favourites 2" }));
+    await userEvent.click(tile("IMG_0001.jpg, favourite"));
+    await userEvent.keyboard("s");
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    await userEvent.keyboard("{Delete}");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(api.photosRemove).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region", { name: "Photo details" })).not.toBeInTheDocument();
+  });
+
   it("lists refused files and their reasons behind Show", async () => {
     await makeBook({ photos: photoPaths(1) });
     await openInApp();

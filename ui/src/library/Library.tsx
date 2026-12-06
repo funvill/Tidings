@@ -102,14 +102,13 @@ export function Library({ width }: LibraryProps) {
   const book = useBook((s) => s.book);
   const library = useBook((s) => s.library);
   const missingIds = useBook((s) => s.missing);
-  const selection = useBook((s) => s.selection.photos);
+  const allSelected = useBook((s) => s.selection.photos);
   const select = useBook((s) => s.select);
   const { filter, current, anchor, reveal, refused, setFilter, setCurrent, showRefused } = useLibraryView();
   const [confirm, setConfirm] = useState<{ ids: string[]; placed: number } | null>(null);
 
   const used = useMemo(() => (book === null ? new Map<string, number>() : usedPhotoIds(book)), [book]);
   const missing = useMemo(() => new Set(missingIds), [missingIds]);
-  const selected = useMemo(() => new Set(selection), [selection]);
   const counts = useMemo(
     () => ({
       all: library.length,
@@ -124,6 +123,12 @@ export function Library({ width }: LibraryProps) {
     return library;
   }, [library, used, filter]);
   const order = useMemo(() => shown.map((p) => p.id), [shown]);
+  // Only what the filter shows counts as selected: S and Delete never reach a hidden photo.
+  const selection = useMemo(() => {
+    const visible = new Set(order);
+    return allSelected.filter((id) => visible.has(id));
+  }, [allSelected, order]);
+  const selected = useMemo(() => new Set(selection), [selection]);
 
   // An add selects what it named; if the filter hides it, show everything.
   const seenReveal = useRef(reveal);
