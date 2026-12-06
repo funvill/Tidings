@@ -415,7 +415,7 @@ The owner answered three more rounds of questions on 2026-12-06 and pointed at t
 
 ### What the owner's past books show
 
-Eight BookWright books and a folder of saved layouts were read (read-only) at `\chipkin_nas\stevenault.projects	.photobook`.
+Eight BookWright books and a folder of saved layouts were read (read-only) at `\chipkin_nas\steven\vault\1.projects\11.photobook`.
 
 - Books run 80 to 160 pages and hold 400 to 940 photos.
 - A page usually has 4 to 7 photos. Six is the most common. Some pages have 16 to 25.
