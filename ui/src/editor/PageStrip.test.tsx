@@ -71,6 +71,8 @@ describe("PageStrip", () => {
     render(<PageStrip />);
     const img = tiles()[2]!.querySelector("img");
     expect(img).toHaveAttribute("src", thumbUrl("a", 0));
+    // Drawn once, not once per page.
+    expect(tiles()[2]!.querySelectorAll("img")).toHaveLength(1);
   });
 
   it("keeps fewer than 40 tiles in the page for a 240-page book", () => {

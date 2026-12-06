@@ -116,12 +116,17 @@
 
 .td-strip__origin,
 .td-strip__page,
+.td-strip__clip,
 .td-strip__plane,
 .td-strip__empty,
 .td-strip__thumb .td-frame-border,
 .td-strip__thumb .td-frame-photo,
 .td-strip__thumb .td-frame-photo img {
   position: absolute;
+}
+
+.td-strip__clip {
+  overflow: hidden;
 }
 
 .td-strip__page {

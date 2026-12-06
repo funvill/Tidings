@@ -40,16 +40,26 @@ interface ThumbProps {
 const SpreadThumb = memo(function SpreadThumb({ book, index, ctx, byId }: ThumbProps) {
   const drawing = stripDrawing(book, index, ctx);
   const z = THUMB_ZOOM;
+  // One clip over the pages the spread has, so each picture is drawn once.
+  const boxes = drawing.pages.map((p) => bleedBox(p.side));
+  const clip =
+    boxes.length === 0
+      ? null
+      : {
+          x: Math.min(...boxes.map((b) => b.x)),
+          y: -BLEED,
+          w: Math.max(...boxes.map((b) => b.x + b.w)) - Math.min(...boxes.map((b) => b.x)),
+          h: SPREAD_H,
+        };
   return (
     <div className="td-strip__thumb" style={{ width: SPREAD_W * z, height: SPREAD_H * z }} aria-hidden="true">
       <div className="td-strip__origin" style={{ left: BLEED * z, top: BLEED * z }}>
         {drawing.pages.map((page) => (
-          <div
-            key={page.side}
-            className="td-strip__page"
-            style={{ ...placeAt(bleedBox(page.side), z), background: page.paper }}
-          >
-            <div className="td-strip__plane" style={{ left: -bleedBox(page.side).x * z, top: -bleedBox(page.side).y * z }}>
+          <div key={page.side} className="td-strip__page" style={{ ...placeAt(bleedBox(page.side), z), background: page.paper }} />
+        ))}
+        {clip !== null && (
+          <div className="td-strip__clip" style={placeAt(clip, z)}>
+            <div className="td-strip__plane" style={{ left: -clip.x * z, top: -clip.y * z }}>
               {drawing.frames.map((f) =>
                 f.state === "photo" ? (
                   <FramePicture key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={z} url={thumb} />
@@ -59,7 +69,7 @@ const SpreadThumb = memo(function SpreadThumb({ book, index, ctx, byId }: ThumbP
               )}
             </div>
           </div>
-        ))}
+        )}
       </div>
     </div>
   );
