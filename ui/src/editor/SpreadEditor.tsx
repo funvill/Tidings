@@ -118,10 +118,21 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const coverage = useCoverage();
   const byId = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
   const missingSet = useMemo(() => new Set(missing), [missing]);
-  const modes = useRef({ cropping, editing });
+  // A crop or edit whose item has gone (an undo, the photo removed) is over:
+  // only one whose frame, photo or text box is still here counts.
+  const cropFrame = cropping === null ? undefined : spread?.frames.find((f) => f.id === cropping);
+  const cropPhoto =
+    cropFrame?.photoId == null || missing.includes(cropFrame.photoId) || book.removed.includes(cropFrame.photoId)
+      ? undefined
+      : photos.find((p) => p.id === cropFrame.photoId);
+  const croppingNow = cropFrame !== undefined && cropPhoto !== undefined ? cropFrame.id : null;
+  const editText = editing?.kind === "text" ? spread?.texts.find((t) => t.id === editing.id) : undefined;
+  const editFrame = editing?.kind === "caption" ? spread?.frames.find((f) => f.id === editing.id) : undefined;
+  const editingNow = editText !== undefined || editFrame !== undefined ? editing : null;
+  const modes = useRef({ cropping: croppingNow, editing: editingNow });
   useLayoutEffect(() => {
     zoomNow.current = zoom;
-    modes.current = { cropping, editing };
+    modes.current = { cropping: croppingNow, editing: editingNow };
   });
 
   const toPt = useCallback((client: Point): Point => {
@@ -186,8 +197,27 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
 
   // ------------------------------------------------------------ gestures
 
+  /** The outcome with only the items still on the spread on screen (an undo may take some away mid-drag). */
+  const stillHere = (out: Outcome | null): Outcome | null => {
+    const st = useBook.getState();
+    const s = st.book?.spreads[st.view.spreadIndex];
+    if (out === null || s === undefined) return null;
+    const here = (id: string) => s.frames.some((f) => f.id === id) || s.texts.some((t) => t.id === id);
+    if (out.kind === "move") {
+      const ids = out.ids.filter(here);
+      return ids.length === 0 ? null : { ...out, ids };
+    }
+    if (out.kind === "resize") return here(out.id) ? out : null;
+    if (out.kind === "photo") return here(out.frameId) ? out : null;
+    return out;
+  };
+
   const showLive = (p: Pointer) => {
-    const out = current(p);
+    const out = stillHere(current(p));
+    if (out === null) {
+      setPreview(null);
+      setPhotoDrag(null);
+    }
     const st = useBook.getState();
     const b = st.book;
     if (out === null || b === null) return;
@@ -214,7 +244,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     return { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(p.x - q.x), h: Math.abs(p.y - q.y) };
   };
 
-  const apply = (out: Outcome | null) => {
+  const apply = (raw: Outcome | null) => {
+    const out = stillHere(raw);
     const st = useBook.getState();
     const b = st.book;
     if (out === null || b === null) return;
@@ -281,6 +312,12 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       apply(outcome);
     };
     const onKey = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      // Undo or redo in the middle of a drag would pull the book from under it.
+      if ((e.ctrlKey || e.metaKey) && (key === "z" || key === "y")) {
+        e.preventDefault();
+        return;
+      }
       if (e.key !== "Escape") return;
       e.preventDefault();
       e.stopPropagation();
@@ -420,7 +457,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
 
   const onContextMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
     e.preventDefault();
-    if (modes.current.cropping !== null) return;
+    // The menu key and Shift+F10 opened the menu already; the event Windows sends after them would replace it.
+    if (modes.current.cropping !== null || overlayOpen()) return;
     const pt = toPt({ x: e.clientX, y: e.clientY });
     const b = useBook.getState().book;
     if (b === null) return;
@@ -527,11 +565,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const shownSpread = shown.spreads[index] ?? spread;
   const rectOf = (id: string) => shownSpread.frames.find((f) => f.id === id)?.rect ?? shownSpread.texts.find((t) => t.id === id)?.rect;
 
-  const cropFrame = cropping === null ? undefined : spread.frames.find((f) => f.id === cropping);
-  const cropPhoto = cropFrame?.photoId == null ? undefined : byId.get(cropFrame.photoId);
-  const editText = editing?.kind === "text" ? spread.texts.find((t) => t.id === editing.id) : undefined;
-  const editFrame = editing?.kind === "caption" ? spread.frames.find((f) => f.id === editing.id) : undefined;
-  const one = items.length === 1 && cropFrame === undefined && editing === null && marquee === null ? rectOf(items[0]!) : undefined;
+  const one = items.length === 1 && croppingNow === null && editingNow === null && marquee === null ? rectOf(items[0]!) : undefined;
   const target = photoDrag?.target ?? libTarget;
   const targetRect = target === null ? undefined : target.kind === "frame" ? rectOf(target.id) : target.kind === "gap" ? target.rect : undefined;
 
@@ -552,7 +586,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       {marquee !== null && <Marquee rect={marquee} zoom={zoom} />}
       {targetRect !== undefined && <DropHighlight rect={targetRect} zoom={zoom} />}
       {one !== undefined && <Handles rect={one} zoom={zoom} />}
-      {cropFrame !== undefined && cropPhoto !== undefined && <CropMode key={cropFrame.id} frame={cropFrame} photo={cropPhoto} zoom={zoom} onDone={finishCrop} />}
+      {croppingNow !== null && cropFrame !== undefined && cropPhoto !== undefined && <CropMode key={cropFrame.id} frame={cropFrame} photo={cropPhoto} zoom={zoom} onDone={finishCrop} />}
       {editText !== undefined && (
         <TextEditor
           key={editText.id}
@@ -571,7 +605,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       {editFrame !== undefined && (
         <TextEditor
           key={editFrame.id}
-          box={frameParts({ ...editFrame, caption: editFrame.caption === "" ? " " : editFrame.caption }, book.settings.captionStyle).caption ?? editFrame.rect}
+          box={frameParts({ ...editFrame, caption: editFrame.caption.trim() === "" ? "x" : editFrame.caption }, book.settings.captionStyle).caption ?? editFrame.rect}
           style={book.settings.captionStyle}
           value={editFrame.caption}
           zoom={zoom}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { api, type PhotoRecord } from "../api";
 import { visibleLibrary } from "../book/library";
 import { photoPlaces, usedPhotoIds } from "../book/model";
@@ -114,6 +114,11 @@ const DRAG_START = 4;
 function useTileDrag(selection: string[]) {
   const dragged = useRef(false);
   const pending = useRef<(() => void) | null>(null);
+  // Read at the press, so the handler stays the same and the tiles are not drawn again.
+  const selected = useRef(selection);
+  useLayoutEffect(() => {
+    selected.current = selection;
+  });
   useEffect(() => () => pending.current?.(), []);
   const onPointerDown = useCallback(
     (id: string, e: PointerEvent) => {
@@ -121,7 +126,7 @@ function useTileDrag(selection: string[]) {
       pending.current?.();
       if (e.button !== 0) return;
       const start = { x: e.clientX, y: e.clientY };
-      const ids = selection.includes(id) ? selection : [id];
+      const ids = selected.current.includes(id) ? selected.current : [id];
       const onMove = (m: globalThis.PointerEvent) => {
         if (Math.hypot(m.clientX - start.x, m.clientY - start.y) < DRAG_START) return;
         stop();
@@ -139,7 +144,7 @@ function useTileDrag(selection: string[]) {
       window.addEventListener("pointercancel", stop);
       pending.current = stop;
     },
-    [selection],
+    [],
   );
   /** Whether a click is the end of a drag, which is not a click; asking forgets it. */
   const wasDrag = useCallback(() => {

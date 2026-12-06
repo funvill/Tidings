@@ -247,7 +247,54 @@ describe("crop mode", () => {
   });
 });
 
+describe("modes whose item goes", () => {
+  it("leaves crop mode when the frame's photo goes, and the spread answers again", () => {
+    openWith([frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a"), frame("f2", { x: 400, y: 100, w: 200, h: 200 })]);
+    render(<Stage measure={five} />);
+    fireEvent.doubleClick(spreadEl(), client(150, 150));
+    expect(screen.getByRole("toolbar", { name: "Crop" })).toBeInTheDocument();
+    act(() => useBook.getState().change("Remove", (d) => void (d.spreads[2]!.frames[0]!.photoId = null)));
+    expect(screen.queryByRole("toolbar", { name: "Crop" })).toBeNull();
+    click(450, 150);
+    expect(selected()).toEqual(["f2"]);
+  });
+
+  it("survives an undo that takes away the item being dragged", () => {
+    openWith([]);
+    render(<Stage measure={five} />);
+    act(() => useBook.getState().change("Add", (d) => void d.spreads[2]!.frames.push(frame("f9", { x: 100, y: 100, w: 200, h: 200 }))));
+    fireEvent.pointerDown(spreadEl(), { button: 0, pointerId: 1, ...client(150, 150) });
+    fireEvent.pointerMove(window, { pointerId: 1, ...client(200, 150) });
+    // Ctrl+Z during a drag is kept from the window's undo.
+    const key = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
+    window.dispatchEvent(key);
+    expect(key.defaultPrevented).toBe(true);
+    // The top bar's Undo still can: the drag carries on without the item, and commits nothing.
+    act(() => useBook.getState().undo());
+    expect(() => fireEvent.pointerMove(window, { pointerId: 1, ...client(260, 150) })).not.toThrow();
+    expect(() => fireEvent.pointerUp(window, { pointerId: 1, ...client(260, 150) })).not.toThrow();
+    expect(useBook.getState().book!.spreads[2]!.frames).toHaveLength(0);
+    expect(useBook.getState().canRedo).toBe(true);
+  });
+});
+
 describe("text", () => {
+  it("adds a caption from the menu, edited over the caption strip, in one step", async () => {
+    openWith([frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]);
+    render(<Stage measure={five} />);
+    fireEvent.contextMenu(spreadEl(), client(150, 150));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Add caption" }));
+    const area = screen.getByRole("textbox", { name: "Caption" });
+    // A 9 pt caption line is 14.4 pt, at the foot of the frame.
+    const box = area.parentElement as HTMLElement;
+    expect([box.style.top, box.style.height]).toEqual(["285.6px", "14.4px"]);
+    await userEvent.type(area, "Kyoto");
+    await userEvent.keyboard("{Escape}");
+    expect(useBook.getState().book!.spreads[2]!.frames[0]!.caption).toBe("Kyoto");
+    act(() => useBook.getState().undo());
+    expect(useBook.getState().book!.spreads[2]!.frames[0]!.caption).toBe("");
+  });
+
   const box = { id: "t1", rect: { x: 900, y: 100, w: 300, h: 100 }, text: "Hello", style: newBook("x", "premium-matte").settings.textStyle, role: "free" as const };
 
   it("edits text in place on a double-click, commits on Escape, and names characters the font lacks", async () => {
@@ -288,6 +335,9 @@ describe("the context menu", () => {
     expect(document.activeElement).toBe(spreadEl());
     await userEvent.keyboard("{Shift>}{F10}{/Shift}");
     expect(screen.getByRole("menu")).toBeInTheDocument();
+    // A contextmenu event that follows the key, even over paper, keeps the frame's menu.
+    fireEvent.contextMenu(spreadEl(), client(1200, 400));
+    expect(screen.getByRole("menuitem", { name: "Remove photo" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("menuitem", { name: "Remove photo" }));
     expect(useBook.getState().book!.spreads[2]!.frames[0]!.photoId).toBeNull();
   });

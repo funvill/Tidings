@@ -328,8 +328,10 @@
   max-width: none;
 }
 
+/* Its layer has no width: without max-content it would shrink its controls to nothing. */
 .td-crop-bar {
   display: flex;
+  width: max-content;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-3);
