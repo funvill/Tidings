@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newBook } from './model';
-import { startAutosave, useBook } from './store';
+import { flushAutosave, startAutosave, useBook } from './store';
 
 function openFresh() {
   useBook.getState().close();
@@ -44,6 +44,15 @@ describe('book store history', () => {
     expect(before?.title).toBe('Start');
   });
 
+  it('ignores a change that changes nothing', () => {
+    const before = useBook.getState().book;
+    const revision = useBook.getState().revision;
+    useBook.getState().change('Nothing', () => {});
+    expect(useBook.getState().book).toBe(before);
+    expect(useBook.getState().canUndo).toBe(false);
+    expect(useBook.getState().revision).toBe(revision);
+  });
+
   it('does not make library changes undo steps', () => {
     useBook.getState().setLibrary([{ id: 'p1' }]);
     expect(useBook.getState().library).toEqual([{ id: 'p1' }]);
@@ -83,7 +92,7 @@ describe('autosave', () => {
     expect(save).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(save).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(save.mock.calls[0]![0] as string).title).toBe('C');
+    expect(JSON.parse(save.mock.calls[0]![1] as string).title).toBe('C');
     expect(useBook.getState().saveState).toBe('saved');
   });
 
@@ -106,5 +115,79 @@ describe('autosave', () => {
     stop();
     await vi.advanceTimersByTimeAsync(500);
     expect(save).not.toHaveBeenCalled();
+  });
+
+  it('writes the edit when the book closes mid-wait', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    stop = startAutosave(save);
+    rename('Last');
+    await vi.advanceTimersByTimeAsync(300);
+    useBook.getState().close();
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]![0]).toBe('C:/books/a.tidings');
+    expect(JSON.parse(save.mock.calls[0]![1] as string).title).toBe('Last');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(useBook.getState().saveState).toBe('saved');
+  });
+
+  it('writes the old book to the old path when another book opens mid-wait', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    stop = startAutosave(save);
+    rename('Old edit');
+    useBook.getState().open('C:/books/b.tidings', newBook('B', 'premium-matte'), []);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(save.mock.calls[0]![0]).toBe('C:/books/a.tidings');
+    expect(JSON.parse(save.mock.calls[0]![1] as string).title).toBe('Old edit');
+  });
+
+  it('exports flush to save at once', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    stop = startAutosave(save);
+    rename('Now');
+    await flushAutosave();
+    expect(save).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it('serialises saves so they finish in order', async () => {
+    const order: string[] = [];
+    const releases: (() => void)[] = [];
+    const save = vi.fn((_p: string, json: string) => {
+      order.push(`start ${JSON.parse(json).title}`);
+      return new Promise<void>((resolve) =>
+        releases.push(() => {
+          order.push(`end ${JSON.parse(json).title}`);
+          resolve();
+        }),
+      );
+    });
+    stop = startAutosave(save, 100);
+    rename('One');
+    await vi.advanceTimersByTimeAsync(100);
+    rename('Two');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(save).toHaveBeenCalledTimes(1);
+    releases[0]!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    releases[1]!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(['start One', 'end One', 'start Two', 'end Two']);
+    expect(useBook.getState().saveState).toBe('saved');
+  });
+
+  it('ignores a late result after the book closes', async () => {
+    let fail: (e: Error) => void = () => {};
+    const save = vi.fn(() => new Promise<void>((_, reject) => (fail = reject)));
+    stop = startAutosave(save, 100);
+    rename('A');
+    await vi.advanceTimersByTimeAsync(100);
+    useBook.getState().close();
+    fail(new Error('late'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useBook.getState().saveState).toBe('saved');
   });
 });

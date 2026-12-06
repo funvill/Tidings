@@ -42,6 +42,10 @@ interface Step {
 }
 let undoStack: Step[] = [];
 let redoStack: Step[] = [];
+// Bumped by open and close; a save that finishes under another generation is stale.
+let generation = 0;
+// Set by startAutosave: saves the current book now, if it has unsaved edits.
+let flushHook: (() => Promise<void>) | null = null;
 
 export const useBook = create<BookState>()((set, get) => {
   const flags = () => ({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
@@ -56,11 +60,15 @@ export const useBook = create<BookState>()((set, get) => {
     revision: 0,
 
     open(path, book, library) {
+      void flushHook?.();
+      generation++;
       undoStack = [];
       redoStack = [];
       set({ path, book, library, selection: { photos: [] }, ...flags(), saveState: 'saved' });
     },
     close() {
+      void flushHook?.();
+      generation++;
       undoStack = [];
       redoStack = [];
       set({ path: null, book: null, library: [], selection: { photos: [] }, ...flags(), saveState: 'saved' });
@@ -68,10 +76,12 @@ export const useBook = create<BookState>()((set, get) => {
     change(label, fn) {
       const { book, revision } = get();
       if (!book) return;
+      const next = produce(book, fn);
+      if (next === book) return;
       undoStack.push({ label, book });
       if (undoStack.length > UNDO_LIMIT) undoStack.shift();
       redoStack = [];
-      set({ book: produce(book, fn), ...flags(), revision: revision + 1 });
+      set({ book: next, ...flags(), revision: revision + 1 });
     },
     undo() {
       const { book, revision } = get();
@@ -93,42 +103,92 @@ export const useBook = create<BookState>()((set, get) => {
   };
 });
 
+/** Saves the open book now if it has unsaved edits. Call before the window closes. */
+export function flushAutosave(): Promise<void> {
+  return flushHook?.() ?? Promise.resolve();
+}
+
 /**
- * Saves the book `delayMs` after the last edit. A failed save sets `failed`; the
- * next edit schedules another try. Returns a function that stops it.
+ * Saves the book `delayMs` after the last edit, to the path it was opened from.
+ * Closing or opening a book first saves the edits still waiting. Saves run one
+ * at a time, in order. A failed save sets `failed`; the next edit schedules
+ * another try. Returns a function that stops it.
  */
-export function startAutosave(save: (bookJson: string) => Promise<void>, delayMs = AUTOSAVE_DELAY_MS): () => void {
+export function startAutosave(
+  save: (path: string, bookJson: string) => Promise<void>,
+  delayMs = AUTOSAVE_DELAY_MS,
+): () => void {
+  interface Snapshot {
+    path: string;
+    json: string;
+    revision: number;
+    generation: number;
+  }
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
+  let dirty = false;
   let lastRevision = useBook.getState().revision;
+  let inFlight: Promise<void> | null = null;
+  let queued: Snapshot | null = null;
 
-  const run = async () => {
-    timer = undefined;
-    const { book, revision } = useBook.getState();
-    if (stopped || !book) return;
-    useBook.setState({ saveState: 'saving' });
+  const write = async (snap: Snapshot): Promise<void> => {
     let next: 'saved' | 'failed' = 'saved';
     try {
-      await save(JSON.stringify(book));
+      await save(snap.path, snap.json);
     } catch {
       next = 'failed';
     }
-    // An edit made while saving has already set 'waiting' and a new timer.
-    if (!stopped && useBook.getState().revision === revision) useBook.setState({ saveState: next });
+    // Only touch the state if the same book is still open and unedited since.
+    if (!stopped && snap.generation === generation && useBook.getState().revision === snap.revision) {
+      useBook.setState({ saveState: next });
+    }
+  };
+
+  const drain = (first: Snapshot): Promise<void> => {
+    const task = (async () => {
+      let snap: Snapshot | null = first;
+      while (snap) {
+        if (snap.generation === generation) useBook.setState({ saveState: 'saving' });
+        await write(snap);
+        snap = queued;
+        queued = null;
+      }
+    })().finally(() => {
+      inFlight = null;
+    });
+    inFlight = task;
+    return task;
+  };
+
+  const flush = (): Promise<void> => {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    const { path, book, revision } = useBook.getState();
+    if (!dirty || !path || !book) return inFlight ?? Promise.resolve();
+    dirty = false;
+    const snap = { path, json: JSON.stringify(book), revision, generation };
+    if (inFlight) {
+      queued = snap;
+      return inFlight;
+    }
+    return drain(snap);
   };
 
   const unsubscribe = useBook.subscribe((state) => {
     if (state.revision === lastRevision) return;
     lastRevision = state.revision;
     if (!state.book) return;
+    dirty = true;
     useBook.setState({ saveState: 'waiting' });
     if (timer !== undefined) clearTimeout(timer);
-    timer = setTimeout(() => void run(), delayMs);
+    timer = setTimeout(() => void flush(), delayMs);
   });
 
+  flushHook = flush;
   return () => {
     stopped = true;
     unsubscribe();
     if (timer !== undefined) clearTimeout(timer);
+    if (flushHook === flush) flushHook = null;
   };
 }
