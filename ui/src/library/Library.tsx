@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 import { api, type PhotoRecord } from "../api";
+import { visibleLibrary } from "../book/library";
 import { photoPlaces, usedPhotoIds } from "../book/model";
 import { useBook } from "../book/store";
 import { Button, Dialog, EmptyState, Segmented, showToast, type SegmentOption } from "../controls";
@@ -120,13 +121,8 @@ export function Library({ width }: LibraryProps) {
   const path = useBook((s) => s.path);
   const bookId = book?.id ?? null;
 
-  // A photo the book removed is kept in the file until it is next opened; it is not in the library.
-  const removed = book?.removed;
-  const library = useMemo(() => {
-    if (removed === undefined || removed.length === 0) return everyRecord;
-    const gone = new Set(removed);
-    return everyRecord.filter((p) => !gone.has(p.id));
-  }, [everyRecord, removed]);
+  // Only the photos the book has not removed; see book/library.ts.
+  const library = useMemo(() => visibleLibrary({ library: everyRecord, book }), [everyRecord, book]);
 
   // The question belongs to the book it was asked about: another book open, it is gone.
   const asking = confirm !== null && confirm.path === path && confirm.bookId === bookId ? confirm : null;

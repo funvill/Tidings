@@ -213,6 +213,52 @@ describe("closing the window", () => {
     expect(await screen.findByText("Couldn't save: The disk is full.")).toBeInTheDocument();
   });
 
+  it("asks what to do when the last changes cannot be saved, with Keep open focused", async () => {
+    await makeBook();
+    await openInApp();
+    vi.mocked(api.bookSaveDoc).mockRejectedValue(ioProblem("The disk is full."));
+    rename("Unsaved");
+    act(() => fake.control.emitCloseRequested());
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Couldn't save your last changes: The disk is full.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Keep open" })).toHaveFocus();
+    expect(within(dialog).getByRole("button", { name: "Close without saving" })).toBeInTheDocument();
+    expect(api.windowCloseNow).not.toHaveBeenCalled();
+  });
+
+  it("closes the window when Close without saving is chosen", async () => {
+    await makeBook();
+    await openInApp();
+    vi.mocked(api.bookSaveDoc).mockRejectedValue(ioProblem("The disk is full."));
+    rename("Unsaved");
+    act(() => fake.control.emitCloseRequested());
+    await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(api.windowCloseNow).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("keeps the window open, and asks again at the next close, after Keep open", async () => {
+    await makeBook();
+    await openInApp();
+    vi.mocked(api.bookSaveDoc).mockRejectedValue(ioProblem("The disk is full."));
+    rename("Unsaved");
+    act(() => fake.control.emitCloseRequested());
+    await userEvent.click(await screen.findByRole("button", { name: "Keep open" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(api.windowCloseNow).not.toHaveBeenCalled();
+    act(() => fake.control.emitCloseRequested());
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("does not ask when the save works", async () => {
+    await makeBook();
+    await openInApp();
+    rename("Fine");
+    act(() => fake.control.emitCloseRequested());
+    await waitFor(() => expect(api.windowCloseNow).toHaveBeenCalled());
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
   it("closes at once with no book open", async () => {
     render(<App autosaveDelayMs={20} />);
     await waitFor(() => expect(fake.control.listeners().closeRequested).toBe(1));

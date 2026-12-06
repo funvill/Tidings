@@ -43,6 +43,8 @@ export interface FakeControls {
   /** Whether the page asked the window to close (windowCloseNow). */
   windowClosed(): boolean;
   emitExportProgress(progress: ExportProgress): void;
+  /** Puts a file on the "disk", where a find under its folder can turn it up. */
+  putFile(path: string): void;
   /** Takes a photo's file away, so opening its book lists it as missing. */
   deleteFile(path: string): void;
   /** Makes a book unopenable, as a damaged file would be. */
@@ -88,6 +90,7 @@ export function createFakeApi(): FakeApi {
   let settings: Settings = freshSettings();
   const disk = new Map<string, Stored>();
   const gone = new Set<string>();
+  const present = new Set<string>();
   const damaged = new Set<string>();
   let current: string | null = null;
   let counter = 0;
@@ -243,6 +246,28 @@ export function createFakeApi(): FakeApi {
     photosReadInfoAgain: vi.fn(async (ids: string[]) =>
       stored().photos.filter((p) => ids.includes(p.id)),
     ),
+    photosFind: vi.fn(async (folder: string) => {
+      const book = stored();
+      const norm = (s: string) => s.replaceAll("/", "\\").toLowerCase();
+      const prefix = norm(folder).replace(/\\+$/, "") + "\\";
+      const missing = book.photos.filter((p) => p.source.kind === "File" && gone.has(p.source.path));
+      const relinked: PhotoRecord[] = [];
+      for (const photo of missing) {
+        const hit = [...present]
+          .sort()
+          .find((f) => norm(f).startsWith(prefix) && baseName(f).toLowerCase() === photo.file_name.toLowerCase());
+        if (hit === undefined) continue;
+        const updated: PhotoRecord = { ...photo, source: { kind: "File", path: hit }, modified: photo.modified + 1 };
+        book.photos[book.photos.indexOf(photo)] = updated;
+        relinked.push(updated);
+      }
+      return { relinked, still_missing: missing.length - relinked.length };
+    }),
+    photosCheckMissing: vi.fn(async () =>
+      stored()
+        .photos.filter((p) => p.source.kind === "File" && gone.has(p.source.path))
+        .map((p) => p.id),
+    ),
     // A file is there if it is a book on the "disk" or a file not taken away.
     filesExist: vi.fn(async (paths: string[]) =>
       paths.map((p) => !gone.has(p) && (disk.has(p) || extension(p) !== "tidings")),
@@ -281,6 +306,7 @@ export function createFakeApi(): FakeApi {
     windowClosed: () => closed,
     emitExportProgress: (p) => progress.forEach((h) => h(p)),
     deleteFile: (path) => void gone.add(path),
+    putFile: (path) => void present.add(path),
     readBook: (path) => {
       const book = disk.get(path);
       return book ? { docJson: book.docJson, photos: [...book.photos] } : null;
@@ -295,6 +321,7 @@ export function createFakeApi(): FakeApi {
     settings = freshSettings();
     disk.clear();
     gone.clear();
+    present.clear();
     damaged.clear();
     current = null;
     counter = 0;

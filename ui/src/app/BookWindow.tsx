@@ -15,6 +15,8 @@ import {
 import { Icon } from "../icons";
 import { Library } from "../library/Library";
 import { pastePhotos } from "../library/adding";
+import { MissingBanner } from "../library/MissingBanner";
+import { watchMissingOnFocus } from "../library/missing";
 import { appText } from "../text/app";
 import { bookText, problemReason } from "../text/book";
 import { overlayOpen, typing } from "./overlay";
@@ -159,6 +161,9 @@ export function BookWindow() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // The files may have moved while another program had the focus.
+  useEffect(() => watchMissingOnFocus(), []);
+
   const copy = async () => {
     const to = await api.pickNewBook(bookText.copySuggestion(title));
     if (to === null) return;
@@ -236,6 +241,7 @@ export function BookWindow() {
           <MenuButton label={bookText.menu} icon="more" entries={menu} />
         </div>
       </header>
+      <MissingBanner />
       <div className="td-book__columns">
         <section
           className="td-book__library"

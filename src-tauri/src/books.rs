@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use tidings_core::api::{AddResult, OpenedBook, Problem, RefusedFile};
+use tidings_core::api::{AddResult, FindResult, OpenedBook, Problem, RefusedFile};
 use tidings_core::appdata::note_recent_in;
 use tidings_core::bookfile::BookFile;
 use tidings_core::error::BookError;
@@ -152,7 +152,7 @@ pub fn open_book(state: &AppState, data_dir: &Path, path: &Path) -> Result<Opene
     note_recent_in(data_dir, &path.to_string_lossy());
     let missing = photos
         .iter()
-        .filter(|p| matches!(&p.source, PhotoSource::File { path } if !Path::new(path).is_file()))
+        .filter(|p| is_missing(p))
         .map(|p| p.id.clone())
         .collect();
     let old = state.lock().replace(OpenBook {
@@ -165,6 +165,96 @@ pub fn open_book(state: &AppState, data_dir: &Path, path: &Path) -> Result<Opene
         doc_json,
         photos,
         missing,
+    })
+}
+
+/// Whether a photo is a file that is not there. A pasted picture lives in
+/// the book, so it is never missing.
+fn is_missing(photo: &PhotoRecord) -> bool {
+    matches!(&photo.source, PhotoSource::File { path } if !Path::new(path).is_file())
+}
+
+/// The photos of the open book that are missing, in the order they were added.
+fn missing_records(state: &AppState) -> Result<(PathBuf, Vec<PhotoRecord>), Problem> {
+    // Copied under a short lock; the files are looked at after it is let go.
+    let (book_path, mut files): (PathBuf, Vec<PhotoRecord>) = {
+        let guard = state.lock();
+        let book = guard.as_ref().ok_or_else(Problem::no_book)?;
+        let files = book
+            .photos
+            .values()
+            .filter(|p| matches!(p.source, PhotoSource::File { .. }))
+            .cloned()
+            .collect();
+        (book.path.clone(), files)
+    };
+    files.retain(is_missing);
+    Ok((book_path, files))
+}
+
+/// The ids of the photos whose file is not there now.
+pub fn check_missing(state: &AppState) -> Result<Vec<String>, Problem> {
+    let (_, missing) = missing_records(state)?;
+    Ok(missing.into_iter().map(|p| p.id).collect())
+}
+
+/// Looks under `folder` for the missing photos, matching by file name and
+/// then size, and saves the new places together. A relinked photo keeps its
+/// id, info, favourite and frames; its path, size and time change, and its
+/// dimensions are read again when the file is not the same size as before.
+pub fn find_photos(state: &AppState, folder: &Path) -> Result<FindResult, Problem> {
+    let (book_path, missing) = missing_records(state)?;
+    // The slow part, with the book unlocked.
+    let mut changed = Vec::new();
+    for found in tidings_core::relink::find_photos(&missing, folder) {
+        let Some(old) = missing.iter().find(|p| p.id == found.id) else {
+            continue;
+        };
+        let new_path = Path::new(&found.new_path);
+        let Ok(meta) = std::fs::metadata(new_path) else {
+            continue;
+        };
+        let mut record = old.clone();
+        if meta.len() == old.bytes {
+            record.modified = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(old.modified, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+        } else {
+            // Another file under the same name: its size is its own.
+            let Ok(read) = read_photo(new_path) else {
+                continue;
+            };
+            record.bytes = read.bytes;
+            record.modified = read.modified;
+            record.width = read.width;
+            record.height = read.height;
+        }
+        record.source = PhotoSource::File {
+            path: found.new_path,
+        };
+        changed.push(record);
+    }
+    let mut guard = state.lock();
+    let book = guard
+        .as_mut()
+        .filter(|b| b.path == book_path)
+        .ok_or_else(Problem::no_book)?;
+    // A photo removed while the folder was read is not brought back.
+    changed.retain(|r| book.photos.contains_key(&r.id));
+    book.file.update_photos(&changed)?;
+    for record in &changed {
+        book.photos.insert(record.id.clone(), record.clone());
+    }
+    let still_missing = missing.len()
+        - missing
+            .iter()
+            .filter(|m| changed.iter().any(|c| c.id == m.id))
+            .count();
+    Ok(FindResult {
+        relinked: changed,
+        still_missing,
     })
 }
 

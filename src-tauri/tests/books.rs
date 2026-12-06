@@ -8,8 +8,8 @@ use tidings_core::bookfile::BookFile;
 use tidings_core::fixtures::write_test_photos;
 use tidings_core::import::{PhotoSource, read_photo};
 use tidings_lib::books::{
-    add_pasted_png, add_photos, add_photos_with, book_current, close_book, new_book, open_book,
-    read_info_again, set_favourite_many,
+    add_pasted_png, add_photos, add_photos_with, book_current, check_missing, close_book,
+    find_photos, new_book, open_book, read_info_again, set_favourite_many,
 };
 use tidings_lib::state::AppState;
 
@@ -431,4 +431,119 @@ fn set_favourite_many_with_an_unknown_id_changes_nothing() {
     close_book(&rig.state);
     let opened = open_book(&rig.state, &rig.data(), &rig.book("b.tidings")).unwrap();
     assert!(!opened.photos[0].favourite);
+}
+
+/// Moves `paths` into a subfolder of the rig and returns their new places.
+fn move_into(rig: &Rig, sub: &str, paths: &[PathBuf]) -> Vec<PathBuf> {
+    let folder = rig.dir.path().join("moved").join(sub);
+    fs::create_dir_all(&folder).unwrap();
+    paths
+        .iter()
+        .map(|p| {
+            let to = folder.join(p.file_name().unwrap());
+            fs::rename(p, &to).unwrap();
+            to
+        })
+        .collect()
+}
+
+#[test]
+fn check_missing_lists_the_photos_whose_file_is_gone() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(3);
+    let added = add_photos(&rig.state, &paths).unwrap().added;
+    assert!(check_missing(&rig.state).unwrap().is_empty());
+    fs::remove_file(&paths[1]).unwrap();
+    assert_eq!(check_missing(&rig.state).unwrap(), [added[1].id.clone()]);
+}
+
+#[test]
+fn a_pasted_picture_is_never_missing() {
+    let rig = Rig::new();
+    rig.start();
+    let png = {
+        let mut out = Vec::new();
+        image::DynamicImage::new_rgb8(4, 4)
+            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
+            .unwrap();
+        out
+    };
+    add_pasted_png(&rig.state, &png).unwrap();
+    assert!(check_missing(&rig.state).unwrap().is_empty());
+    let found = find_photos(&rig.state, rig.dir.path()).unwrap();
+    assert_eq!((found.relinked.len(), found.still_missing), (0, 0));
+}
+
+#[test]
+fn finding_relinks_what_is_in_the_folder_and_saves_it() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(3);
+    let added = add_photos(&rig.state, &paths).unwrap().added;
+    set_favourite_many(&rig.state, &[added[0].id.clone()], true).unwrap();
+    let moved = move_into(&rig, "deep", &paths[..2]);
+    fs::remove_file(&paths[2]).unwrap();
+
+    let found = find_photos(&rig.state, &rig.dir.path().join("moved")).unwrap();
+    assert_eq!(found.still_missing, 1);
+    let mut relinked = found.relinked.clone();
+    relinked.sort_by_key(|p| p.file_name.clone());
+    let ids: Vec<&str> = relinked.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, [added[0].id.as_str(), added[1].id.as_str()]);
+    assert_eq!(relinked[0].path(), moved[0].to_string_lossy());
+    // Kept: the id, the star and the size; new: the path.
+    assert!(relinked[0].favourite);
+    assert_eq!(relinked[0].bytes, added[0].bytes);
+    assert_eq!(check_missing(&rig.state).unwrap(), [added[2].id.clone()]);
+
+    // Saved in the book file.
+    close_book(&rig.state);
+    let opened = open_book(&rig.state, &rig.data(), &rig.book("b.tidings")).unwrap();
+    assert_eq!(opened.missing, [added[2].id.clone()]);
+    assert_eq!(opened.photos[1].path(), moved[1].to_string_lossy());
+    assert!(opened.photos[0].favourite);
+}
+
+#[test]
+fn a_changed_file_is_read_again_for_its_size() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(2);
+    let added = add_photos(&rig.state, &paths).unwrap().added;
+    // Photo 2 is 600 by 900; the file that turns up under its name is 900 by 600.
+    fs::remove_file(&paths[1]).unwrap();
+    let other = write_test_photos(&rig.dir.path().join("other"), 1).unwrap();
+    let folder = rig.dir.path().join("moved");
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(&other[0], folder.join("photo-02.jpg")).unwrap();
+
+    let found = find_photos(&rig.state, &folder).unwrap();
+    let r = &found.relinked[0];
+    assert_eq!(r.id, added[1].id);
+    assert_eq!((r.width, r.height), (900, 600));
+    assert_ne!(r.bytes, added[1].bytes);
+}
+
+#[test]
+fn finding_with_nothing_there_changes_nothing() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(1);
+    add_photos(&rig.state, &paths).unwrap();
+    fs::remove_file(&paths[0]).unwrap();
+    let empty = rig.dir.path().join("empty");
+    fs::create_dir_all(&empty).unwrap();
+    let found = find_photos(&rig.state, &empty).unwrap();
+    assert_eq!((found.relinked.len(), found.still_missing), (0, 1));
+}
+
+#[test]
+fn finding_with_no_book_open_is_a_problem() {
+    let rig = Rig::new();
+    assert_eq!(
+        find_photos(&rig.state, rig.dir.path()).unwrap_err().kind,
+        "NoBookOpen"
+    );
+    assert_eq!(check_missing(&rig.state).unwrap_err().kind, "NoBookOpen");
 }

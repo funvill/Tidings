@@ -8,6 +8,7 @@ pub mod error;
 pub mod fixtures;
 pub mod import;
 pub mod print;
+pub mod relink;
 pub mod thumbs;
 pub mod xmp;
 

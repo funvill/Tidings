@@ -98,6 +98,15 @@ pub struct AddResult {
     pub refused: Vec<RefusedFile>,
 }
 
+/// What looking for missing photos in a folder did.
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Default)]
+pub struct FindResult {
+    /// The photos found again, with their new place.
+    pub relinked: Vec<PhotoRecord>,
+    /// How many are still missing afterwards.
+    pub still_missing: usize,
+}
+
 /// The `files-dropped` event: files dropped on the window.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 pub struct FilesDropped {

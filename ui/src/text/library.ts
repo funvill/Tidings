@@ -46,6 +46,18 @@ export const libraryText = {
   removed: (n: number) => `Removed ${photos(n)} from the book`,
   couldNotRemove: (reason: string) => `Couldn't remove the photos: ${reason}`,
 
+  // Missing photos
+  cantFind: (n: number) =>
+    n === 1 ? "1 photo can't be found. It may have moved." : `${n} photos can't be found. They may have moved.`,
+  findPhotos: "Find photos…",
+  findTitle: "Find the missing photos in…",
+  found: (found: number, still: number) => {
+    const said = found === 0 ? "Found no photos there" : `Found ${photos(found)}`;
+    if (still === 0) return `${said}.`;
+    return `${said}. ${still === 1 ? "1 is" : `${still} are`} still missing.`;
+  },
+  couldNotFind: (reason: string) => `Couldn't look for the photos: ${reason}`,
+
   // Favourites and info
   favourite: "Favourite",
   couldNotStar: (reason: string) => `Couldn't change the favourite: ${reason}`,

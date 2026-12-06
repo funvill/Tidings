@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
-use tidings_core::api::{AddResult, OpenRequest, OpenedBook, Problem};
+use tidings_core::api::{AddResult, FindResult, OpenRequest, OpenedBook, Problem};
 use tidings_core::fixtures::write_test_photos;
 use tidings_core::import::PhotoRecord;
 use tidings_core::print::{Flow, FontSet, OutputIntent, PrintJob, verify_pdf, write_pdf};
@@ -387,6 +387,21 @@ pub async fn photos_set_favourite_many(
         books::set_favourite_many(state, &ids, favourite)
     })
     .await
+}
+
+/// Looks for the missing photos under `folder` and its subfolders.
+#[tauri::command]
+pub async fn photos_find(app: AppHandle, folder: String) -> Result<FindResult, Problem> {
+    blocking(app, move |state| {
+        books::find_photos(state, Path::new(&folder))
+    })
+    .await
+}
+
+/// The ids of the photos whose file is not there now.
+#[tauri::command]
+pub async fn photos_check_missing(app: AppHandle) -> Result<Vec<String>, Problem> {
+    blocking(app, books::check_missing).await
 }
 
 /// The page has saved its edits: the window closes now.

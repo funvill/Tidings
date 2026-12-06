@@ -4,6 +4,7 @@
 import type { AddResult } from "./bindings/AddResult";
 import type { ExportProgress } from "./bindings/ExportProgress";
 import type { FilesDropped } from "./bindings/FilesDropped";
+import type { FindResult } from "./bindings/FindResult";
 import type { OpenRequest } from "./bindings/OpenRequest";
 import type { OpenedBook } from "./bindings/OpenedBook";
 import type { PhotoRecord } from "./bindings/PhotoRecord";
@@ -64,6 +65,10 @@ export interface BookApi {
   photosSetFavouriteMany(ids: string[], favourite: boolean): Promise<void>;
   /** Re-reads the XMP info of photos; resolves to their new records. */
   photosReadInfoAgain(ids: string[]): Promise<PhotoRecord[]>;
+  /** Looks under a folder and its subfolders for the missing photos, by file name and then size, and relinks what it finds. */
+  photosFind(folder: string): Promise<FindResult>;
+  /** The ids of the photos whose file is not there now. */
+  photosCheckMissing(): Promise<string[]>;
   /** Whether each path names a file that is there (for the recent books). */
   filesExist(paths: string[]): Promise<boolean[]>;
   /** Asks for photos; empty when the person closes the dialog. */

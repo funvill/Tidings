@@ -7,7 +7,7 @@
 // than written into the wrong file.
 
 import { api, type OpenRequest, type Problem } from "../api";
-import { newBook, readBook, type Book, type Paper } from "../book/model";
+import { framedPhotoIds, newBook, readBook, type Book, type Paper } from "../book/model";
 import {
   AUTOSAVE_DELAY_MS,
   flushAutosave,
@@ -21,8 +21,21 @@ import { addPhotos } from "../library/adding";
 import { forgetFailedThumbnails } from "../library/thumbnails";
 import { resetLibraryView } from "../library/view";
 import { bookText, problemReason } from "../text/book";
+import { useCloseProblem } from "./closing";
 import { overlayOpen } from "./overlay";
 import { setShellBook, shellBook } from "./shellBook";
+
+/**
+ * Opens, makes and closes books one at a time. Two at once (two dropped
+ * books, a second launch during a drop) would each remember a different
+ * "book before", and one failing could leave the page believing none is open.
+ */
+let turn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(job: () => Promise<T>): Promise<T> {
+  const run = turn.then(job, job);
+  turn = run.catch(() => {});
+  return run;
+}
 
 /** The last save that failed, so a save refused here can say the real reason. */
 let lastFailure: { path: string; error: unknown } | null = null;
@@ -48,6 +61,7 @@ export function resetSession(): void {
   setShellBook(null);
   lastFailure = null;
   waiting = [];
+  useCloseProblem.getState().dismiss();
 }
 
 /** Shows the book the shell has just opened, and adds any photos waiting for one. */
@@ -88,8 +102,15 @@ async function switching<T>(call: () => Promise<T>): Promise<T> {
  * If the shell refuses, they stay listed and go at the next open.
  */
 async function purgeRemoved(opened: { book: Book; photos: LibraryPhoto[]; missing: string[] }): Promise<boolean> {
-  const ids = opened.book.removed;
-  if (ids.length === 0) return false;
+  // Only ids, and never a photo a frame still holds: that one stays in the
+  // library (it is no longer listed as removed) rather than be lost.
+  const framed = framedPhotoIds(opened.book);
+  const ids = opened.book.removed.filter((id): id is string => typeof id === "string" && !framed.has(id));
+  if (opened.book.removed.length === 0) return false;
+  if (ids.length === 0) {
+    opened.book = { ...opened.book, removed: [] };
+    return true;
+  }
   try {
     await api.photosRemove(ids);
   } catch {
@@ -103,11 +124,13 @@ async function purgeRemoved(opened: { book: Book; photos: LibraryPhoto[]; missin
 }
 
 /** Makes a new book file and opens it. Rejects with the shell's Problem. */
-export async function createBook(path: string, title: string, paper: Paper): Promise<void> {
-  await flushAutosave();
-  const book = newBook(title, paper);
-  await switching(() => api.bookNew(path, JSON.stringify(book), false));
-  adopt(path, book, [], []);
+export function createBook(path: string, title: string, paper: Paper): Promise<void> {
+  return inTurn(async () => {
+    await flushAutosave();
+    const book = newBook(title, paper);
+    await switching(() => api.bookNew(path, JSON.stringify(book), false));
+    adopt(path, book, [], []);
+  });
 }
 
 /**
@@ -126,11 +149,18 @@ async function checkStillOpen(): Promise<void> {
   if (current === null) {
     setShellBook(null);
     useBook.getState().close();
+  } else {
+    // Whatever the shell has open is what saves must go to.
+    setShellBook(current);
   }
 }
 
 /** Opens a book, closing the open one. A failure is a toast; resolves to whether it opened. */
-export async function openBook(path: string): Promise<boolean> {
+export function openBook(path: string): Promise<boolean> {
+  return inTurn(() => openBookNow(path));
+}
+
+async function openBookNow(path: string): Promise<boolean> {
   if (shellBook() === path && useBook.getState().path === path) return true;
   await flushAutosave();
   let opened;
@@ -168,15 +198,17 @@ export async function saveCopy(to: string): Promise<void> {
 }
 
 /** Saves the waiting edits, closes the book, and goes back to the start screen. */
-export async function closeBook(): Promise<void> {
-  await flushAutosave();
-  setShellBook(null);
-  try {
-    await api.bookClose();
-  } catch {
-    // The shell has nothing open: closing is done either way.
-  }
-  useBook.getState().close();
+export function closeBook(): Promise<void> {
+  return inTurn(async () => {
+    await flushAutosave();
+    setShellBook(null);
+    try {
+      await api.bookClose();
+    } catch {
+      // The shell has nothing open: closing is done either way.
+    }
+    useBook.getState().close();
+  });
 }
 
 /** Photos to add once a book is open, with a word to say so. */
@@ -205,12 +237,18 @@ export async function handleDrop(paths: string[]): Promise<void> {
 
 /**
  * The shell asks before the window closes: save what is waiting, then
- * close; if that save fails, stay open with the reason in the top bar.
+ * close; if that save fails, stay open and ask whether to close anyway.
  */
 async function answerClose(): Promise<void> {
   await flushAutosave();
-  if (useBook.getState().saveState === "failed") await api.windowCloseKeep();
-  else await api.windowCloseNow();
+  const { saveState, saveError } = useBook.getState();
+  if (saveState === "failed") {
+    // The window stays open, and the person chooses: keep it, or close and lose the edits.
+    await api.windowCloseKeep();
+    useCloseProblem.getState().ask(saveError);
+  } else {
+    await api.windowCloseNow();
+  }
 }
 
 /**

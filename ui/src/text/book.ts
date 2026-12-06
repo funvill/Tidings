@@ -92,6 +92,10 @@ export const bookText = {
   // Opening and closing
   couldNotOpen: (path: string, reason: string) => `Couldn't open ${fileName(path)}: ${reason}`,
   notSaved: (path: string, reason: string) => `The last changes to ${fileName(path)} were not saved: ${reason}`,
+  closeFailedTitle: "Close without saving?",
+  closeFailed: (reason: string) => `Couldn't save your last changes: ${reason}`,
+  closeWithoutSaving: "Close without saving",
+  keepOpen: "Keep open",
   unreadableDoc: "Its pages can't be read by this version of Tidings.",
 };
 

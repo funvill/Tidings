@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useBook } from "../book/store";
 import { Toasts } from "../controls";
 import { BookWindow } from "./BookWindow";
+import { CloseFailedDialog } from "./CloseFailedDialog";
 import { startSession } from "./session";
 import { StartScreen } from "./StartScreen";
 
@@ -17,6 +18,7 @@ export function App({ autosaveDelayMs }: AppProps) {
   return (
     <>
       {hasBook ? <BookWindow /> : <StartScreen />}
+      <CloseFailedDialog />
       <Toasts />
     </>
   );

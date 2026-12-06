@@ -91,6 +91,8 @@ pub fn run() {
             commands::photos_add,
             commands::photos_paste,
             commands::photos_remove,
+            commands::photos_find,
+            commands::photos_check_missing,
             commands::photos_set_favourite,
             commands::photos_set_favourite_many,
             commands::window_close_now,
