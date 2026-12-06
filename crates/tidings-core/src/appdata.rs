@@ -62,14 +62,16 @@ fn settings_file(dir: &Path) -> PathBuf {
     dir.join("settings.json")
 }
 
-fn load_settings_in(dir: &Path) -> Settings {
+/// `load_settings` for a given data folder.
+pub fn load_settings_in(dir: &Path) -> Settings {
     std::fs::read(settings_file(dir))
         .ok()
         .and_then(|t| serde_json::from_slice(&t).ok())
         .unwrap_or_default()
 }
 
-fn save_settings_in(dir: &Path, s: &Settings) -> std::io::Result<()> {
+/// `save_settings` for a given data folder.
+pub fn save_settings_in(dir: &Path, s: &Settings) -> std::io::Result<()> {
     use std::io::Write;
     std::fs::create_dir_all(dir)?;
     let file = settings_file(dir);
@@ -97,7 +99,8 @@ fn save_settings_in(dir: &Path, s: &Settings) -> std::io::Result<()> {
 /// One read-modify-write of the settings at a time.
 static SETTINGS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-fn note_recent_in(dir: &Path, path: &str) {
+/// `note_recent` for a given data folder.
+pub fn note_recent_in(dir: &Path, path: &str) {
     let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = load_settings_in(dir);
     s.recent_books.retain(|p| p != path);

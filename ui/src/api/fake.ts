@@ -1,0 +1,228 @@
+// The in-memory stand-in for the shell, used by every page test. It keeps a
+// "disk" of books, a library, the settings, and lets a test queue what the
+// pickers and the clipboard give and send the shell's events. Every method is
+// a vi.fn, so a test can also assert on calls or replace one.
+
+import { vi } from "vitest";
+import type { AddResult } from "./bindings/AddResult";
+import type { ExportProgress } from "./bindings/ExportProgress";
+import type { FilesDropped } from "./bindings/FilesDropped";
+import type { OpenRequest } from "./bindings/OpenRequest";
+import type { PhotoRecord } from "./bindings/PhotoRecord";
+import type { Problem } from "./bindings/Problem";
+import type { Settings } from "./bindings/Settings";
+import type { Api } from "./types";
+
+const PICTURES = ["jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif", "avif"];
+const RAW = ["cr2", "cr3", "nef", "arw", "dng", "orf", "rw2", "raf"];
+const VIDEOS = ["mp4", "mov", "avi", "mkv", "webm"];
+export const RAW_OR_VIDEO = "Tidings can't use RAW files or videos";
+
+interface Stored {
+  docJson: string;
+  photos: PhotoRecord[];
+}
+
+type Handlers<T> = Set<(value: T) => void>;
+
+/** What a test can do to the fake beyond calling the Api. */
+export interface FakeControls {
+  /** The next photosPaste resolves to this, or rejects if it is a Problem. Queued in order. */
+  queuePaste(result: AddResult | Problem): void;
+  /** The next pickPhotos / pickBook / pickNewBook resolve to these. Queued in order; an empty queue is a cancelled dialog. */
+  queuePickPhotos(paths: string[]): void;
+  queuePickBook(path: string | null): void;
+  queuePickNewBook(path: string | null): void;
+  /** What the first launch's command line asked for, handed out by openRequestTake. */
+  setLaunchRequest(request: OpenRequest): void;
+  emitFilesDropped(drop: FilesDropped): void;
+  emitOpenRequest(request: OpenRequest): void;
+  emitExportProgress(progress: ExportProgress): void;
+  /** Takes a photo's file away, so opening its book lists it as missing. */
+  deleteFile(path: string): void;
+  /** The book that is open, if any, as the "disk" holds it. */
+  openBook(): { path: string; docJson: string; photos: PhotoRecord[] } | null;
+}
+
+export type FakeApi = Api & { control: FakeControls };
+
+function problem(kind: string, fields: Record<string, unknown> = {}): Problem {
+  return { kind, detail: JSON.stringify(fields) };
+}
+
+function baseName(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+function extension(path: string): string {
+  const name = baseName(path);
+  const dot = name.lastIndexOf(".");
+  return dot < 0 ? "" : name.slice(dot + 1).toLowerCase();
+}
+
+function sameFile(a: string, b: string): boolean {
+  const norm = (s: string) => s.replaceAll("/", "\\").toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/** A fresh fake with nothing in it. */
+export function createFakeApi(): FakeApi {
+  let settings: Settings = { theme: "system", recent_books: [], last_folder: null };
+  const disk = new Map<string, Stored>();
+  const gone = new Set<string>();
+  let current: string | null = null;
+  let counter = 0;
+
+  const pastes: (AddResult | Problem)[] = [];
+  const photoPicks: string[][] = [];
+  const bookPicks: (string | null)[] = [];
+  const newBookPicks: (string | null)[] = [];
+  let launch: OpenRequest = { books: [], photos: [] };
+  const dropped: Handlers<FilesDropped> = new Set();
+  const opened: Handlers<OpenRequest> = new Set();
+  const progress: Handlers<ExportProgress> = new Set();
+
+  const listener = <T>(set: Handlers<T>) =>
+    vi.fn(async (handler: (value: T) => void) => {
+      set.add(handler);
+      return () => {
+        set.delete(handler);
+      };
+    });
+
+  const stored = (): Stored => {
+    const book = current === null ? undefined : disk.get(current);
+    if (!book) throw problem("NoBookOpen");
+    return book;
+  };
+  const isProblem = (v: AddResult | Problem): v is Problem => "kind" in v;
+
+  const record = (path: string): PhotoRecord => ({
+    id: `photo-${++counter}`,
+    source: { kind: "File", path },
+    file_name: baseName(path),
+    bytes: 1000,
+    modified: 0,
+    width: 600,
+    height: 400,
+    taken: null,
+    info: { title: "", notes: "", keywords: [], people: [], place: "", alt_text: "", rating: null },
+    favourite: false,
+  });
+
+  const api: Api = {
+    settings: {
+      get: vi.fn(async () => settings),
+      set: vi.fn(async (next: Settings) => {
+        settings = next;
+      }),
+    },
+    makeTestPhotos: vi.fn(async (count: number) =>
+      Array.from({ length: count }, (_, i) => `C:\\data\\photo-${i + 1}.jpg`),
+    ),
+    exportPdf: vi.fn(async () => {}),
+    exportBegin: vi.fn(async () => {}),
+    exportCancel: vi.fn(async () => {}),
+    onExportProgress: listener(progress),
+    pickFolder: vi.fn(async () => "C:\\out"),
+    pickProfile: vi.fn(async () => "C:\\profiles\\Blurb_ICC_Profile.icc"),
+
+    bookNew: vi.fn(async (path: string, docJson: string) => {
+      if (disk.has(path)) throw problem("Io", { path, reason: "The file already exists." });
+      disk.set(path, { docJson, photos: [] });
+      current = path;
+      settings = { ...settings, recent_books: [path, ...settings.recent_books.filter((p) => p !== path)] };
+    }),
+    bookOpen: vi.fn(async (path: string) => {
+      const book = disk.get(path);
+      if (!book) throw problem("Io", { path, reason: "The file is not there." });
+      current = path;
+      settings = { ...settings, recent_books: [path, ...settings.recent_books.filter((p) => p !== path)] };
+      const missing = book.photos
+        .filter((p) => p.source.kind === "File" && gone.has(p.source.path))
+        .map((p) => p.id);
+      return { doc_json: book.docJson, photos: [...book.photos], missing };
+    }),
+    bookClose: vi.fn(async () => {
+      current = null;
+    }),
+    bookSaveDoc: vi.fn(async (docJson: string) => {
+      stored().docJson = docJson;
+    }),
+    bookSaveCopy: vi.fn(async (to: string) => {
+      const book = stored();
+      if (disk.has(to)) throw problem("Io", { path: to, reason: "The file already exists." });
+      disk.set(to, { docJson: book.docJson, photos: [...book.photos] });
+    }),
+    photosAdd: vi.fn(async (paths: string[]) => {
+      const book = stored();
+      const result: AddResult = { added: [], already: [], refused: [] };
+      for (const path of paths) {
+        const ext = extension(path);
+        const name = baseName(path);
+        if (RAW.includes(ext) || VIDEOS.includes(ext)) {
+          result.refused.push({ name, reason: RAW_OR_VIDEO });
+        } else if (!PICTURES.includes(ext)) {
+          result.refused.push({ name, reason: "This is not a picture" });
+        } else {
+          const have = [...book.photos, ...result.added].find(
+            (p) => p.source.kind === "File" && sameFile(p.source.path, path),
+          );
+          if (have) result.already.push(have.id);
+          else result.added.push(record(path));
+        }
+      }
+      book.photos.push(...result.added);
+      return result;
+    }),
+    photosPaste: vi.fn(async () => {
+      const next = pastes.shift();
+      if (!next) throw problem("NothingToPaste");
+      if (isProblem(next)) throw next;
+      stored().photos.push(...next.added);
+      return next;
+    }),
+    photosRemove: vi.fn(async (ids: string[]) => {
+      const book = stored();
+      book.photos = book.photos.filter((p) => !ids.includes(p.id));
+    }),
+    photosSetFavourite: vi.fn(async (id: string, favourite: boolean) => {
+      const photo = stored().photos.find((p) => p.id === id);
+      if (!photo) throw problem("NoSuchPhoto", { id });
+      photo.favourite = favourite;
+    }),
+    photosReadInfoAgain: vi.fn(async (ids: string[]) =>
+      stored().photos.filter((p) => ids.includes(p.id)),
+    ),
+    pickPhotos: vi.fn(async () => photoPicks.shift() ?? []),
+    pickBook: vi.fn(async () => bookPicks.shift() ?? null),
+    pickNewBook: vi.fn(async () => newBookPicks.shift() ?? null),
+    openRequestTake: vi.fn(async () => {
+      const request = launch;
+      launch = { books: [], photos: [] };
+      return request;
+    }),
+    onFilesDropped: listener(dropped),
+    onOpenRequest: listener(opened),
+  };
+
+  const control: FakeControls = {
+    queuePaste: (result) => void pastes.push(result),
+    queuePickPhotos: (paths) => void photoPicks.push(paths),
+    queuePickBook: (path) => void bookPicks.push(path),
+    queuePickNewBook: (path) => void newBookPicks.push(path),
+    setLaunchRequest: (request) => {
+      launch = request;
+    },
+    emitFilesDropped: (drop) => dropped.forEach((h) => h(drop)),
+    emitOpenRequest: (request) => opened.forEach((h) => h(request)),
+    emitExportProgress: (p) => progress.forEach((h) => h(p)),
+    deleteFile: (path) => void gone.add(path),
+    openBook: () => {
+      const book = current === null ? undefined : disk.get(current);
+      return current !== null && book ? { path: current, ...book } : null;
+    },
+  };
+
+  return { ...api, control };
+}

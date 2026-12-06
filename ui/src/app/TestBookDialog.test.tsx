@@ -2,7 +2,9 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ExportProblem } from "../api/bindings/ExportProblem";
-import type { ExportApi, ExportProgress } from "../api/tauri";
+import type { ExportProgress } from "../api/bindings/ExportProgress";
+import type { ExportApi } from "../api";
+import { createFakeApi } from "../api/fake";
 import { Toasts } from "../controls";
 import { useToasts } from "../controls/toastQueue";
 import { seriousFindings } from "../test/axe";
@@ -11,25 +13,9 @@ import { TestBookDialog } from "./TestBookDialog";
 const photos = Array.from({ length: 24 }, (_, i) => `C:\\data\\photo-${i + 1}.jpg`);
 
 function fakeApi(over: Partial<ExportApi> = {}) {
-  let send: (p: ExportProgress) => void = () => {};
-  const api: ExportApi = {
-    settings: {
-      get: vi.fn().mockResolvedValue({ theme: "system", recent_books: [], last_folder: null }),
-      set: vi.fn().mockResolvedValue(undefined),
-    },
-    makeTestPhotos: vi.fn().mockResolvedValue(photos),
-    exportPdf: vi.fn().mockResolvedValue(undefined),
-    exportBegin: vi.fn().mockResolvedValue(undefined),
-    exportCancel: vi.fn().mockResolvedValue(undefined),
-    onExportProgress: vi.fn(async (handler: (p: ExportProgress) => void) => {
-      send = handler;
-      return () => {};
-    }),
-    pickFolder: vi.fn().mockResolvedValue("C:\\out"),
-    pickProfile: vi.fn().mockResolvedValue("C:\\profiles\\Blurb_ICC_Profile.icc"),
-    ...over,
-  };
-  return { api, emit: (p: ExportProgress) => act(() => send(p)) };
+  const fake = createFakeApi();
+  const api: ExportApi = { ...fake, ...over };
+  return { api, emit: (p: ExportProgress) => act(() => fake.control.emitExportProgress(p)) };
 }
 
 function open(api: ExportApi, onClose = vi.fn()) {

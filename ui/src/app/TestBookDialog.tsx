@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import type { ExportProblem } from "../api/bindings/ExportProblem";
-import { tauriApi, type ExportApi, type ExportProgress } from "../api/tauri";
+import { api as shellApi, type ExportApi } from "../api";
+import type { ExportProgress } from "../api/bindings/ExportProgress";
 import { testBookCover, testBookPages } from "../book/testBook";
 import { Banner, Button, Dialog, ProgressBar, showToast } from "../controls";
 import { exportProblemSentence, exportText } from "../text/export";
@@ -38,7 +39,7 @@ export function TestBookDialog(props: TestBookDialogProps) {
   return <OpenTestBookDialog {...props} />;
 }
 
-function OpenTestBookDialog({ onClose, api = tauriApi }: TestBookDialogProps) {
+function OpenTestBookDialog({ onClose, api = shellApi }: TestBookDialogProps) {
   const [folder, setFolder] = useState<string | null>(null);
   const [profile, setProfile] = useState<string | null>(null);
   const [stage, setStage] = useState<Stage>("idle");

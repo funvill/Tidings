@@ -4,11 +4,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tidings_core::api::{AddResult, OpenRequest, OpenedBook, Problem};
 use tidings_core::fixtures::write_test_photos;
+use tidings_core::import::PhotoRecord;
 use tidings_core::print::{Flow, FontSet, OutputIntent, PrintJob, verify_pdf, write_pdf};
 use tidings_core::{ExportProblem, ExportProgress, PrintError};
+
+use crate::state::AppState;
+use crate::{books, clipboard};
 
 /// Set by `export_cancel`; the running export looks at it after each page.
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -236,4 +241,225 @@ pub async fn settings_set(
         crate::theme::apply(&window, crate::theme::Theme::parse(&settings.theme));
     }
     Ok(())
+}
+
+/// Runs slow work off the UI thread.
+async fn blocking<T: Send + 'static>(
+    app: AppHandle,
+    job: impl FnOnce(&AppState) -> Result<T, Problem> + Send + 'static,
+) -> Result<T, Problem> {
+    tauri::async_runtime::spawn_blocking(move || job(&app.state::<AppState>()))
+        .await
+        .map_err(Problem::other)?
+}
+
+/// Makes a new book at `path` holding `doc_json`, and opens it.
+#[tauri::command]
+pub async fn book_new(app: AppHandle, path: String, doc_json: String) -> Result<(), Problem> {
+    blocking(app, move |state| {
+        let data = tidings_core::appdata::data_dir();
+        books::new_book(state, &data, Path::new(&path), &doc_json)
+    })
+    .await
+}
+
+/// Opens the book at `path`, closing any that is open.
+#[tauri::command]
+pub async fn book_open(app: AppHandle, path: String) -> Result<OpenedBook, Problem> {
+    blocking(app, move |state| {
+        let data = tidings_core::appdata::data_dir();
+        books::open_book(state, &data, Path::new(&path))
+    })
+    .await
+}
+
+/// Closes the open book.
+#[tauri::command]
+pub fn book_close(state: State<'_, AppState>) {
+    books::close_book(&state);
+}
+
+/// Saves the book's document.
+#[tauri::command]
+pub async fn book_save_doc(app: AppHandle, doc_json: String) -> Result<(), Problem> {
+    blocking(app, move |state| books::save_doc(state, &doc_json)).await
+}
+
+/// Writes a copy of the open book to `to`.
+#[tauri::command]
+pub async fn book_save_copy(app: AppHandle, to: String) -> Result<(), Problem> {
+    blocking(app, move |state| books::save_copy(state, Path::new(&to))).await
+}
+
+/// Adds photos, files or folders, to the open book.
+#[tauri::command]
+pub async fn photos_add(app: AppHandle, paths: Vec<String>) -> Result<AddResult, Problem> {
+    let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    blocking(app, move |state| books::add_photos(state, &paths)).await
+}
+
+/// Adds what the clipboard holds.
+#[tauri::command]
+pub async fn photos_paste(app: AppHandle) -> Result<AddResult, Problem> {
+    blocking(app, clipboard::paste).await
+}
+
+/// Removes photos from the library. The files themselves are never touched.
+#[tauri::command]
+pub async fn photos_remove(app: AppHandle, ids: Vec<String>) -> Result<(), Problem> {
+    blocking(app, move |state| books::remove_photos(state, &ids)).await
+}
+
+/// Stars or un-stars a photo.
+#[tauri::command]
+pub async fn photos_set_favourite(
+    app: AppHandle,
+    id: String,
+    favourite: bool,
+) -> Result<(), Problem> {
+    blocking(app, move |state| {
+        books::set_favourite(state, &id, favourite)
+    })
+    .await
+}
+
+/// Reads the XMP info of photos again, for when it was edited elsewhere.
+#[tauri::command]
+pub async fn photos_read_info_again(
+    app: AppHandle,
+    ids: Vec<String>,
+) -> Result<Vec<PhotoRecord>, Problem> {
+    blocking(app, move |state| books::read_info_again(state, &ids)).await
+}
+
+/// What the first launch's command line asked to open; the page asks once,
+/// after it is listening for `open-request`.
+#[tauri::command]
+pub fn open_request_take(state: State<'_, AppState>) -> OpenRequest {
+    std::mem::take(&mut *state.pending_open.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// The start folder for a pick: the last one used, if it is still there.
+fn start_folder() -> Option<PathBuf> {
+    tidings_core::appdata::load_settings()
+        .last_folder
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+}
+
+/// Remembers the folder of `picked` for the next dialog.
+fn remember_folder(picked: &Path) {
+    let Some(folder) = picked.parent() else {
+        return;
+    };
+    let mut settings = tidings_core::appdata::load_settings();
+    settings.last_folder = Some(folder.display().to_string());
+    // Not being able to remember a folder is not worth a message.
+    let _ = tidings_core::appdata::save_settings(&settings);
+}
+
+/// Asks for photos. Empty when the person closes the dialog.
+#[tauri::command]
+pub async fn pick_photos(app: AppHandle) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app.dialog().file().set_title("Add photos").add_filter(
+            "Pictures",
+            &[
+                "jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif", "avif",
+            ],
+        );
+        if let Some(start) = start_folder() {
+            dialog = dialog.set_directory(start);
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        let picked: Vec<PathBuf> = dialog
+            .blocking_pick_files()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| p.into_path().ok())
+            .collect();
+        if let Some(first) = picked.first() {
+            remember_folder(first);
+        }
+        picked.iter().map(|p| p.display().to_string()).collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// Asks for a book to open. None when the person closes the dialog.
+#[tauri::command]
+pub async fn pick_book(app: AppHandle) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title("Open a book")
+            .add_filter("Tidings book", &["tidings"]);
+        if let Some(start) = start_folder() {
+            dialog = dialog.set_directory(start);
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        dialog.blocking_pick_file()?.into_path().ok()
+    })
+    .await
+    .ok()
+    .flatten()
+    .map(|p| p.display().to_string())
+}
+
+/// Where a new book is first offered: the last folder used, else
+/// `Documents\Tidings`, made on first use.
+pub fn default_save_folder(last: Option<&str>, documents: Option<PathBuf>) -> Option<PathBuf> {
+    if let Some(dir) = last.map(PathBuf::from).filter(|p| p.is_dir()) {
+        return Some(dir);
+    }
+    let dir = documents?.join("Tidings");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// Asks where to save a new book. None when the person closes the dialog.
+#[tauri::command]
+pub async fn pick_new_book(app: AppHandle, suggested_name: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let last = tidings_core::appdata::load_settings().last_folder;
+        let folder = default_save_folder(last.as_deref(), app.path().document_dir().ok());
+        let name = if suggested_name.to_lowercase().ends_with(".tidings") {
+            suggested_name
+        } else {
+            format!("{suggested_name}.tidings")
+        };
+        let mut dialog = app
+            .dialog()
+            .file()
+            .set_title("Save the new book")
+            .set_file_name(name)
+            .add_filter("Tidings book", &["tidings"]);
+        if let Some(folder) = folder {
+            dialog = dialog.set_directory(folder);
+        }
+        if let Some(window) = app.get_webview_window("main") {
+            dialog = dialog.set_parent(&window);
+        }
+        let mut path = dialog.blocking_save_file()?.into_path().ok()?;
+        if path
+            .extension()
+            .is_none_or(|e| !e.eq_ignore_ascii_case("tidings"))
+        {
+            let mut name = path.into_os_string();
+            name.push(".tidings");
+            path = PathBuf::from(name);
+        }
+        remember_folder(&path);
+        Some(path)
+    })
+    .await
+    .ok()
+    .flatten()
+    .map(|p| p.display().to_string())
 }

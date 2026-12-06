@@ -1,5 +1,6 @@
 //! Tidings' program logic, with no window and no Tauri.
 
+pub mod api;
 pub mod appdata;
 pub mod bindings;
 pub mod bookfile;

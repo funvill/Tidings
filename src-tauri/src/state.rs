@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 
+use tidings_core::api::OpenRequest;
 use tidings_core::bookfile::BookFile;
 use tidings_core::import::PhotoRecord;
 
@@ -18,6 +19,9 @@ pub struct OpenBook {
 #[derive(Default)]
 pub struct AppState {
     pub book: Mutex<Option<OpenBook>>,
+    /// What the first launch's command line asked to open, until the page
+    /// takes it (it may not be listening yet when the program starts).
+    pub pending_open: Mutex<OpenRequest>,
 }
 
 impl AppState {

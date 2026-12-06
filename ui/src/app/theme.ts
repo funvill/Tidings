@@ -5,7 +5,7 @@
  * folder, through the shell; the shell also gives the window its colour.
  */
 
-import { tauriApi, type ExportApi } from "../api/tauri";
+import { api as shellApi, type ExportApi } from "../api";
 
 export type ThemeSetting = "system" | "dark" | "light";
 
@@ -22,7 +22,7 @@ function isThemeSetting(value: unknown): value is ThemeSetting {
 }
 
 /** The saved setting; `system` until one is saved, or when it cannot be read. */
-export async function readThemeSetting(api: ExportApi = tauriApi): Promise<ThemeSetting> {
+export async function readThemeSetting(api: ExportApi = shellApi): Promise<ThemeSetting> {
   try {
     const { theme } = await api.settings.get();
     return isThemeSetting(theme) ? theme : "system";
@@ -61,7 +61,7 @@ export function drawTheme(setting: ThemeSetting): void {
  * Draws the theme and saves it in the settings, leaving the rest of the
  * settings as they are. The shell gives the window the theme as it saves.
  */
-export async function applyTheme(setting: ThemeSetting, api: ExportApi = tauriApi): Promise<void> {
+export async function applyTheme(setting: ThemeSetting, api: ExportApi = shellApi): Promise<void> {
   drawTheme(setting);
   try {
     const settings = await api.settings.get();

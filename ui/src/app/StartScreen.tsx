@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { tauriApi, type ExportApi } from "../api/tauri";
+import { api as shellApi, type ExportApi } from "../api";
 import { Button, EmptyState, Segmented, type SegmentOption } from "../controls";
 import { appText } from "../text/app";
 import { exportText } from "../text/export";
@@ -14,7 +14,7 @@ const themeOptions: SegmentOption[] = [
 ];
 
 /** What shows before any book exists: the program name, the theme choice, and an empty state. */
-export function StartScreen({ api = tauriApi }: { api?: ExportApi }) {
+export function StartScreen({ api = shellApi }: { api?: ExportApi }) {
   const [theme, setTheme] = useState<ThemeSetting>("system");
   const [testBookOpen, setTestBookOpen] = useState(false);
 

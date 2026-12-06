@@ -1,8 +1,13 @@
 //! Tidings' desktop shell.
 
-use tauri::Manager;
+use std::path::Path;
 
+use tauri::{DragDropEvent, Emitter, Manager, WindowEvent};
+
+pub mod books;
+pub mod clipboard;
 pub mod commands;
+pub mod launch;
 pub mod protocol;
 pub mod state;
 pub mod theme;
@@ -10,6 +15,16 @@ pub mod theme;
 /// Builds the window and runs the program until it is closed.
 pub fn run() {
     tauri::Builder::default()
+        // A second launch hands its files to the window that is open. This
+        // plugin goes first, as its documentation asks.
+        .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
+            let request = launch::request_from_args(&args[args.len().min(1)..], Path::new(&cwd));
+            let _ = app.emit("open-request", request);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
         .manage(state::AppState::default())
         .register_asynchronous_uri_scheme_protocol("tidings", |ctx, request, responder| {
@@ -32,6 +47,18 @@ pub fn run() {
                 responder.respond(response);
             });
         })
+        // Files dropped from outside report where they landed. Drags inside
+        // the window are built with pointer events, not HTML5 drag and drop,
+        // so the shell's drop handler can stay on (docs/print-facts.md).
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
+                let scale = window.scale_factor().unwrap_or(1.0);
+                let _ = window.emit(
+                    "files-dropped",
+                    launch::files_dropped(paths, position.x, position.y, scale),
+                );
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::export_pdf,
             commands::export_begin,
@@ -41,10 +68,31 @@ pub fn run() {
             commands::pick_profile,
             commands::settings_get,
             commands::settings_set,
+            commands::book_new,
+            commands::book_open,
+            commands::book_close,
+            commands::book_save_doc,
+            commands::book_save_copy,
+            commands::photos_add,
+            commands::photos_paste,
+            commands::photos_remove,
+            commands::photos_set_favourite,
+            commands::photos_read_info_again,
+            commands::open_request_take,
+            commands::pick_photos,
+            commands::pick_book,
+            commands::pick_new_book,
         ])
         .setup(|app| {
             // The saved theme gives the window its title bar and its colour
             // before the page draws.
+            // The command line of this launch, kept until the page asks.
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            let cwd = std::env::current_dir().unwrap_or_default();
+            *app.state::<state::AppState>()
+                .pending_open
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = launch::request_from_args(&args, &cwd);
             if let Some(window) = app.get_webview_window("main") {
                 let saved = tidings_core::appdata::load_settings();
                 theme::apply(&window, theme::Theme::parse(&saved.theme));

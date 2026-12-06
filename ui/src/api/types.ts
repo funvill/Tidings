@@ -1,0 +1,71 @@
+// The shapes of the shell's commands, with no import from Tauri, so the real
+// wrappers (tauri.ts) and the test fake (fake.ts) are held to the same ones.
+
+import type { AddResult } from "./bindings/AddResult";
+import type { ExportProgress } from "./bindings/ExportProgress";
+import type { FilesDropped } from "./bindings/FilesDropped";
+import type { OpenRequest } from "./bindings/OpenRequest";
+import type { OpenedBook } from "./bindings/OpenedBook";
+import type { PhotoRecord } from "./bindings/PhotoRecord";
+import type { PrintJob } from "./bindings/PrintJob";
+import type { Settings } from "./bindings/Settings";
+
+/** What the program remembers between runs, kept in the data folder. */
+export interface SettingsApi {
+  get(): Promise<Settings>;
+  set(settings: Settings): Promise<void>;
+}
+
+/** The shell's commands for writing a PDF, and the settings. */
+export interface ExportApi {
+  settings: SettingsApi;
+  /** Writes test photos into the app's data folder; resolves to their paths. */
+  makeTestPhotos(count: number): Promise<string[]>;
+  /** Writes the job as a PDF. Rejects with an ExportProblem. */
+  exportPdf(job: PrintJob, outPath: string, iccPath: string): Promise<void>;
+  /** Clears an earlier cancel; call once at the start of a run. */
+  exportBegin(): Promise<void>;
+  /** Asks the running export to stop. */
+  exportCancel(): Promise<void>;
+  /** Listens for progress; resolves to the function that stops listening. */
+  onExportProgress(handler: (progress: ExportProgress) => void): Promise<() => void>;
+  /** Asks for a folder; null when the person closes the dialog. */
+  pickFolder(title: string): Promise<string | null>;
+  /** Asks for a colour profile file; null when the person closes the dialog. */
+  pickProfile(title: string): Promise<string | null>;
+}
+
+/** The shell's commands for the book file and its photos. Each rejects with a Problem. */
+export interface BookApi {
+  /** Makes a book file holding the document, and opens it (closing any open book). */
+  bookNew(path: string, docJson: string): Promise<void>;
+  /** Opens a book, closing any open one. `missing` lists photos whose file is gone. */
+  bookOpen(path: string): Promise<OpenedBook>;
+  bookClose(): Promise<void>;
+  bookSaveDoc(docJson: string): Promise<void>;
+  /** Writes a copy of the open book; never over an existing file. */
+  bookSaveCopy(to: string): Promise<void>;
+  /** Adds photos by path; folders are expanded. */
+  photosAdd(paths: string[]): Promise<AddResult>;
+  /** Adds what the clipboard holds; rejects with kind NothingToPaste if nothing fits. */
+  photosPaste(): Promise<AddResult>;
+  photosRemove(ids: string[]): Promise<void>;
+  photosSetFavourite(id: string, favourite: boolean): Promise<void>;
+  /** Re-reads the XMP info of photos; resolves to their new records. */
+  photosReadInfoAgain(ids: string[]): Promise<PhotoRecord[]>;
+  /** Asks for photos; empty when the person closes the dialog. */
+  pickPhotos(): Promise<string[]>;
+  /** Asks for a book; null when the person closes the dialog. */
+  pickBook(): Promise<string | null>;
+  /** Asks where to save a new book; null when the person closes the dialog. */
+  pickNewBook(suggestedName: string): Promise<string | null>;
+  /** What the first launch's command line asked to open; resolves once, then empty. */
+  openRequestTake(): Promise<OpenRequest>;
+  /** Files dropped on the window; x and y are CSS pixels from its corner. */
+  onFilesDropped(handler: (drop: FilesDropped) => void): Promise<() => void>;
+  /** A second launch asking this window to open files. */
+  onOpenRequest(handler: (request: OpenRequest) => void): Promise<() => void>;
+}
+
+/** Everything the page asks of the shell. */
+export interface Api extends ExportApi, BookApi {}
