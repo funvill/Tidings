@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { newBook } from './model';
+import { startAutosave, useBook } from './store';
+
+function openFresh() {
+  useBook.getState().close();
+  useBook.getState().open('C:/books/a.tidings', newBook('Start', 'premium-matte'), []);
+}
+
+const title = () => useBook.getState().book?.title;
+const rename = (t: string) => useBook.getState().change('Rename', (d) => void (d.title = t));
+
+describe('book store history', () => {
+  beforeEach(openFresh);
+
+  it('undoes a change and offers redo', () => {
+    rename('Later');
+    expect(title()).toBe('Later');
+    expect(useBook.getState().canUndo).toBe(true);
+    useBook.getState().undo();
+    expect(title()).toBe('Start');
+    expect(useBook.getState().canRedo).toBe(true);
+    useBook.getState().redo();
+    expect(title()).toBe('Later');
+  });
+
+  it('clears redo on a new change', () => {
+    rename('One');
+    useBook.getState().undo();
+    rename('Two');
+    expect(useBook.getState().canRedo).toBe(false);
+  });
+
+  it('keeps only 200 undo steps', () => {
+    for (let i = 1; i <= 201; i++) rename(`T${i}`);
+    for (let i = 0; i < 300; i++) useBook.getState().undo();
+    expect(title()).toBe('T1');
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it('does not touch the previous book (structural clone)', () => {
+    const before = useBook.getState().book;
+    rename('Other');
+    expect(before?.title).toBe('Start');
+  });
+
+  it('does not make library changes undo steps', () => {
+    useBook.getState().setLibrary([{ id: 'p1' }]);
+    expect(useBook.getState().library).toEqual([{ id: 'p1' }]);
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it('close forgets the book and history', () => {
+    rename('X');
+    useBook.getState().close();
+    expect(useBook.getState().book).toBeNull();
+    expect(useBook.getState().path).toBeNull();
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+});
+
+describe('autosave', () => {
+  let stop: () => void = () => {};
+  beforeEach(() => {
+    vi.useFakeTimers();
+    openFresh();
+  });
+  afterEach(() => {
+    stop();
+    vi.useRealTimers();
+  });
+
+  it('saves once, 1000 ms after the last of three quick changes', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    stop = startAutosave(save);
+    rename('A');
+    await vi.advanceTimersByTimeAsync(400);
+    rename('B');
+    await vi.advanceTimersByTimeAsync(400);
+    rename('C');
+    expect(useBook.getState().saveState).toBe('waiting');
+    await vi.advanceTimersByTimeAsync(999);
+    expect(save).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(save.mock.calls[0]![0] as string).title).toBe('C');
+    expect(useBook.getState().saveState).toBe('saved');
+  });
+
+  it('sets failed on a rejected save and retries on the next change', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
+    stop = startAutosave(save, 100);
+    rename('A');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(useBook.getState().saveState).toBe('failed');
+    rename('B');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(useBook.getState().saveState).toBe('saved');
+  });
+
+  it('does not save after stop', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    stop = startAutosave(save, 100);
+    rename('A');
+    stop();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(save).not.toHaveBeenCalled();
+  });
+});

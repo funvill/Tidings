@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest';
+import { BOOK_FORMAT, newBook, pageCount, spreadPages, usedPhotoIds, type Frame } from './model';
+
+function frame(id: string, photoId: string | null): Frame {
+  return { id, rect: { x: 0, y: 0, w: 10, h: 10 }, photoId, crop: null, caption: '', border: null };
+}
+
+describe('newBook', () => {
+  const book = newBook('A', 'premium-matte');
+
+  it('starts as a 20 page book of 11 spreads', () => {
+    expect(book.format).toBe(BOOK_FORMAT);
+    expect(book.format).toBe(1);
+    expect(book.title).toBe('A');
+    expect(book.spreads).toHaveLength(11);
+    expect(pageCount(book)).toBe(20);
+    expect(book.draft).toBeNull();
+  });
+
+  it('has the default settings', () => {
+    const s = book.settings;
+    expect(s.paper).toBe('premium-matte');
+    expect(s.paperColor).toEqual({ kind: 'white' });
+    expect(s.margin).toBe(36);
+    expect(s.gap).toBe(9);
+    expect(s.border).toEqual({ on: true, width: 1, color: { kind: 'white' } });
+    expect(s.captionStyle).toMatchObject({ family: 'Inter', bold: false, size: 9, color: { kind: 'black' } });
+    expect(s.textStyle).toMatchObject({ family: 'Inter', bold: false, size: 11, color: { kind: 'black' } });
+    expect(s.spineOverride).toBeNull();
+  });
+
+  it('gives every spread and the cover its own id', () => {
+    const ids = [...book.spreads.map((s) => s.id), book.cover.id];
+    expect(new Set(ids).size).toBe(12);
+  });
+
+  it('survives a JSON round trip', () => {
+    expect(JSON.parse(JSON.stringify(book))).toEqual(book);
+  });
+});
+
+describe('spreadPages', () => {
+  const book = newBook('A', 'premium-matte');
+  it('has only a right page on the first spread', () => {
+    expect(spreadPages(book, 0)).toEqual({ left: null, right: 1 });
+  });
+  it('counts on by two', () => {
+    expect(spreadPages(book, 1)).toEqual({ left: 2, right: 3 });
+  });
+  it('has only a left page on the last spread', () => {
+    expect(spreadPages(book, 10)).toEqual({ left: 20, right: null });
+  });
+});
+
+describe('usedPhotoIds', () => {
+  it('counts a photo placed twice as 2, cover included, and skips empty frames', () => {
+    const book = newBook('A', 'premium-matte');
+    book.spreads[1]!.frames.push(frame('f1', 'p1'), frame('f2', 'p2'), frame('f3', null));
+    book.spreads[4]!.frames.push(frame('f4', 'p1'));
+    book.cover.frames.push(frame('f5', 'p1'));
+    const used = usedPhotoIds(book);
+    expect(used.get('p1')).toBe(3);
+    expect(used.get('p2')).toBe(1);
+    expect(used.size).toBe(2);
+  });
+});
