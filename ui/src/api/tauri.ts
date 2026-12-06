@@ -6,11 +6,19 @@ import { listen } from "@tauri-apps/api/event";
 import type { ExportProblem } from "./bindings/ExportProblem";
 import type { ExportProgress } from "./bindings/ExportProgress";
 import type { PrintJob } from "./bindings/PrintJob";
+import type { Settings } from "./bindings/Settings";
 
-export type { ExportProgress };
+export type { ExportProgress, Settings };
 
-/** The shell's commands for writing a PDF. */
+/** What the program remembers between runs, kept in the data folder. */
+export interface SettingsApi {
+  get(): Promise<Settings>;
+  set(settings: Settings): Promise<void>;
+}
+
+/** The shell's commands for writing a PDF, and the settings. */
 export interface ExportApi {
+  settings: SettingsApi;
   /** Writes test photos into the app's data folder; resolves to their paths. */
   makeTestPhotos(count: number): Promise<string[]>;
   /** Writes the job as a PDF. Rejects with an ExportProblem. */
@@ -44,6 +52,10 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const tauriApi: ExportApi = {
+  settings: {
+    get: () => call("settings_get"),
+    set: (settings) => call("settings_set", { settings }),
+  },
   makeTestPhotos: (count) => call("make_test_photos", { count }),
   exportPdf: (job, outPath, iccPath) => call("export_pdf", { job, outPath, iccPath }),
   exportBegin: () => call("export_begin"),

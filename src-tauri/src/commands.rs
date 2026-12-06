@@ -216,3 +216,24 @@ pub async fn pick_profile(app: AppHandle, title: String) -> Option<String> {
     .flatten()
     .map(|p| p.display().to_string())
 }
+
+/// The saved settings, or the defaults when there are none yet.
+#[tauri::command]
+pub async fn settings_get() -> tidings_core::appdata::Settings {
+    tidings_core::appdata::load_settings()
+}
+
+/// Saves the settings and, so the title bar and the window colour follow at
+/// once, gives the window the theme they name.
+#[tauri::command]
+pub async fn settings_set(
+    app: AppHandle,
+    settings: tidings_core::appdata::Settings,
+) -> Result<(), String> {
+    tidings_core::appdata::save_settings(&settings)
+        .map_err(|e| format!("The settings could not be saved ({e})."))?;
+    if let Some(window) = app.get_webview_window("main") {
+        crate::theme::apply(&window, crate::theme::Theme::parse(&settings.theme));
+    }
+    Ok(())
+}

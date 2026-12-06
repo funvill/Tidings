@@ -14,6 +14,17 @@ pub enum Theme {
     Light,
 }
 
+impl Theme {
+    /// The theme a setting's text names; anything unknown follows the system.
+    pub fn parse(text: &str) -> Theme {
+        match text {
+            "dark" => Theme::Dark,
+            "light" => Theme::Light,
+            _ => Theme::System,
+        }
+    }
+}
+
 /// `--bg` of the dark theme, which is also `backgroundColor` in
 /// `tauri.conf.json` (the colour before any setting is read).
 pub const DARK_BACKGROUND: &str = "#161618";
@@ -91,6 +102,14 @@ mod tests {
             background(tauri::Theme::Light),
             Color(0xf4, 0xf3, 0xf0, 255)
         );
+    }
+
+    #[test]
+    fn the_setting_text_names_a_theme() {
+        assert_eq!(Theme::parse("dark"), Theme::Dark);
+        assert_eq!(Theme::parse("light"), Theme::Light);
+        assert_eq!(Theme::parse("system"), Theme::System);
+        assert_eq!(Theme::parse("purple"), Theme::System);
     }
 
     #[test]

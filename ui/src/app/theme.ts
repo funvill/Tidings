@@ -1,13 +1,14 @@
 /**
  * The colour theme. The setting picks dark, light or the system's choice;
  * the root element's `data-theme` selects the token block in
- * styles/tokens.css. For now the setting is kept in localStorage under
- * `tidings.theme`; the book-file plan moves settings to the data folder.
+ * styles/tokens.css. The setting is kept in the settings file in the data
+ * folder, through the shell; the shell also gives the window its colour.
  */
+
+import { tauriApi, type ExportApi } from "../api/tauri";
 
 export type ThemeSetting = "system" | "dark" | "light";
 
-const STORAGE_KEY = "tidings.theme";
 const LIGHT_QUERY = "(prefers-color-scheme: light)";
 
 /** The theme to draw with. */
@@ -20,11 +21,11 @@ function isThemeSetting(value: unknown): value is ThemeSetting {
   return value === "system" || value === "dark" || value === "light";
 }
 
-/** The saved setting; `system` until one is saved. */
-export function readThemeSetting(): ThemeSetting {
+/** The saved setting; `system` until one is saved, or when it cannot be read. */
+export async function readThemeSetting(api: ExportApi = tauriApi): Promise<ThemeSetting> {
   try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return isThemeSetting(stored) ? stored : "system";
+    const { theme } = await api.settings.get();
+    return isThemeSetting(theme) ? theme : "system";
   } catch {
     return "system";
   }
@@ -41,22 +42,31 @@ function draw(setting: ThemeSetting): void {
 let stopFollowing: (() => void) | null = null;
 
 /**
- * Draws the theme, keeps the setting, and under `system` keeps following
- * the system's choice until a later call picks a fixed theme.
+ * Draws the theme, and under `system` keeps following the system's choice
+ * until a later call picks a fixed theme. Does not save anything.
  */
-export function applyTheme(setting: ThemeSetting): void {
+export function drawTheme(setting: ThemeSetting): void {
   stopFollowing?.();
   stopFollowing = null;
-  try {
-    localStorage.setItem(STORAGE_KEY, setting);
-  } catch {
-    // Storage may be unavailable; the theme still applies for this run.
-  }
   draw(setting);
   if (setting === "system") {
     const query = systemQuery();
     const onChange = () => draw("system");
     query?.addEventListener("change", onChange);
     stopFollowing = () => query?.removeEventListener("change", onChange);
+  }
+}
+
+/**
+ * Draws the theme and saves it in the settings, leaving the rest of the
+ * settings as they are. The shell gives the window the theme as it saves.
+ */
+export async function applyTheme(setting: ThemeSetting, api: ExportApi = tauriApi): Promise<void> {
+  drawTheme(setting);
+  try {
+    const settings = await api.settings.get();
+    await api.settings.set({ ...settings, theme: setting });
+  } catch {
+    // The theme still applies for this run.
   }
 }

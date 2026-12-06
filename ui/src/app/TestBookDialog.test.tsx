@@ -13,6 +13,10 @@ const photos = Array.from({ length: 24 }, (_, i) => `C:\\data\\photo-${i + 1}.jp
 function fakeApi(over: Partial<ExportApi> = {}) {
   let send: (p: ExportProgress) => void = () => {};
   const api: ExportApi = {
+    settings: {
+      get: vi.fn().mockResolvedValue({ theme: "system", recent_books: [], last_folder: null }),
+      set: vi.fn().mockResolvedValue(undefined),
+    },
     makeTestPhotos: vi.fn().mockResolvedValue(photos),
     exportPdf: vi.fn().mockResolvedValue(undefined),
     exportBegin: vi.fn().mockResolvedValue(undefined),

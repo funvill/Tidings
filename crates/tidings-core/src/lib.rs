@@ -7,6 +7,7 @@ pub mod error;
 pub mod fixtures;
 pub mod import;
 pub mod print;
+pub mod thumbs;
 pub mod xmp;
 
 pub use error::{BookError, ExportProblem, ExportProgress, PrintError};
