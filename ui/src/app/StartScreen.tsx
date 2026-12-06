@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { EmptyState, Segmented, type SegmentOption } from "../controls";
+import { Button, EmptyState, Segmented, type SegmentOption } from "../controls";
 import { appText } from "../text/app";
+import { exportText } from "../text/export";
 import { applyTheme, readThemeSetting, type ThemeSetting } from "./theme";
+import { TestBookDialog } from "./TestBookDialog";
 import "./StartScreen.css";
 
 const themeOptions: SegmentOption[] = [
@@ -13,6 +15,7 @@ const themeOptions: SegmentOption[] = [
 /** What shows before any book exists: the program name, the theme choice, and an empty state. */
 export function StartScreen() {
   const [theme, setTheme] = useState<ThemeSetting>(readThemeSetting);
+  const [testBookOpen, setTestBookOpen] = useState(false);
 
   const choose = (value: string) => {
     const setting = value as ThemeSetting;
@@ -27,8 +30,14 @@ export function StartScreen() {
         <Segmented label={appText.themeLabel} value={theme} options={themeOptions} onChange={choose} />
       </header>
       <main className="td-start__body">
-        <EmptyState heading={appText.startHeading}>{appText.startHint}</EmptyState>
+        <EmptyState
+          heading={appText.startHeading}
+          action={<Button onClick={() => setTestBookOpen(true)}>{exportText.startButton}</Button>}
+        >
+          {appText.startHint}
+        </EmptyState>
       </main>
+      <TestBookDialog open={testBookOpen} onClose={() => setTestBookOpen(false)} />
     </div>
   );
 }

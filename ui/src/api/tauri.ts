@@ -1,0 +1,54 @@
+// The only file that talks to Tauri. The rest of the page calls these typed
+// wrappers, and tests hand a component a fake of `ExportApi` instead.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { ExportProblem } from "./bindings/ExportProblem";
+import type { PrintJob } from "./bindings/PrintJob";
+
+/** What the shell sends after each page of a PDF. */
+export interface ExportProgress {
+  done: number;
+  total: number;
+}
+
+/** The shell's commands for writing a PDF. */
+export interface ExportApi {
+  /** Writes test photos into the app's data folder; resolves to their paths. */
+  makeTestPhotos(count: number): Promise<string[]>;
+  /** Writes the job as a PDF. Rejects with an ExportProblem. */
+  exportPdf(job: PrintJob, outPath: string, iccPath: string): Promise<void>;
+  /** Asks the running export to stop. */
+  exportCancel(): Promise<void>;
+  /** Listens for progress; resolves to the function that stops listening. */
+  onExportProgress(handler: (progress: ExportProgress) => void): Promise<() => void>;
+  /** Asks for a folder; null when the person closes the dialog. */
+  pickFolder(title: string): Promise<string | null>;
+  /** Asks for a colour profile file; null when the person closes the dialog. */
+  pickProfile(title: string): Promise<string | null>;
+}
+
+/** Anything a command rejects with becomes an ExportProblem. */
+function asProblem(error: unknown): ExportProblem {
+  if (typeof error === "object" && error !== null && "kind" in error && "detail" in error) {
+    return error as ExportProblem;
+  }
+  return { kind: "Write", detail: JSON.stringify({ path: "", reason: String(error) }) };
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw asProblem(error);
+  }
+}
+
+export const tauriApi: ExportApi = {
+  makeTestPhotos: (count) => call("make_test_photos", { count }),
+  exportPdf: (job, outPath, iccPath) => call("export_pdf", { job, outPath, iccPath }),
+  exportCancel: () => call("export_cancel"),
+  onExportProgress: (handler) => listen<ExportProgress>("export-progress", (e) => handler(e.payload)),
+  pickFolder: (title) => call<string | null>("pick_folder", { title }),
+  pickProfile: (title) => call<string | null>("pick_profile", { title }),
+};

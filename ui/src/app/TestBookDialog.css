@@ -1,0 +1,36 @@
+.td-testbook {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.td-testbook__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.td-testbook__label {
+  flex: none;
+  width: 96px;
+  font: var(--text-sm);
+  color: var(--muted);
+}
+
+.td-testbook__path,
+.td-testbook__none {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-testbook__none {
+  color: var(--muted);
+}
+
+.td-testbook__hint {
+  font: var(--text-sm);
+  color: var(--muted);
+}

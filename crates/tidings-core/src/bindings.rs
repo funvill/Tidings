@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use ts_rs::{Config, TS, TypeVisitor};
 
+use crate::error::ExportProblem;
 use crate::print::PrintJob;
 
 /// The ts-rs settings. 64-bit integers are plain numbers.
@@ -47,6 +48,7 @@ pub fn render() -> BTreeMap<String, String> {
         files: BTreeMap::new(),
     };
     c.visit::<PrintJob>();
+    c.visit::<ExportProblem>();
     c.files
         .into_iter()
         .map(|(k, v)| (k, format!("{NOTE}{v}")))

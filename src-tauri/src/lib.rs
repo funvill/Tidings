@@ -2,11 +2,20 @@
 
 use tauri::Manager;
 
+pub mod commands;
 pub mod theme;
 
 /// Builds the window and runs the program until it is closed.
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![
+            commands::export_pdf,
+            commands::export_cancel,
+            commands::make_test_photos,
+            commands::pick_folder,
+            commands::pick_profile,
+        ])
         .setup(|app| {
             // Until the page tells the shell otherwise, the window follows
             // the system: its title bar and its colour before the page draws.

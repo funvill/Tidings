@@ -5,7 +5,7 @@ pub mod error;
 pub mod fixtures;
 pub mod print;
 
-pub use error::PrintError;
+pub use error::{ExportProblem, PrintError};
 
 /// The program's version, from the workspace package.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

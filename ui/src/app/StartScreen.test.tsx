@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 import { seriousFindings } from "../test/axe";
 import { StartScreen } from "./StartScreen";
@@ -20,4 +21,10 @@ it("offers the theme as a choice of Same as Windows, Dark and Light", () => {
   for (const name of ["Same as Windows", "Dark", "Light"]) {
     expect(screen.getByRole("radio", { name })).toBeInTheDocument();
   }
+});
+
+it("opens the Blurb test book dialog from its button", async () => {
+  render(<StartScreen />);
+  await userEvent.click(screen.getByRole("button", { name: "Write the Blurb test book…" }));
+  expect(screen.getByRole("dialog", { name: "Write the Blurb test book" })).toBeInTheDocument();
 });
