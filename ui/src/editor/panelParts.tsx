@@ -2,7 +2,7 @@
 // a colour choice, the text style controls, and fields that change the book
 // as the person types or drags while making one undo step of it.
 
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { Book, Color, TextStyle } from "../book/model";
 import { useBook } from "../book/store";
 import { Checkbox, Segmented, SelectField, Slider, TextArea, TextField, type SegmentOption } from "../controls";
@@ -121,12 +121,20 @@ function rgbOf(c: Color): { r: number; g: number; b: number } {
 /** A native colour picker with its label; it settles its run of changes when it loses focus. */
 function ColourField({ label, value, onChange }: { label: string; value: Color; onChange: (c: Color) => void }) {
   const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  // The native change event comes when the picker closes, focus or not.
+  useEffect(() => {
+    const el = input.current;
+    el?.addEventListener("change", settle);
+    return () => el?.removeEventListener("change", settle);
+  }, []);
   return (
     <span className="td-panel__picker">
       <label htmlFor={id} className="td-visually-hidden">
         {label}
       </label>
       <input
+        ref={input}
         id={id}
         type="color"
         className="td-panel__swatch"
@@ -188,6 +196,8 @@ export function StyleControls({ style, onChange }: StyleControlsProps) {
 
 interface LiveTextProps {
   label: string;
+  /** The key its changes run on with; a text `validate` refuses when the field is left takes the run back. */
+  runKey: string;
   value: string;
   /** Each keystroke's text, unless `validate` refuses it, to change the book at once. */
   onLive: (text: string) => void;
@@ -198,10 +208,11 @@ interface LiveTextProps {
 
 /**
  * A text field whose typing changes the book as it goes, as one undo step
- * that ends when the field loses focus. While it has the focus it shows what
+ * that ends when the field loses focus. Left holding a text `validate`
+ * refuses, it takes the whole run back. While it has the focus it shows what
  * was typed, even text kept out of the book; otherwise the book's value.
  */
-export function LiveText({ label, value, onLive, validate, multiline = false }: LiveTextProps) {
+export function LiveText({ label, runKey, value, onLive, validate, multiline = false }: LiveTextProps) {
   const [typed, setTyped] = useState<string | null>(null);
   const shown = typed ?? value;
   const bad = typed === null ? undefined : validate?.(typed);
@@ -214,6 +225,8 @@ export function LiveText({ label, value, onLive, validate, multiline = false }: 
     },
     onFocus: () => setTyped(value),
     onBlur: () => {
+      // Left on a text the book can't take: back to what it was before.
+      if (typed !== null && validate?.(typed) !== undefined) useBook.getState().revertRun(runKey);
       setTyped(null);
       settle();
     },

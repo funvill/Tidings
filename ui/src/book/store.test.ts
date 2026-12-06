@@ -441,3 +441,21 @@ describe('book store page selection and run-on changes', () => {
     expect(useBook.getState().book?.subtitle).toBe('S');
   });
 });
+
+describe('book store taking back a run', () => {
+  beforeEach(openFresh);
+
+  it('takes back the open run of a key as if it never was, and nothing else', () => {
+    rename('A');
+    for (const t of ['A', '', 'J']) useBook.getState().change('Title', (d) => void (d.title = t || 'x'), 'title');
+    useBook.getState().revertRun('title');
+    expect(title()).toBe('A');
+    expect(useBook.getState().canRedo).toBe(false);
+    useBook.getState().undo();
+    expect(title()).toBe('Start');
+    useBook.getState().change('Title', (d) => void (d.title = 'B'), 'title');
+    useBook.getState().settle();
+    useBook.getState().revertRun('title');
+    expect(title()).toBe('B');
+  });
+});

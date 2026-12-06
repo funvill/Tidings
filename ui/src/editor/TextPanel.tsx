@@ -17,6 +17,7 @@ export function TextPanel({ text, measure }: { text: TextBox; measure: Measure |
       <LiveText
         key={text.id}
         label={editorText.textArea}
+        runKey={`text-${text.id}`}
         value={text.text}
         multiline
         onLive={(t) => liveChange(editorText.editText, `text-${text.id}`, (d) => setText(d, text.id, t))}

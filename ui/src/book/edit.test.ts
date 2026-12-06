@@ -684,6 +684,19 @@ describe('setSpacing', () => {
   });
 });
 
+describe('setSpacing on a text page', () => {
+  it('lays out again a page of text places with no frames', () => {
+    const b = bookOf12();
+    const s = b.spreads[3]!;
+    applyLayout(s, 'left', def('text-two-columns'), b.settings);
+    s.editedByHand = false;
+    expect(layoutOn(s, 'left', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('text-two-columns');
+    setSpacing(b, { margin: 54 }, BUILT_IN_LAYOUTS);
+    expect(Math.min(...s.texts.map((t) => t.rect.x))).toBeCloseTo(54);
+    expect(layoutOn(s, 'right', b.settings, BUILT_IN_LAYOUTS, null)).toBeNull();
+  });
+});
+
 describe('chooseLayout and shufflePage', () => {
   it('applies a layout, marks the page edited by hand and returns the photos still in the book it could not place', () => {
     const b = bookOf12();

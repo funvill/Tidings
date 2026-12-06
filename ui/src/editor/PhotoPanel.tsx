@@ -118,6 +118,7 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
       <LiveText
         key={frame.id}
         label={editorText.caption}
+        runKey={`caption-${frame.id}`}
         value={frame.caption}
         multiline
         onLive={(t) => liveChange(editorText.caption, `caption-${frame.id}`, (d) => setCaption(d, frame.id, t))}

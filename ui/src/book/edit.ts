@@ -603,22 +603,40 @@ function onPageForLayout(rect: Rect, side: 'left' | 'right'): boolean {
   return rect.x < fold - 1 && rect.x + rect.w > fold + 1;
 }
 
-/** Whether the side's frames are where `def` would put them with these settings. */
+/** Whether two lists of rects are the same rects, in any order, within SAME. */
+function sameRects(have: Rect[], want: Rect[]): boolean {
+  if (have.length !== want.length) return false;
+  const left = [...want];
+  return have.every((r) => {
+    const i = left.findIndex((w) => Math.abs(w.x - r.x) < SAME && Math.abs(w.y - r.y) < SAME && Math.abs(w.w - r.w) < SAME && Math.abs(w.h - r.h) < SAME);
+    if (i < 0) return false;
+    left.splice(i, 1);
+    return true;
+  });
+}
+
+/**
+ * Whether the side's frames are where `def` would put them with these
+ * settings; for a layout of text places only, its text boxes.
+ */
 function follows(spread: Spread, side: Side, def: LayoutDef, settings: BookSettings, onlyPage: 'left' | 'right' | null): boolean {
   const target: Side = def.scope === 'spread' ? 'spread' : side;
   if (def.scope === 'spread' && onlyPage !== null) return false;
   if (def.scope === 'page' && side === 'spread') return false;
   const have = layoutFrames(spread, target);
-  if (have.length !== def.frames.length || have.length === 0) return false;
+  if (have.length !== def.frames.length) return false;
+  const texts = spread.texts.filter((t) => t.role !== 'free' && (target === 'spread' || textOnPage(t.rect, target)));
+  if (have.length === 0 && (def.texts.length === 0 || texts.length !== def.texts.length)) return false;
   const trial: Spread = { ...spread, frames: have.map((f) => ({ ...f, rect: { ...f.rect } })), texts: [] };
   applyLayout(trial, target, def, settings, onlyPage);
-  const want = trial.frames.map((f) => f.rect);
-  return have.every((f) => {
-    const i = want.findIndex((r) => Math.abs(r.x - f.rect.x) < SAME && Math.abs(r.y - f.rect.y) < SAME && Math.abs(r.w - f.rect.w) < SAME && Math.abs(r.h - f.rect.h) < SAME);
-    if (i < 0) return false;
-    want.splice(i, 1);
-    return true;
-  });
+  if (!sameRects(have.map((f) => f.rect), trial.frames.map((f) => f.rect))) return false;
+  return have.length > 0 || sameRects(texts.map((t) => t.rect), trial.texts.map((t) => t.rect));
+}
+
+/** The test applyLayout uses for which layout texts a page holds: their centre. */
+function textOnPage(rect: Rect, side: 'left' | 'right'): boolean {
+  const centre = rect.x + rect.w / 2;
+  return side === 'left' ? centre < BLURB_12.trim : centre >= BLURB_12.trim;
 }
 
 /**

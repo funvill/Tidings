@@ -1,4 +1,4 @@
-import { useId, type CSSProperties } from "react";
+import { useEffect, useId, useRef, type CSSProperties } from "react";
 import "./Slider.css";
 
 interface SliderProps {
@@ -10,8 +10,8 @@ interface SliderProps {
   step?: number;
   onChange: (value: number) => void;
   /**
-   * The value once the person lets go: at the pointer's release, a key's
-   * release, or when the slider loses focus. `onChange` still follows every
+   * The value once the person lets go: the native change event (the
+   * pointer released anywhere), a key's release, or the slider losing focus. `onChange` still follows every
    * move, for a live preview.
    */
   onCommit?: (value: number) => void;
@@ -40,6 +40,19 @@ export function Slider({
   disabled,
 }: SliderProps) {
   const id = useId();
+  const input = useRef<HTMLInputElement>(null);
+  const commit = useRef(onCommit);
+  useEffect(() => {
+    commit.current = onCommit;
+  });
+  // The native change event comes once the person lets go, wherever the pointer is then.
+  useEffect(() => {
+    const el = input.current;
+    if (el === null) return;
+    const onDone = () => commit.current?.(Number(el.value));
+    el.addEventListener("change", onDone);
+    return () => el.removeEventListener("change", onDone);
+  }, []);
   const percent = (v: number) => `${((v - min) / (max - min)) * 100}%`;
   const start = neutral ?? min;
   const fill = {
@@ -53,6 +66,7 @@ export function Slider({
         {label}
       </label>
       <input
+        ref={input}
         id={id}
         type="range"
         className="td-slider__input"
@@ -64,7 +78,6 @@ export function Slider({
         style={fill}
         onChange={(e) => onChange(Number(e.target.value))}
         onDoubleClick={neutral === undefined ? undefined : () => onChange(neutral)}
-        onPointerUp={onCommit === undefined ? undefined : (e) => onCommit(Number(e.currentTarget.value))}
         onKeyUp={onCommit === undefined ? undefined : (e) => onCommit(Number(e.currentTarget.value))}
         onBlur={onCommit === undefined ? undefined : (e) => onCommit(Number(e.currentTarget.value))}
       />

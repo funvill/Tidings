@@ -56,6 +56,8 @@ export interface BookState {
   change(label: string, fn: (draft: Book) => void, runOn?: string): void;
   /** Ends a run of changes sharing a key: the next change is a step of its own. */
   settle(): void;
+  /** Takes back the open run of `key`, leaving no step and nothing to redo; does nothing when that run is not open. */
+  revertRun(key: string): void;
   undo(): void;
   redo(): void;
   setLibrary(photos: LibraryPhoto[]): void;
@@ -179,6 +181,15 @@ export const useBook = create<BookState>()((set, get) => {
     },
     settle() {
       runKey = null;
+    },
+    revertRun(key) {
+      const { book, revision } = get();
+      if (runKey !== key || !book) return;
+      runKey = null;
+      const step = undoStack.pop();
+      if (!step) return;
+      const view = clampView(get().view, step.book.spreads.length);
+      set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), ...flags(), revision: revision + 1 });
     },
     undo() {
       runKey = null;

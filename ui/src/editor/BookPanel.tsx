@@ -42,12 +42,14 @@ export function BookPanel({ book }: { book: Book }) {
     <>
       <LiveText
         label={editorText.title}
+        runKey="title"
         value={book.title}
         validate={(t) => (t.trim() === "" ? editorText.needsTitle : undefined)}
         onLive={(t) => liveChange(editorText.changeBook, "title", (d) => void (d.title = t))}
       />
       <LiveText
         label={editorText.subtitle}
+        runKey="subtitle"
         value={book.subtitle}
         onLive={(t) => liveChange(editorText.changeBook, "subtitle", (d) => void (d.subtitle = t))}
       />

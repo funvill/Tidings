@@ -79,6 +79,20 @@ describe("the Book panel", () => {
     expect(useBook.getState().canUndo).toBe(false);
   });
 
+  it("puts the title back when the field is left empty, leaving no undo step", async () => {
+    await makeBook();
+    await openInApp();
+    const field = within(panel()).getByRole("textbox", { name: "Title" });
+    await userEvent.click(field);
+    await userEvent.keyboard("{End}{Backspace>12/}");
+    expect(field).toHaveValue("");
+    expect(within(panel()).getByText("Give the book a name first.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "J" })).toBeInTheDocument();
+    await userEvent.tab();
+    expect(screen.getByRole("heading", { level: 1, name: "Japan 2026" })).toBeInTheDocument();
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
   it("lays out again the layout pages when the margin moves, leaves a page edited by hand alone, and is one undo step", () => {
     openWith((b) => {
       laidOut(b, 2, "grid-2x2", ["a", "b", "c", "d"]);
@@ -89,9 +103,9 @@ describe("the Book panel", () => {
     renderPanel();
     const slider = screen.getByRole("slider", { name: "Margin" });
     expect(within(panel()).getByText("0.50 in")).toBeInTheDocument();
-    fireEvent.change(slider, { target: { value: "45" } });
+    fireEvent.input(slider, { target: { value: "45" } });
+    fireEvent.input(slider, { target: { value: "54" } });
     fireEvent.change(slider, { target: { value: "54" } });
-    fireEvent.pointerUp(slider);
     expect(within(panel()).getByText("0.75 in")).toBeInTheDocument();
     expect(book().settings.margin).toBe(54);
     const xs = book().spreads[2]!.frames.map((f) => f.rect.x);
@@ -102,13 +116,25 @@ describe("the Book panel", () => {
     expect(useBook.getState().canUndo).toBe(false);
   });
 
+  it("makes a second drag of the same slider a step of its own, settled by the release wherever it happens", () => {
+    openWith();
+    renderPanel();
+    const slider = screen.getByRole("slider", { name: "Margin" });
+    fireEvent.input(slider, { target: { value: "45" } });
+    fireEvent.change(slider, { target: { value: "45" } });
+    fireEvent.input(slider, { target: { value: "54" } });
+    fireEvent.change(slider, { target: { value: "54" } });
+    act(() => useBook.getState().undo());
+    expect(book().settings.margin).toBe(45);
+  });
+
   it("undoes with Ctrl+Z while the slider still has the focus", async () => {
     await makeBook();
     await openInApp();
     const slider = within(panel()).getByRole("slider", { name: "Margin" });
     slider.focus();
+    fireEvent.input(slider, { target: { value: "54" } });
     fireEvent.change(slider, { target: { value: "54" } });
-    fireEvent.pointerUp(slider);
     expect(book().settings.margin).toBe(54);
     await userEvent.keyboard("{Control>}z{/Control}");
     expect(book().settings.margin).toBe(36);
