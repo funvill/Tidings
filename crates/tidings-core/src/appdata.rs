@@ -63,9 +63,9 @@ fn settings_file(dir: &Path) -> PathBuf {
 }
 
 fn load_settings_in(dir: &Path) -> Settings {
-    std::fs::read_to_string(settings_file(dir))
+    std::fs::read(settings_file(dir))
         .ok()
-        .and_then(|t| serde_json::from_str(&t).ok())
+        .and_then(|t| serde_json::from_slice(&t).ok())
         .unwrap_or_default()
 }
 
@@ -75,10 +75,10 @@ fn save_settings_in(dir: &Path, s: &Settings) -> std::io::Result<()> {
     let file = settings_file(dir);
     // A file that exists but cannot be read as settings is kept as
     // settings.json.bad before it is replaced.
-    if let Ok(text) = std::fs::read_to_string(&file)
-        && serde_json::from_str::<Settings>(&text).is_err()
+    if let Ok(bytes) = std::fs::read(&file)
+        && serde_json::from_slice::<Settings>(&bytes).is_err()
     {
-        std::fs::write(dir.join("settings.json.bad"), text)?;
+        std::fs::write(dir.join("settings.json.bad"), bytes)?;
     }
     let part = dir.join("settings.json.part");
     let text = serde_json::to_string_pretty(s).map_err(std::io::Error::other)?;
@@ -223,5 +223,15 @@ mod tests {
     fn with_no_known_folder_the_temp_dir_is_used_not_a_relative_one() {
         let p = data_dir_from(None, None, None);
         assert!(p.is_absolute(), "{p:?}");
+    }
+
+    #[test]
+    fn a_settings_file_that_is_not_utf8_is_backed_up_too() {
+        let d = tempfile::tempdir().unwrap();
+        let bytes = [0xff, 0xfe, 0x00, 0x7b, 0x80];
+        fs::write(d.path().join("settings.json"), bytes).unwrap();
+        note_recent_in(d.path(), "a");
+        assert_eq!(fs::read(d.path().join("settings.json.bad")).unwrap(), bytes);
+        assert_eq!(load_settings_in(d.path()).recent_books, ["a"]);
     }
 }
