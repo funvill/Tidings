@@ -45,6 +45,11 @@ miniz_oxide = "0.9.1"
 # Reading a finished PDF back to check it.
 lopdf = { version = "0.48.0", default-features = false }
 
+# The book file: SQLite, compiled in (public domain), so nothing is installed.
+rusqlite = { version = "0.43", features = ["bundled"] }
+# New ids for photos and pasted pictures.
+uuid = { version = "1", features = ["v4"] }
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 

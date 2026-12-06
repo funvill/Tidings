@@ -30,6 +30,29 @@ pub enum PrintError {
     Verify { reason: String },
 }
 
+/// What can go wrong opening or saving a `.tidings` book file.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum BookError {
+    /// The file is not a Tidings book.
+    #[error("{path} is not a Tidings book")]
+    NotABook { path: String },
+    /// The book was saved by a newer Tidings than this one.
+    #[error(
+        "{path} was saved by a newer Tidings (format {found}; this one reads up to {supported})"
+    )]
+    NewerFormat {
+        path: String,
+        found: u32,
+        supported: u32,
+    },
+    /// The file cannot be read or written.
+    #[error("cannot use {path}: {reason}")]
+    Io { path: String, reason: String },
+    /// Another program has the file locked.
+    #[error("{path} is in use by another program")]
+    Busy { path: String },
+}
+
 /// A print failure as the window receives it: the variant's name and its
 /// fields as a JSON string, so the page can write a sentence about it.
 #[derive(

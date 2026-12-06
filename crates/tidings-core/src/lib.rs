@@ -1,11 +1,14 @@
 //! Tidings' program logic, with no window and no Tauri.
 
+pub mod appdata;
 pub mod bindings;
+pub mod bookfile;
 pub mod error;
 pub mod fixtures;
+pub mod import;
 pub mod print;
 
-pub use error::{ExportProblem, PrintError};
+pub use error::{BookError, ExportProblem, PrintError};
 
 /// The program's version, from the workspace package.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
