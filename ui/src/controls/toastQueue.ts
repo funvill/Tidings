@@ -13,8 +13,10 @@ export interface ToastAction {
 export interface ToastInput {
   kind: ToastKind;
   message: string;
-  /** At most one action, such as Undo. */
+  /** The toast's action, such as Undo. */
   action?: ToastAction;
+  /** A further action or two after `action`, such as Open Blurb's uploader. */
+  more?: ToastAction[];
 }
 
 export interface Toast extends ToastInput {
@@ -35,7 +37,8 @@ let nextId = 1;
 
 /** Whether two toasts say the same thing (same kind, words and action). */
 function same(a: ToastInput, b: ToastInput): boolean {
-  return a.kind === b.kind && a.message === b.message && a.action?.label === b.action?.label;
+  const labels = (t: ToastInput) => [t.action, ...(t.more ?? [])].map((x) => x?.label).join("|");
+  return a.kind === b.kind && a.message === b.message && labels(a) === labels(b);
 }
 
 /**

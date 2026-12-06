@@ -22,6 +22,8 @@ export interface SettingsApi {
   setColumns(library: number, side: number): Promise<void>;
   /** Takes one book off the recent list, changing nothing else. */
   forgetRecent(path: string): Promise<void>;
+  /** Remembers Blurb's colour profile once it is found to be a whole CMYK profile; null forgets it. Rejects with an ExportProblem (ProfileUnreadable, ProfileUnusable). */
+  setBlurbProfile(path: string | null): Promise<void>;
 }
 
 /** The shell's commands for writing a PDF, and the settings. */
@@ -29,8 +31,8 @@ export interface ExportApi {
   settings: SettingsApi;
   /** Writes test photos into the app's data folder; resolves to their paths. */
   makeTestPhotos(count: number): Promise<string[]>;
-  /** Writes the job as a PDF. Rejects with an ExportProblem. */
-  exportPdf(job: PrintJob, outPath: string, iccPath: string): Promise<void>;
+  /** Writes the job as a PDF: Blurb's PDF/X-3 file with the profile at `iccPath`, or with null the plain sRGB PDF. Rejects with an ExportProblem. */
+  exportPdf(job: PrintJob, outPath: string, iccPath: string | null): Promise<void>;
   /** Clears an earlier cancel; call once at the start of a run. */
   exportBegin(): Promise<void>;
   /** Asks the running export to stop. */
@@ -41,6 +43,10 @@ export interface ExportApi {
   pickFolder(title: string): Promise<string | null>;
   /** Asks for a colour profile file; null when the person closes the dialog. */
   pickProfile(title: string): Promise<string | null>;
+  /** Shows a PDF the export has just written in its folder; any other path is refused. */
+  showInFolder(path: string): Promise<void>;
+  /** Opens one of Blurb's own pages (`https://www.blurb.com/…`) in the browser; any other address is refused. */
+  openUrl(url: string): Promise<void>;
 }
 
 /** The shell's commands for the book file and its photos. Each rejects with a Problem. */

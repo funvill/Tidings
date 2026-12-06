@@ -1,5 +1,6 @@
-//! The commands the page calls: writing a PDF, making test photos, and the
-//! native pickers for a folder and for the printer's colour profile.
+//! The commands the page calls: writing a PDF, making test photos, the
+//! native pickers for a folder and for the printer's colour profile, and
+//! handing a written file or a Blurb page to other programs.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,7 +10,10 @@ use tauri_plugin_dialog::DialogExt;
 use tidings_core::api::{AddResult, FindResult, OpenRequest, OpenedBook, Problem};
 use tidings_core::fixtures::write_test_photos;
 use tidings_core::import::PhotoRecord;
-use tidings_core::print::{Flow, FontSet, OutputIntent, PrintJob, verify_pdf, write_pdf};
+use tidings_core::print::{
+    Conformance, Flow, FontSet, OutputIntent, PrintJob, check_printer_profile, verify_pdf,
+    write_pdf,
+};
 use tidings_core::{ExportProblem, ExportProgress, PrintError};
 
 use crate::print_photos::resolve_photos;
@@ -22,18 +26,23 @@ static CANCEL: AtomicBool = AtomicBool::new(false);
 /// The event the page listens to while a PDF is being written.
 const PROGRESS_EVENT: &str = "export-progress";
 
-/// Writes `job` to `out` with the profile at `icc_path`, then re-opens the
-/// file and checks it. Calls `on_progress(done, total)` after each page and
-/// stops, leaving no file, once `cancel` is set. The window-free core of
-/// `export_pdf`.
+/// Writes `job` to `out`, then re-opens the file and checks it: Blurb's
+/// PDF/X-3 file with the profile at `icc_path`, or with none the plain PDF.
+/// Calls `on_progress(done, total)` after each page and stops, leaving no
+/// file, once `cancel` is set. The window-free core of `export_pdf`.
 pub fn run_export(
     job: &PrintJob,
     fonts_dir: &Path,
-    icc_path: &Path,
+    icc_path: Option<&Path>,
     out: &Path,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), ExportProblem> {
+    let conformance = if icc_path.is_some() {
+        Conformance::PdfX3
+    } else {
+        Conformance::Plain
+    };
     run_export_checked(
         job,
         fonts_dir,
@@ -41,8 +50,20 @@ pub fn run_export(
         out,
         cancel,
         on_progress,
-        &|file| verify_pdf(file, job),
+        &|file| verify_pdf(file, job, conformance),
     )
+}
+
+/// The profile at `path`, or why it cannot be read.
+fn read_profile(path: &Path) -> Result<Vec<u8>, ExportProblem> {
+    std::fs::read(path).map_err(|e| ExportProblem {
+        kind: "ProfileUnreadable".into(),
+        detail: serde_json::json!({
+            "path": path.display().to_string(),
+            "reason": e.to_string(),
+        })
+        .to_string(),
+    })
 }
 
 /// `run_export` with the check made by `verify`. The PDF is written to a
@@ -52,29 +73,26 @@ pub fn run_export(
 pub fn run_export_checked(
     job: &PrintJob,
     fonts_dir: &Path,
-    icc_path: &Path,
+    icc_path: Option<&Path>,
     out: &Path,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize),
     verify: &dyn Fn(&Path) -> Result<(), PrintError>,
 ) -> Result<(), ExportProblem> {
     let fonts = FontSet::load(fonts_dir)?;
-    let icc = std::fs::read(icc_path).map_err(|e| ExportProblem {
-        kind: "ProfileUnreadable".into(),
-        detail: serde_json::json!({
-            "path": icc_path.display().to_string(),
-            "reason": e.to_string(),
-        })
-        .to_string(),
-    })?;
-    let condition = icc_path
-        .file_stem()
-        .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
-    let intent = OutputIntent { icc, condition };
+    let intent = match icc_path {
+        Some(icc_path) => Some(OutputIntent {
+            icc: read_profile(icc_path)?,
+            condition: icc_path
+                .file_stem()
+                .map_or_else(String::new, |s| s.to_string_lossy().into_owned()),
+        }),
+        None => None,
+    };
     let mut name = out.as_os_str().to_owned();
     name.push(".new");
     let temp = PathBuf::from(name);
-    let result = write_pdf(job, &fonts, &intent, &temp, &mut |done, total| {
+    let result = write_pdf(job, &fonts, intent.as_ref(), &temp, &mut |done, total| {
         on_progress(done, total);
         if cancel.load(Ordering::SeqCst) {
             Flow::Cancel
@@ -106,7 +124,7 @@ pub fn export_book(
     data_dir: &Path,
     mut job: PrintJob,
     fonts_dir: &Path,
-    icc_path: &Path,
+    icc_path: Option<&Path>,
     out: &Path,
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize),
@@ -147,31 +165,36 @@ fn other_problem(e: impl std::fmt::Display) -> ExportProblem {
     }
 }
 
-/// Writes the job as a PDF at `out_path`, with the printer's profile at
-/// `icc_path`. A photo path `photo:<id>` names a photo of the open book.
-/// Emits `export-progress` after each page.
+/// Writes the job as a PDF at `out_path`: Blurb's, with the printer's
+/// profile at `icc_path`, or with none the plain PDF. A photo path
+/// `photo:<id>` names a photo of the open book. Emits `export-progress`
+/// after each page. A file written is remembered for `show_in_folder`.
 #[tauri::command]
 pub async fn export_pdf(
     app: AppHandle,
     job: PrintJob,
     out_path: String,
-    icc_path: String,
+    icc_path: Option<String>,
 ) -> Result<(), ExportProblem> {
     let fonts = fonts_dir(&app);
     let data = tidings_core::appdata::data_dir();
     let result = tauri::async_runtime::spawn_blocking(move || {
+        let out = PathBuf::from(&out_path);
+        let state = app.state::<AppState>();
         export_book(
-            &app.state::<AppState>(),
+            &state,
             &data,
             job,
             &fonts,
-            Path::new(&icc_path),
-            Path::new(&out_path),
+            icc_path.as_deref().map(Path::new),
+            &out,
             &CANCEL,
             &mut |done, total| {
                 let _ = app.emit(PROGRESS_EVENT, ExportProgress { done, total });
             },
-        )
+        )?;
+        state.written.note(&out);
+        Ok(())
     })
     .await;
     // A cancel is spent by the export it stopped, whether or not the task
@@ -179,6 +202,48 @@ pub async fn export_pdf(
     // it stops that one.
     CANCEL.store(false, Ordering::SeqCst);
     result.map_err(other_problem)?
+}
+
+/// Checks that the file at `path` is a whole CMYK colour profile and, if it
+/// is, remembers it as Blurb's in the settings in `data`. The window-free
+/// core of `settings_set_blurb_profile`.
+pub fn remember_blurb_profile(data: &Path, path: &Path) -> Result<(), ExportProblem> {
+    check_printer_profile(&read_profile(path)?)?;
+    tidings_core::appdata::set_blurb_profile_in(data, Some(&path.display().to_string()))
+        .map_err(other_problem)
+}
+
+/// Remembers Blurb's colour profile once it is found to be a CMYK profile,
+/// or with none forgets it. Rejects with the problem that stops it.
+#[tauri::command]
+pub async fn settings_set_blurb_profile(path: Option<String>) -> Result<(), ExportProblem> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let data = tidings_core::appdata::data_dir();
+        match path {
+            Some(path) => remember_blurb_profile(&data, Path::new(&path)),
+            None => tidings_core::appdata::set_blurb_profile_in(&data, None).map_err(other_problem),
+        }
+    })
+    .await
+    .map_err(other_problem)?
+}
+
+/// Shows a PDF the export wrote in its folder. Any other path is refused.
+#[tauri::command]
+pub fn show_in_folder(state: State<'_, AppState>, path: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    if !state.written.wrote(&path) {
+        return Err("Tidings shows only the files it has just written.".into());
+    }
+    tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())
+}
+
+/// Opens one of Blurb's own pages in the browser. Any other address is
+/// refused (`outside::blurb_url`).
+#[tauri::command]
+pub fn open_url(url: String) -> Result<(), String> {
+    let url = crate::outside::blurb_url(&url).ok_or("Tidings opens only Blurb's own pages.")?;
+    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
 }
 
 /// Clears an earlier cancel. The page calls it once at the start of a run,

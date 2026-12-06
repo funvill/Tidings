@@ -63,6 +63,25 @@ describe("Toasts", () => {
     expect(screen.getByText("Failed.")).toBeInTheDocument();
   });
 
+  it("shows further actions after the first, each running its own and closing the toast", async () => {
+    const show = vi.fn();
+    const upload = vi.fn();
+    render(<Toasts />);
+    const input = {
+      kind: "success" as const,
+      message: "Wrote 1 file.",
+      action: { label: "Show in folder", onAction: show },
+      more: [{ label: "Open the uploader", onAction: upload }],
+    };
+    act(() => showToast(input));
+    act(() => vi.advanceTimersByTime(toastMs.plain));
+    expect(screen.getByRole("button", { name: "Show in folder" })).toBeInTheDocument();
+    await user().click(screen.getByRole("button", { name: "Open the uploader" }));
+    expect(upload).toHaveBeenCalledOnce();
+    expect(show).not.toHaveBeenCalled();
+    expect(screen.queryByText("Wrote 1 file.")).toBeNull();
+  });
+
   it("keeps a toast with an action for 8 seconds, and runs the action", async () => {
     const undo = vi.fn();
     render(<Toasts />);

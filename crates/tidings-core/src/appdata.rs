@@ -16,6 +16,8 @@ pub struct Settings {
     pub library_width: Option<u32>,
     /// The book window's side panel, in CSS pixels; unset until moved.
     pub side_width: Option<u32>,
+    /// Blurb's colour profile, once chosen and found to be a CMYK profile.
+    pub blurb_profile: Option<String>,
 }
 
 /// How many recent books are kept.
@@ -29,6 +31,7 @@ impl Default for Settings {
             last_folder: None,
             library_width: None,
             side_width: None,
+            blurb_profile: None,
         }
     }
 }
@@ -159,6 +162,20 @@ pub fn set_columns(library: u32, side: u32) -> std::io::Result<()> {
     set_columns_in(&data_dir(), library, side)
 }
 
+/// `set_blurb_profile` for a given data folder.
+pub fn set_blurb_profile_in(dir: &Path, path: Option<&str>) -> std::io::Result<()> {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load_settings_in(dir);
+    s.blurb_profile = path.map(str::to_string);
+    save_settings_in(dir, &s)
+}
+
+/// Remembers Blurb's colour profile (or forgets it), changing nothing else,
+/// under the settings lock.
+pub fn set_blurb_profile(path: Option<&str>) -> std::io::Result<()> {
+    set_blurb_profile_in(&data_dir(), path)
+}
+
 /// `forget_recent` for a given data folder.
 pub fn forget_recent_in(dir: &Path, path: &str) -> std::io::Result<()> {
     let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -214,6 +231,7 @@ mod tests {
             last_folder: Some("f".into()),
             library_width: Some(300),
             side_width: None,
+            blurb_profile: Some("C:/p/Blurb_ICC_Profile.icc".into()),
         };
         save_settings_in(&sub, &s).unwrap();
         assert_eq!(load_settings_in(&sub), s);
@@ -348,5 +366,22 @@ mod tests {
         let s = load_settings_in(d.path());
         assert_eq!(s.recent_books, vec!["b.tidings"]);
         assert_eq!(s.theme, "light");
+    }
+
+    #[test]
+    fn the_blurb_profile_starts_unset_and_set_blurb_profile_changes_only_it() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(load_settings_in(d.path()).blurb_profile, None);
+        set_theme_in(d.path(), "dark").unwrap();
+        note_recent_in(d.path(), "a.tidings");
+        set_blurb_profile_in(d.path(), Some("C:/p/Blurb_ICC_Profile.icc")).unwrap();
+        let s = load_settings_in(d.path());
+        assert_eq!(
+            s.blurb_profile.as_deref(),
+            Some("C:/p/Blurb_ICC_Profile.icc")
+        );
+        assert_eq!((s.theme.as_str(), s.recent_books.len()), ("dark", 1));
+        set_blurb_profile_in(d.path(), None).unwrap();
+        assert_eq!(load_settings_in(d.path()).blurb_profile, None);
     }
 }

@@ -36,6 +36,7 @@ export const tauriApi: Api = {
     setTheme: (theme) => call("settings_set_theme", { theme }),
     setColumns: (library, side) => call("settings_set_columns", { library, side }),
     forgetRecent: (path) => call("settings_forget_recent", { path }),
+    setBlurbProfile: (path) => call("settings_set_blurb_profile", { path }),
   },
   makeTestPhotos: (count) => call("make_test_photos", { count }),
   exportPdf: (job, outPath, iccPath) => call("export_pdf", { job, outPath, iccPath }),
@@ -44,6 +45,8 @@ export const tauriApi: Api = {
   onExportProgress: (handler) => listen<ExportProgress>("export-progress", (e) => handler(e.payload)),
   pickFolder: (title) => call<string | null>("pick_folder", { title }),
   pickProfile: (title) => call<string | null>("pick_profile", { title }),
+  showInFolder: (path) => call("show_in_folder", { path }),
+  openUrl: (url) => call("open_url", { url }),
 
   bookNew: (path, docJson, overwrite) => call("book_new", { path, docJson, overwrite }),
   bookOpen: (path) => call("book_open", { path }),

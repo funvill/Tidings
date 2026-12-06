@@ -12,6 +12,7 @@ import {
   type MenuEntry,
 } from "../controls";
 import { Icon } from "../icons";
+import { ExportDialog } from "../editor/ExportDialog";
 import { PageStrip } from "../editor/PageStrip";
 import { SidePanel } from "../editor/SidePanel";
 import { Stage } from "../editor/Stage";
@@ -21,6 +22,7 @@ import { MissingBanner } from "../library/MissingBanner";
 import { watchMissingOnFocus } from "../library/missing";
 import { appText } from "../text/app";
 import { editorText } from "../text/editor";
+import { exportDialogText } from "../text/export";
 import { bookText, problemReason } from "../text/book";
 import { editsText, overlayOpen, typing } from "./overlay";
 import { closeBook, saveCopy } from "./session";
@@ -132,6 +134,7 @@ export function BookWindow() {
   const canRedo = useBook((s) => s.canRedo);
   const guides = useBook((s) => s.view.guides);
   const [renaming, setRenaming] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [theme, setTheme] = useState<ThemeSetting>(currentThemeSetting);
   const columns = useColumns();
   const regions = useRef<(HTMLElement | null)[]>([]);
@@ -257,6 +260,9 @@ export function BookWindow() {
             disabledReason={canRedo ? undefined : bookText.nothingToRedo}
             onClick={() => useBook.getState().redo()}
           />
+          <Button kind="primary" size="sm" onClick={() => setExporting(true)}>
+            {exportDialogText.button}
+          </Button>
           <MenuButton label={bookText.menu} icon="more" entries={menu} />
         </div>
       </header>
@@ -330,6 +336,7 @@ export function BookWindow() {
         </aside>
       </div>
       {renaming && <RenameDialog title={title} onClose={() => setRenaming(false)} />}
+      <ExportDialog open={exporting} onClose={() => setExporting(false)} />
     </div>
   );
 }

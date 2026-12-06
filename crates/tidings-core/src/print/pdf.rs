@@ -1,10 +1,18 @@
-//! Writing a print job as a PDF/X-3:2002 file for Blurb's PDF to Book.
+//! Writing a print job as a PDF/X-3:2002 file for Blurb's PDF to Book, or as
+//! the plain PDF.
 //!
 //! The rules are the "must"s of `docs/print-facts.md`, "Step 3": a PDF 1.3
 //! file (classic cross-reference table, no object streams), no transparency,
 //! no encryption, an output intent carrying the printer's profile, a
 //! `MediaBox`, `BleedBox` and `TrimBox` on every page, photos and coloured
 //! fills in an ICC-based sRGB space, black as CMYK, every font embedded.
+//!
+//! The plain PDF (no printer profile) is written the same way, except that
+//! its output intent carries the built-in sRGB profile the photos already
+//! use, nothing is written in CMYK (ink black is refused), and it does not
+//! name itself PDF/X: no `GTS_PDFXVersion`. Its profile is a display
+//! (`mntr`) profile, which PDF/X-3 does not allow as an output intent, and
+//! its trim marks sit in the bleed, so a PDF/X claim would be false.
 //!
 //! Objects go to the file one at a time as each page is finished, so a long
 //! book is never held in memory whole. Fonts are written last, each as one
@@ -50,6 +58,8 @@ pub enum Flow {
 const HEADER: &[u8] = b"%PDF-1.3\n%\xE2\xE3\xCF\xD3\n";
 /// The page resource name of the ICC-based sRGB colour space.
 const SRGB: Name<'static> = Name(b"CsSRGB");
+/// The plain PDF's printing condition: the built-in sRGB profile.
+const PLAIN_CONDITION: &str = "sRGB IEC61966-2.1";
 /// Blurb's rich black, 60/50/50/100.
 const RICH_BLACK: [f32; 4] = [0.6, 0.5, 0.5, 1.0];
 /// The character collection of every embedded font: glyph ids as CIDs.
@@ -60,7 +70,8 @@ const IDENTITY: SystemInfo<'static> = SystemInfo {
 };
 
 /// Writes the job to `out`. Calls `progress(pages_done, pages_total)` after
-/// each page.
+/// each page. With `intent` the file is PDF/X-3:2002 for that printing
+/// condition; without, it is the plain PDF (see the module notes).
 ///
 /// The file is written as `<out>.part` and renamed over `out` when it is
 /// complete. On an error or a cancel the `.part` file is deleted and an
@@ -68,20 +79,34 @@ const IDENTITY: SystemInfo<'static> = SystemInfo {
 pub fn write_pdf(
     job: &PrintJob,
     fonts: &FontSet,
-    intent: &OutputIntent,
+    intent: Option<&OutputIntent>,
     out: &Path,
     progress: &mut dyn FnMut(usize, usize) -> Flow,
 ) -> Result<(), PrintError> {
     let shown = out.display().to_string();
     check_job(job).map_err(|reason| write_error(&shown, reason))?;
-    let components =
-        check_profile(&intent.icc, job).map_err(|reason| PrintError::ProfileUnusable { reason })?;
+    let printer = match intent {
+        Some(intent) => Some((
+            intent,
+            check_profile(&intent.icc, job)
+                .map_err(|reason| PrintError::ProfileUnusable { reason })?,
+        )),
+        None => {
+            if uses_ink_black(job) {
+                return Err(PrintError::ProfileUnusable {
+                    reason: "the plain PDF has no CMYK profile, but the book prints its black as CMYK ink"
+                        .into(),
+                });
+            }
+            None
+        }
+    };
     let mut part = PartFile {
         path: part_path(out),
         keep: false,
     };
     let file = File::create(&part.path).map_err(|e| write_error(&shown, e))?;
-    write_book(job, fonts, intent, components, file, &shown, progress)?;
+    write_book(job, fonts, printer, file, &shown, progress)?;
     std::fs::rename(&part.path, out).map_err(|e| write_error(&shown, e))?;
     part.keep = true;
     Ok(())
@@ -165,19 +190,56 @@ fn check_job(job: &PrintJob) -> Result<(), String> {
 }
 
 /// Checks the printer profile and returns its number of colour components
-/// (the `N` of the profile stream).
+/// (the `N` of the profile stream). When the job prints black as ink
+/// (`BlackInk` or `RichBlack`, written as CMYK), the profile must be a CMYK
+/// one.
+fn check_profile(icc: &[u8], job: &PrintJob) -> Result<i32, String> {
+    let components = profile_components(icc)?;
+    if uses_ink_black(job) && components != 4 {
+        return Err(
+            "the profile is not a CMYK profile, but the book prints its black as CMYK ink".into(),
+        );
+    }
+    Ok(components)
+}
+
+/// Whether the job prints any black as ink (`BlackInk` or `RichBlack`,
+/// written as CMYK).
+fn uses_ink_black(job: &PrintJob) -> bool {
+    job.pages.iter().flat_map(|p| &p.items).any(|item| {
+        matches!(
+            item,
+            PrintItem::Fill { color, .. } | PrintItem::TextLine { color, .. }
+                if matches!(color, Color::BlackInk | Color::RichBlack)
+        )
+    })
+}
+
+/// Checks a profile chosen as Blurb's, before it is remembered: a whole ICC
+/// profile (as `write_pdf` checks it) for CMYK, since the Blurb pages print
+/// their black as CMYK ink.
+pub fn check_printer_profile(icc: &[u8]) -> Result<(), PrintError> {
+    let unusable = |reason: String| PrintError::ProfileUnusable { reason };
+    match profile_components(icc).map_err(unusable)? {
+        4 => Ok(()),
+        3 => Err(unusable("it is an RGB profile, not a CMYK one".into())),
+        _ => Err(unusable("it is a grey profile, not a CMYK one".into())),
+    }
+}
+
+/// Checks that `icc` is a whole profile and returns its number of colour
+/// components.
 ///
 /// The profile must be whole: the `acsp` signature, an ICC version 2 or 4, a
 /// size field equal to its length, at least one tag, and every tag inside the
-/// file. When the job prints black as ink (`BlackInk` or `RichBlack`, written
-/// as CMYK), the profile must be a CMYK one.
+/// file.
 ///
 /// PDF/X-3:2002 needs the output intent's profile to be a printer-class
 /// (`prtr`) profile; grey, RGB and CMYK conditions are all allowed, and
 /// Blurb's is CMYK. Version 4 and other classes are still accepted, because
 /// Blurb's real profile has not been inspected yet; the class is not
 /// enforced.
-fn check_profile(icc: &[u8], job: &PrintJob) -> Result<i32, String> {
+fn profile_components(icc: &[u8]) -> Result<i32, String> {
     if icc.len() < 132 || icc.get(36..40) != Some(b"acsp") {
         return Err("the file is not an ICC profile".into());
     }
@@ -207,25 +269,12 @@ fn check_profile(icc: &[u8], job: &PrintJob) -> Result<i32, String> {
             "the profile is ICC version {version}; versions 2 and 4 are accepted"
         ));
     }
-    let components = match &icc[16..20] {
-        b"CMYK" => 4,
-        b"RGB " => 3,
-        b"GRAY" => 1,
-        _ => return Err("the profile is not a grey, RGB or CMYK profile".into()),
-    };
-    let uses_ink_black = job.pages.iter().flat_map(|p| &p.items).any(|item| {
-        matches!(
-            item,
-            PrintItem::Fill { color, .. } | PrintItem::TextLine { color, .. }
-                if matches!(color, Color::BlackInk | Color::RichBlack)
-        )
-    });
-    if uses_ink_black && components != 4 {
-        return Err(
-            "the profile is not a CMYK profile, but the book prints its black as CMYK ink".into(),
-        );
+    match &icc[16..20] {
+        b"CMYK" => Ok(4),
+        b"RGB " => Ok(3),
+        b"GRAY" => Ok(1),
+        _ => Err("the profile is not a grey, RGB or CMYK profile".into()),
     }
-    Ok(components)
 }
 
 /// Writes the whole file and closes it. The file is closed when this
@@ -233,8 +282,7 @@ fn check_profile(icc: &[u8], job: &PrintJob) -> Result<i32, String> {
 fn write_book(
     job: &PrintJob,
     fonts: &FontSet,
-    intent: &OutputIntent,
-    components: i32,
+    printer: Option<(&OutputIntent, i32)>,
     file: File,
     shown: &str,
     progress: &mut dyn FnMut(usize, usize) -> Flow,
@@ -274,13 +322,20 @@ fn write_book(
             .n(3)
             .filter(Filter::FlateDecode);
     })?;
-    let printer = sink.alloc();
-    let printer_icc = deflate(&intent.icc);
-    sink.object(|c| {
-        c.icc_profile(printer, &printer_icc)
-            .n(components)
-            .filter(Filter::FlateDecode);
-    })?;
+    // The plain PDF's output intent is the sRGB profile the photos use.
+    let (dest, condition) = match printer {
+        Some((intent, components)) => {
+            let dest = sink.alloc();
+            let printer_icc = deflate(&intent.icc);
+            sink.object(|c| {
+                c.icc_profile(dest, &printer_icc)
+                    .n(components)
+                    .filter(Filter::FlateDecode);
+            })?;
+            (dest, intent.condition.as_str())
+        }
+        None => (srgb, PLAIN_CONDITION),
+    };
     sink.object(|c| {
         c.pages(pages)
             .kids(page_refs.iter().copied())
@@ -290,13 +345,15 @@ fn write_book(
     sink.object(|c| {
         let mut cat = c.indirect(catalog).start::<Catalog>();
         cat.pages(pages);
+        // `GTS_PDFX` is the subtype print readers honour; with no
+        // `GTS_PDFXVersion` in the Info it states the colour, not a claim.
         cat.output_intents()
             .push()
             .subtype(OutputIntentSubtype::PDFX)
-            .output_condition_identifier(TextStr(&intent.condition))
-            .output_condition(TextStr(&intent.condition))
-            .info(TextStr(&intent.condition))
-            .dest_output_profile(printer);
+            .output_condition_identifier(TextStr(condition))
+            .output_condition(TextStr(condition))
+            .info(TextStr(condition))
+            .dest_output_profile(dest);
     })?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -312,7 +369,9 @@ fn write_book(
         d.creation_date(date);
         d.modified_date(date);
         d.trapped(TrappingStatus::NotTrapped);
-        d.pair(Name(b"GTS_PDFXVersion"), Str(b"PDF/X-3:2002"));
+        if printer.is_some() {
+            d.pair(Name(b"GTS_PDFXVersion"), Str(b"PDF/X-3:2002"));
+        }
     })?;
     let id = file_id(job, shown, now.as_nanos());
     sink.finish(catalog, info, &id)
@@ -1082,7 +1141,9 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn write_job(job: &PrintJob, out: &Path) -> Result<(), PrintError> {
-        write_pdf(job, &fonts(), &intent(), out, &mut |_, _| Flow::Continue)
+        write_pdf(job, &fonts(), Some(&intent()), out, &mut |_, _| {
+            Flow::Continue
+        })
     }
 
     /// Writes the two page job into a new folder; returns the folder (kept
@@ -1522,7 +1583,7 @@ pub(crate) mod tests {
         write_pdf(
             &job,
             &fonts(),
-            &intent(),
+            Some(&intent()),
             &dir.path().join("b.pdf"),
             &mut |d, t| {
                 calls.push((d, t));
@@ -1540,7 +1601,7 @@ pub(crate) mod tests {
     }
 
     fn cancel_after_page_1(job: &PrintJob, out: &Path) -> Result<(), PrintError> {
-        write_pdf(job, &fonts(), &intent(), out, &mut |done, _| {
+        write_pdf(job, &fonts(), Some(&intent()), out, &mut |done, _| {
             if done == 1 {
                 Flow::Cancel
             } else {
@@ -1636,7 +1697,7 @@ pub(crate) mod tests {
             icc: b"not a profile".to_vec(),
             condition: "x".into(),
         };
-        let r = write_pdf(&job, &fonts(), &bad, &out, &mut |_, _| Flow::Continue);
+        let r = write_pdf(&job, &fonts(), Some(&bad), &out, &mut |_, _| Flow::Continue);
         assert!(matches!(r, Err(PrintError::ProfileUnusable { .. })));
         assert!(!out.exists() && !part_of(&out).exists());
     }
@@ -1644,7 +1705,9 @@ pub(crate) mod tests {
     fn refusal_of(job: &PrintJob, intent: &OutputIntent) -> PrintError {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("book.pdf");
-        let r = write_pdf(job, &fonts(), intent, &out, &mut |_, _| Flow::Continue);
+        let r = write_pdf(job, &fonts(), Some(intent), &out, &mut |_, _| {
+            Flow::Continue
+        });
         assert!(!out.exists() && !part_of(&out).exists());
         r.expect_err("the job should have been refused")
     }
@@ -1719,7 +1782,10 @@ pub(crate) mod tests {
             condition: "sRGB".into(),
         };
         let out = dir.path().join("book.pdf");
-        write_pdf(&job, &fonts(), &srgb, &out, &mut |_, _| Flow::Continue).unwrap();
+        write_pdf(&job, &fonts(), Some(&srgb), &out, &mut |_, _| {
+            Flow::Continue
+        })
+        .unwrap();
         let doc = Document::load(&out).unwrap();
         let catalog = dict(&doc, doc.trailer.get(b"Root").unwrap());
         let intents = deref(&doc, catalog.get(b"OutputIntents").unwrap())
@@ -1730,6 +1796,136 @@ pub(crate) mod tests {
             .as_stream()
             .unwrap();
         assert_eq!(profile.dict.get(b"N").unwrap().as_i64().unwrap(), 3);
+    }
+
+    /// The two page job with its ink black taken out (as the plain PDF's
+    /// print list has none), plus a line of sRGB black text.
+    fn plain_job(dir: &Path) -> PrintJob {
+        let mut job = job_in(dir);
+        for page in &mut job.pages {
+            page.items.retain(|i| match i {
+                PrintItem::Fill { color, .. } | PrintItem::TextLine { color, .. } => {
+                    matches!(color, Color::Srgb { .. })
+                }
+                PrintItem::Photo { .. } => true,
+            });
+        }
+        let mut black = line("Plain black", 650.0);
+        if let PrintItem::TextLine { color, .. } = &mut black {
+            *color = Color::Srgb { r: 0, g: 0, b: 0 };
+        }
+        job.pages[0].items.push(black);
+        job
+    }
+
+    fn write_plain(job: &PrintJob, out: &Path) -> Result<(), PrintError> {
+        write_pdf(job, &fonts(), None, out, &mut |_, _| Flow::Continue)
+    }
+
+    #[test]
+    fn the_plain_pdf_claims_no_pdfx_and_states_the_built_in_srgb_intent() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = plain_job(dir.path());
+        let out = dir.path().join("plain.pdf");
+        write_plain(&job, &out).unwrap();
+        let doc = Document::load(&out).unwrap();
+        let info = dict(&doc, doc.trailer.get(b"Info").unwrap());
+        assert!(info.get(b"GTS_PDFXVersion").is_err(), "no PDF/X claim");
+        assert!(info.get(b"Title").is_ok());
+        let catalog = dict(&doc, doc.trailer.get(b"Root").unwrap());
+        let intents = deref(&doc, catalog.get(b"OutputIntents").unwrap())
+            .as_array()
+            .unwrap();
+        assert_eq!(intents.len(), 1);
+        let oi = dict(&doc, &intents[0]);
+        let profile = deref(&doc, oi.get(b"DestOutputProfile").unwrap())
+            .as_stream()
+            .unwrap();
+        assert_eq!(profile.dict.get(b"N").unwrap().as_i64().unwrap(), 3);
+        assert_eq!(profile.decompressed_content().unwrap(), srgb_profile());
+        // The photos use the same profile object as the output intent.
+        let image_profiles: BTreeSet<ObjectId> = images(&doc)
+            .iter()
+            .map(|img| {
+                let cs = deref(&doc, img.dict.get(b"ColorSpace").unwrap())
+                    .as_array()
+                    .unwrap();
+                cs[1].as_reference().unwrap()
+            })
+            .collect();
+        assert_eq!(
+            image_profiles.into_iter().collect::<Vec<_>>(),
+            [oi.get(b"DestOutputProfile")
+                .unwrap()
+                .as_reference()
+                .unwrap()]
+        );
+    }
+
+    #[test]
+    fn the_plain_pdf_has_nothing_in_cmyk() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = plain_job(dir.path());
+        let out = dir.path().join("plain.pdf");
+        write_plain(&job, &out).unwrap();
+        let doc = Document::load(&out).unwrap();
+        let mut texts = 0;
+        for page in page_ids(&doc) {
+            for op in operations(&doc, page) {
+                assert!(!["k", "K"].contains(&op.operator.as_str()), "{op:?}");
+                texts += usize::from(op.operator == "TJ");
+            }
+        }
+        assert!(texts > 0, "the black text was written");
+        for d in all_dicts(&doc) {
+            if let Ok(n) = d.get(b"N") {
+                assert_ne!(n.as_i64().unwrap(), 4, "no CMYK profile");
+            }
+        }
+        let bytes = std::fs::read(&out).unwrap();
+        assert!(!bytes.windows(11).any(|w| w == b"/DeviceCMYK"));
+        crate::print::verify_pdf(&out, &job, crate::print::Conformance::Plain).unwrap();
+    }
+
+    #[test]
+    fn the_plain_pdf_refuses_ink_black_before_writing_anything() {
+        let dir = tempfile::tempdir().unwrap();
+        for black in [Color::BlackInk, Color::RichBlack] {
+            let mut job = plain_job(dir.path());
+            job.pages[1].items.push(PrintItem::Fill {
+                rect: rect(0.0, 0.0, 10.0, 10.0),
+                color: black,
+            });
+            let out = dir.path().join("plain.pdf");
+            let r = write_plain(&job, &out);
+            assert!(
+                matches!(&r, Err(PrintError::ProfileUnusable { reason }) if reason.contains("CMYK")),
+                "{r:?}"
+            );
+            assert!(!out.exists() && !part_of(&out).exists());
+        }
+    }
+
+    #[test]
+    fn a_blurb_profile_must_be_a_whole_cmyk_profile() {
+        assert_eq!(
+            check_printer_profile(&crate::fixtures::stand_in_profile(2, b"CMYK")),
+            Ok(())
+        );
+        if let Ok(icc) = std::fs::read(RSWOP) {
+            assert_eq!(check_printer_profile(&icc), Ok(()));
+        }
+        let reason = |icc: &[u8]| match check_printer_profile(icc) {
+            Err(PrintError::ProfileUnusable { reason }) => reason,
+            other => panic!("expected ProfileUnusable, got {other:?}"),
+        };
+        let rgb = reason(&srgb_profile());
+        assert!(rgb.contains("RGB") && rgb.contains("CMYK"), "{rgb}");
+        let grey = reason(&crate::fixtures::stand_in_profile(2, b"GRAY"));
+        assert!(grey.contains("grey") && grey.contains("CMYK"), "{grey}");
+        assert!(reason(b"not a profile").contains("not an ICC profile"));
+        let whole = crate::fixtures::stand_in_profile(2, b"CMYK");
+        reason(&whole[..whole.len() - 4]);
     }
 
     #[test]
@@ -1746,7 +1942,7 @@ pub(crate) mod tests {
             condition: "v4".into(),
         };
         let out = dir.path().join("v4.pdf");
-        write_pdf(&job, &fonts(), &v4, &out, &mut |_, _| Flow::Continue).unwrap();
+        write_pdf(&job, &fonts(), Some(&v4), &out, &mut |_, _| Flow::Continue).unwrap();
     }
 
     #[test]
@@ -1763,8 +1959,11 @@ pub(crate) mod tests {
             icc,
             condition: "RSWOP".into(),
         };
-        write_pdf(&job, &fonts(), &intent, &out, &mut |_, _| Flow::Continue).unwrap();
-        crate::print::verify_pdf(&out, &job).unwrap();
+        write_pdf(&job, &fonts(), Some(&intent), &out, &mut |_, _| {
+            Flow::Continue
+        })
+        .unwrap();
+        crate::print::verify_pdf(&out, &job, crate::print::Conformance::PdfX3).unwrap();
     }
 
     #[test]
@@ -1805,7 +2004,10 @@ pub(crate) mod tests {
         job.pages[0].trim.x = -0.009;
         job.pages[0].trim.w = 846.0 + 0.009;
         let out = dir.path().join("book.pdf");
-        write_pdf(&job, &fonts(), &intent(), &out, &mut |_, _| Flow::Continue).unwrap();
+        write_pdf(&job, &fonts(), Some(&intent()), &out, &mut |_, _| {
+            Flow::Continue
+        })
+        .unwrap();
         job.pages[0].trim.x = -0.02;
         refused_with_nothing_written(&job, &intent());
     }
@@ -1845,7 +2047,7 @@ pub(crate) mod tests {
         write_pdf(
             job,
             &fonts(),
-            &intent,
+            Some(&intent),
             &dir.path().join("b.pdf"),
             &mut |_, _| Flow::Continue,
         )
@@ -1936,7 +2138,10 @@ pub(crate) mod tests {
         job.pages[0].trim.w = 846.0 + 0.018;
         job.pages[0].trim.h = 864.0 + 0.018;
         let out = dir.path().join("book.pdf");
-        write_pdf(&job, &fonts(), &intent(), &out, &mut |_, _| Flow::Continue).unwrap();
+        write_pdf(&job, &fonts(), Some(&intent()), &out, &mut |_, _| {
+            Flow::Continue
+        })
+        .unwrap();
         let doc = Document::load(&out).unwrap();
         let id = page_ids(&doc)[0];
         let (trim, bleed) = (
@@ -2120,7 +2325,10 @@ pub(crate) mod tests {
             },
             Err(_) => intent(),
         };
-        write_pdf(&job, &fonts(), &intent, &out, &mut |_, _| Flow::Continue).unwrap();
-        crate::print::verify_pdf(&out, &job).unwrap();
+        write_pdf(&job, &fonts(), Some(&intent), &out, &mut |_, _| {
+            Flow::Continue
+        })
+        .unwrap();
+        crate::print::verify_pdf(&out, &job, crate::print::Conformance::PdfX3).unwrap();
     }
 }

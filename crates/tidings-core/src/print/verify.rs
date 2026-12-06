@@ -10,17 +10,29 @@ use crate::error::PrintError;
 /// How far a box edge may be from the job, in points.
 const TOLERANCE: f64 = 0.05;
 
-/// Re-opens `path` and checks it against the job: page count, each page's
-/// size and trim box (to 0.05 pt).
+/// What a finished file must say it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conformance {
+    /// Blurb's file: `GTS_PDFXVersion` `PDF/X-3:2002` and a `GTS_PDFX`
+    /// output intent with its profile.
+    PdfX3,
+    /// The plain PDF: an output intent with its (sRGB) profile, and no
+    /// `GTS_PDFXVersion`, so it claims no PDF/X conformance.
+    Plain,
+}
+
+/// Re-opens `path` and checks it against the job: what it claims to be
+/// (`conformance`), page count, each page's size and trim box (to 0.05 pt).
 ///
 /// Memory: lopdf reads the whole file into one buffer before it parses
 /// (every `load*` function ends in `read_to_end`; it has no way to read a
 /// file in pieces), so this holds the file's size once, up to the 2 GB Blurb
 /// allows for a pages file. The stream filter below only stops the photos
 /// and fonts being kept a second time as parsed objects.
-pub fn verify_pdf(path: &Path, job: &PrintJob) -> Result<(), PrintError> {
+pub fn verify_pdf(path: &Path, job: &PrintJob, conformance: Conformance) -> Result<(), PrintError> {
     let doc = Document::load_with_options(path, LoadOptions::with_filter(without_streams))
         .map_err(|e| failed(format!("cannot open {}: {e}", path.display())))?;
+    check_claim(&doc, conformance)?;
     let pages = doc.get_pages();
     if pages.len() != job.pages.len() {
         return Err(failed(format!(
@@ -36,6 +48,46 @@ pub fn verify_pdf(path: &Path, job: &PrintJob) -> Result<(), PrintError> {
         let want_trim = [t.x, h - t.y - t.h, t.x + t.w, h - t.y];
         check_box(&doc, id, number, "MediaBox", want_media)?;
         check_box(&doc, id, number, "TrimBox", want_trim)?;
+    }
+    Ok(())
+}
+
+/// Checks the Info dictionary's PDF/X version and the catalog's output
+/// intent against `conformance`.
+fn check_claim(doc: &Document, conformance: Conformance) -> Result<(), PrintError> {
+    let info = doc
+        .trailer
+        .get(b"Info")
+        .ok()
+        .and_then(|i| doc.dereference(i).ok())
+        .and_then(|(_, i)| i.as_dict().ok());
+    let version = info
+        .and_then(|d| d.get(b"GTS_PDFXVersion").ok())
+        .map(|v| v.as_str().map(<[u8]>::to_vec).unwrap_or_default());
+    match (conformance, version.as_deref()) {
+        (Conformance::PdfX3, Some(b"PDF/X-3:2002")) | (Conformance::Plain, None) => {}
+        (Conformance::PdfX3, _) => {
+            return Err(failed("it does not say it is PDF/X-3:2002".into()));
+        }
+        (Conformance::Plain, Some(_)) => {
+            return Err(failed("the plain PDF says it is PDF/X".into()));
+        }
+    }
+    let intent = doc
+        .catalog()
+        .ok()
+        .and_then(|c| c.get(b"OutputIntents").ok())
+        .and_then(|o| doc.dereference(o).ok())
+        .and_then(|(_, o)| o.as_array().ok())
+        .and_then(|a| a.first())
+        .and_then(|o| doc.dereference(o).ok())
+        .and_then(|(_, o)| o.as_dict().ok())
+        .ok_or_else(|| failed("it has no output intent".into()))?;
+    let pdfx = intent.get(b"S").and_then(Object::as_name).ok() == Some(&b"GTS_PDFX"[..]);
+    if !pdfx || intent.get(b"DestOutputProfile").is_err() {
+        return Err(failed(
+            "its output intent is not a GTS_PDFX one with a profile".into(),
+        ));
     }
     Ok(())
 }
@@ -114,7 +166,8 @@ fn page_box(doc: &Document, page: ObjectId, key: &[u8]) -> Option<[f64; 4]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::print::pdf::tests::{two_page_job, write_job};
+    use crate::print::pdf::tests::{fonts, two_page_job, write_job};
+    use crate::print::{Color, Flow, PrintItem, write_pdf};
 
     fn written() -> (tempfile::TempDir, PrintJob, std::path::PathBuf) {
         let dir = tempfile::tempdir().unwrap();
@@ -127,7 +180,7 @@ mod tests {
     #[test]
     fn verify_accepts_what_write_made() {
         let (_dir, job, out) = written();
-        assert_eq!(verify_pdf(&out, &job), Ok(()));
+        assert_eq!(verify_pdf(&out, &job, Conformance::PdfX3), Ok(()));
     }
 
     #[test]
@@ -135,7 +188,7 @@ mod tests {
         let (_dir, mut job, out) = written();
         job.pages[0].trim.x = 5.0;
         assert!(matches!(
-            verify_pdf(&out, &job),
+            verify_pdf(&out, &job, Conformance::PdfX3),
             Err(PrintError::Verify { .. })
         ));
     }
@@ -144,10 +197,10 @@ mod tests {
     fn verify_allows_a_rounding_difference_under_the_tolerance() {
         let (_dir, mut job, out) = written();
         job.pages[1].trim.y += 0.04;
-        assert_eq!(verify_pdf(&out, &job), Ok(()));
+        assert_eq!(verify_pdf(&out, &job, Conformance::PdfX3), Ok(()));
         job.pages[1].trim.y += 0.02;
         assert!(matches!(
-            verify_pdf(&out, &job),
+            verify_pdf(&out, &job, Conformance::PdfX3),
             Err(PrintError::Verify { .. })
         ));
     }
@@ -157,7 +210,7 @@ mod tests {
         let (_dir, mut job, out) = written();
         job.pages[1].height = 846.0;
         assert!(matches!(
-            verify_pdf(&out, &job),
+            verify_pdf(&out, &job, Conformance::PdfX3),
             Err(PrintError::Verify { .. })
         ));
     }
@@ -167,7 +220,7 @@ mod tests {
         let (_dir, mut job, out) = written();
         job.pages.push(job.pages[0].clone());
         assert!(matches!(
-            verify_pdf(&out, &job),
+            verify_pdf(&out, &job, Conformance::PdfX3),
             Err(PrintError::Verify { .. })
         ));
     }
@@ -178,13 +231,54 @@ mod tests {
         let junk = dir.path().join("junk.pdf");
         std::fs::write(&junk, "not a pdf").unwrap();
         assert!(matches!(
-            verify_pdf(&junk, &job),
+            verify_pdf(&junk, &job, Conformance::PdfX3),
             Err(PrintError::Verify { .. })
         ));
         let gone = dir.path().join("gone.pdf");
         assert!(matches!(
-            verify_pdf(&gone, &job),
+            verify_pdf(&gone, &job, Conformance::PdfX3),
             Err(PrintError::Verify { .. })
         ));
+    }
+
+    /// The two page job without its ink black, written as the plain PDF.
+    fn written_plain() -> (tempfile::TempDir, PrintJob, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = two_page_job(dir.path());
+        for page in &mut job.pages {
+            page.items.retain(|i| {
+                !matches!(
+                    i,
+                    PrintItem::Fill {
+                        color: Color::BlackInk | Color::RichBlack,
+                        ..
+                    } | PrintItem::TextLine {
+                        color: Color::BlackInk | Color::RichBlack,
+                        ..
+                    }
+                )
+            });
+        }
+        let out = dir.path().join("plain.pdf");
+        write_pdf(&job, &fonts(), None, &out, &mut |_, _| Flow::Continue).unwrap();
+        (dir, job, out)
+    }
+
+    #[test]
+    fn verify_checks_the_file_claims_what_it_should() {
+        let (_dir, job, out) = written();
+        assert_eq!(verify_pdf(&out, &job, Conformance::PdfX3), Ok(()));
+        let r = verify_pdf(&out, &job, Conformance::Plain);
+        assert!(
+            matches!(&r, Err(PrintError::Verify { reason }) if reason.contains("PDF/X")),
+            "{r:?}"
+        );
+        let (_dir, job, plain) = written_plain();
+        assert_eq!(verify_pdf(&plain, &job, Conformance::Plain), Ok(()));
+        let r = verify_pdf(&plain, &job, Conformance::PdfX3);
+        assert!(
+            matches!(&r, Err(PrintError::Verify { reason }) if reason.contains("PDF/X")),
+            "{r:?}"
+        );
     }
 }

@@ -28,6 +28,20 @@ describe("the book window", () => {
     expect(screen.getAllByRole("separator", { name: /Resize/ })).toHaveLength(2);
   });
 
+  it("opens the Export dialog from the top bar, and its keys stay in the dialog", async () => {
+    await makeBook();
+    await openInApp();
+    await userEvent.click(screen.getByRole("button", { name: "Export" }));
+    const dialog = await screen.findByRole("dialog", { name: "Export" });
+    expect(within(dialog).getByRole("radio", { name: "Blurb" })).toBeChecked();
+    // G toggles the guides behind it only when no dialog is open.
+    const guides = useBook.getState().view.guides;
+    await userEvent.keyboard("g");
+    expect(useBook.getState().view.guides).toBe(guides);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Export" })).not.toBeInTheDocument());
+  });
+
   it("shows Saving… after a change, then Saved", async () => {
     await makeBook();
     await openInApp();

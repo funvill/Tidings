@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod closing;
 pub mod commands;
 pub mod launch;
+pub mod outside;
 pub mod print_photos;
 pub mod protocol;
 pub mod state;
@@ -77,6 +78,9 @@ pub fn run() {
             commands::make_test_photos,
             commands::pick_folder,
             commands::pick_profile,
+            commands::settings_set_blurb_profile,
+            commands::show_in_folder,
+            commands::open_url,
             commands::settings_get,
             commands::settings_set,
             commands::settings_set_theme,

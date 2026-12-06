@@ -1,0 +1,284 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { PrintJob } from "../api/bindings/PrintJob";
+import { Toasts } from "../controls";
+import { newBook, pageCount, type Book } from "../book/model";
+import { plainJob } from "../book/printList";
+import { useBook } from "../book/store";
+import type { Measure } from "../book/textLayout";
+import { fake, photoRecord, placed } from "../test/book";
+import { seriousFindings } from "../test/axe";
+import { BLURB_PROFILE_DOWNLOAD, BLURB_UPLOADER } from "../text/export";
+import { ExportDialog } from "./ExportDialog";
+
+const PATH = "C:\\Books\\Japan 2026.tidings";
+const PROFILE = "C:\\profiles\\Blurb_ICC_Profile.icc";
+const measure: Measure = (text, style) => text.length * style.size * 0.5;
+
+/** A 20-page book with one photo on page 1 (and a caption), open in the store. */
+function openBook({ missing = [] as string[] } = {}): Book {
+  const photo = photoRecord("C:\\Photos\\IMG_0001.jpg", { id: "p1", width: 3000, height: 2000 });
+  const book = newBook("Japan 2026", "premium-matte");
+  book.spreads[0]!.frames.push({ ...placed("p1", 900), caption: "Kyoto" });
+  useBook.getState().open(PATH, book, [photo], missing);
+  return book;
+}
+
+function show(props: { measure?: Measure | null } = {}) {
+  const onClose = vi.fn();
+  render(
+    <>
+      <ExportDialog open onClose={onClose} measure={props.measure === undefined ? measure : props.measure} />
+      <Toasts />
+    </>,
+  );
+  return { onClose };
+}
+
+const exportButton = (name = "Export PDFs") => screen.getByRole("button", { name });
+const banner = "Blurb's colour profile is needed once. Download Blurb_ICC_Profile.icc from Blurb's website, then choose it here.";
+
+async function remember(profile = PROFILE) {
+  await fake.settings.setBlurbProfile(profile);
+  vi.mocked(fake.settings.setBlurbProfile).mockClear();
+}
+
+/** The job and paths of the one export_pdf call. */
+function exported(): { job: PrintJob; out: string; icc: string | null } {
+  expect(fake.exportPdf).toHaveBeenCalledOnce();
+  const [job, out, icc] = vi.mocked(fake.exportPdf).mock.calls[0]!;
+  return { job, out, icc };
+}
+
+describe("ExportDialog, Blurb", () => {
+  it("with no profile shows the banner, links to Blurb's download, and keeps Export PDFs disabled", async () => {
+    openBook();
+    show();
+    expect(await screen.findByText(banner)).toBeInTheDocument();
+    expect(screen.getByText("20 pages, Premium Matte, spine 33 pt")).toBeInTheDocument();
+    expect(screen.getByText("The cover comes in a later version.")).toBeInTheDocument();
+    expect(exportButton()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(exportButton());
+    expect(fake.exportPdf).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Open Blurb's download page" }));
+    expect(fake.openUrl).toHaveBeenCalledWith(BLURB_PROFILE_DOWNLOAD);
+  });
+
+  it("choosing a profile enables the export and remembers it in the settings", async () => {
+    openBook();
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Choose profile…" }));
+    await waitFor(() => expect(screen.queryByText(banner)).not.toBeInTheDocument());
+    expect(fake.settings.setBlurbProfile).toHaveBeenCalledWith(PROFILE);
+    expect((await fake.settings.get()).blurb_profile).toBe(PROFILE);
+    expect(screen.getByText(PROFILE)).toBeInTheDocument();
+    expect(exportButton()).not.toHaveAttribute("aria-disabled");
+  });
+
+  it("a remembered profile is used, and one whose file is gone asks again", async () => {
+    openBook();
+    await remember();
+    const first = show();
+    expect(await screen.findByText(PROFILE)).toBeInTheDocument();
+    expect(screen.queryByText(banner)).not.toBeInTheDocument();
+    first.onClose();
+    document.body.innerHTML = "";
+
+    fake.control.deleteFile(PROFILE);
+    show();
+    expect(await screen.findByText(banner)).toBeInTheDocument();
+    expect(exportButton()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("refuses a profile that is not CMYK, saying so, and does not remember it", async () => {
+    openBook();
+    vi.mocked(fake.pickProfile).mockResolvedValueOnce("C:\\profiles\\sRGB Profile.icc");
+    show();
+    await userEvent.click(await screen.findByRole("button", { name: "Choose profile…" }));
+    expect(
+      await screen.findByText(
+        "The colour profile can't be used: it is an RGB profile, not a CMYK one. Choose the profile Blurb gives you to download.",
+      ),
+    ).toBeInTheDocument();
+    expect((await fake.settings.get()).blurb_profile).toBeNull();
+    expect(exportButton()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("exports pageCount pages beside the book with the profile, then offers the folder and Blurb's uploader", async () => {
+    const book = openBook();
+    await remember();
+    const { onClose } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const { job, out, icc } = exported();
+    expect(job.pages).toHaveLength(pageCount(book));
+    expect(job.pages.every((p) => p.width === 855 && p.height === 864)).toBe(true);
+    expect(job.title).toBe("Japan 2026");
+    expect(out).toBe("C:\\Books\\Japan 2026 pages.pdf");
+    expect(icc).toBe(PROFILE);
+    expect(fake.exportBegin).toHaveBeenCalled();
+
+    const toast = await screen.findByText("Wrote 1 file to C:\\Books");
+    const box = toast.parentElement!;
+    expect(within(box).getByRole("button", { name: "Show in folder" })).toBeInTheDocument();
+    await userEvent.click(within(box).getByRole("button", { name: "Open Blurb's uploader" }));
+    expect(fake.openUrl).toHaveBeenCalledWith(BLURB_UPLOADER);
+    expect(screen.queryByText("Wrote 1 file to C:\\Books")).toBeNull();
+  });
+
+  it("Show in folder shows the file just written", async () => {
+    openBook();
+    await remember();
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    await userEvent.click(await screen.findByRole("button", { name: "Show in folder" }));
+    expect(fake.showInFolder).toHaveBeenCalledWith("C:\\Books\\Japan 2026 pages.pdf");
+  });
+
+  it("exports the book as it is now, saved first", async () => {
+    openBook();
+    await remember();
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    act(() => useBook.getState().change("Rename", (d) => void (d.title = "Kyoto")));
+    await userEvent.click(exportButton());
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalled());
+    const { job, out } = exported();
+    expect(job.title).toBe("Kyoto");
+    expect(out).toBe("C:\\Books\\Kyoto pages.pdf");
+  });
+
+  it("asks before replacing a file of the same name", async () => {
+    openBook();
+    await remember();
+    fake.control.putFile("C:\\Books\\Japan 2026 pages.pdf");
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    expect(
+      await screen.findByText("There is already a file named Japan 2026 pages.pdf in that folder. Replace it?"),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(fake.exportPdf).not.toHaveBeenCalled();
+    await userEvent.click(exportButton());
+    await userEvent.click(await screen.findByRole("button", { name: "Replace it" }));
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledOnce());
+  });
+
+  it("shows a problem as its sentence, naming the page", async () => {
+    openBook();
+    await remember();
+    vi.mocked(fake.exportPdf).mockRejectedValueOnce({
+      kind: "MissingGlyph",
+      detail: JSON.stringify({ ch: "😀", family: "Inter", page: 3 }),
+    });
+    const { onClose } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    expect(
+      await screen.findByText("Couldn't write the PDF: the font Inter has no character “😀”, used on page 3."),
+    ).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("shows progress and cancels", async () => {
+    openBook();
+    await remember();
+    let finish: (e: unknown) => void = () => {};
+    vi.mocked(fake.exportPdf).mockImplementationOnce(() => new Promise((_, reject) => (finish = reject)));
+    const { onClose } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    act(() => fake.control.emitExportProgress({ done: 3, total: 20 }));
+    expect(await screen.findByText("Writing page 3 of 20")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(fake.exportCancel).toHaveBeenCalled();
+    await act(async () => finish({ kind: "Cancelled", detail: "{}" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(screen.getByText("Export cancelled")).toBeInTheDocument();
+  });
+});
+
+describe("ExportDialog, PDF", () => {
+  async function pdfTab() {
+    await userEvent.click(await screen.findByRole("radio", { name: "PDF" }));
+  }
+
+  it("needs no profile, passes its options to plainJob and offers only the folder", async () => {
+    openBook();
+    const { onClose } = show();
+    await pdfTab();
+    expect(screen.queryByText(banner)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Add bleed" }));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Add trim marks" }));
+    await userEvent.click(exportButton("Export PDF"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const { job, out, icc } = exported();
+    const state = useBook.getState();
+    const photos = new Map(state.library.map((p) => [p.id, { id: p.id, width: p.width, height: p.height }]));
+    expect(job).toEqual(plainJob(state.book!, { photos, measure }, { bleed: true, marks: true, covers: false }));
+    expect(job.pages[0]!.width).toBe(864);
+    expect(out).toBe("C:\\Books\\Japan 2026.pdf");
+    expect(icc).toBeNull();
+    const toast = await screen.findByText("Wrote 1 file to C:\\Books");
+    const buttons = within(toast.parentElement!).getAllByRole("button").map((b) => b.textContent);
+    expect(buttons.filter((t) => t !== "")).toEqual(["Show in folder"]);
+  });
+
+  it("keeps trim marks off without bleed, saying why, and the cover option off for now", async () => {
+    openBook();
+    show();
+    await pdfTab();
+    const marks = screen.getByRole("checkbox", { name: "Add trim marks" });
+    expect(marks).toBeDisabled();
+    expect(marks).toHaveAccessibleDescription("Trim marks sit in the bleed: add bleed first.");
+    const covers = screen.getByRole("checkbox", { name: "Include the cover" });
+    expect(covers).toBeDisabled();
+    expect(covers).not.toBeChecked();
+    await userEvent.click(screen.getByRole("checkbox", { name: "Add bleed" }));
+    expect(marks).toBeEnabled();
+    await userEvent.click(marks);
+    await userEvent.click(screen.getByRole("checkbox", { name: "Add bleed" }));
+    expect(marks).toBeDisabled();
+    expect(marks).not.toBeChecked();
+  });
+});
+
+describe("ExportDialog, blocks", () => {
+  it("a missing photo blocks the export with the sentence", async () => {
+    openBook({ missing: ["p1"] });
+    await remember();
+    show();
+    const sentence = "Find the missing photos first (1 is missing)";
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(exportButton()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(screen.getByRole("radio", { name: "PDF" }));
+    expect(exportButton("Export PDF")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("re-checks the missing photos when it opens", async () => {
+    openBook();
+    show();
+    await waitFor(() => expect(fake.photosCheckMissing).toHaveBeenCalled());
+  });
+
+  it("waits for the book's fonts before it builds a job", async () => {
+    openBook();
+    await remember();
+    show({ measure: null });
+    await screen.findByText(PROFILE);
+    expect(exportButton()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(exportButton());
+    expect(fake.exportPdf).not.toHaveBeenCalled();
+  });
+
+  it("has no serious accessibility findings", async () => {
+    openBook();
+    show();
+    await screen.findByText(banner);
+    expect(await seriousFindings()).toEqual([]);
+  });
+});

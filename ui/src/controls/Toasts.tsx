@@ -13,7 +13,7 @@ const icons: Record<ToastKind, IconName> = { info: "info", success: "check", err
 /** How long a toast stays, or null until it is dismissed. */
 function lifetime(toast: Toast): number | null {
   if (toast.kind === "error") return null;
-  return toast.action === undefined ? toastMs.plain : toastMs.withAction;
+  return toast.action === undefined && (toast.more ?? []).length === 0 ? toastMs.plain : toastMs.withAction;
 }
 
 /**
@@ -65,16 +65,20 @@ function ToastItem({ toast }: { toast: Toast }) {
     >
       <Icon name={icons[toast.kind]} className="td-toast__icon" />
       <p className="td-toast__message">{toast.message}</p>
-      {toast.action !== undefined && (
-        <Button
-          size="sm"
-          onClick={() => {
-            toast.action?.onAction();
-            dismissToast(toast.id);
-          }}
-        >
-          {toast.action.label}
-        </Button>
+      {[toast.action, ...(toast.more ?? [])].map(
+        (action) =>
+          action !== undefined && (
+            <Button
+              key={action.label}
+              size="sm"
+              onClick={() => {
+                action.onAction();
+                dismissToast(toast.id);
+              }}
+            >
+              {action.label}
+            </Button>
+          ),
       )}
       <IconButton icon="x" label={controlsText.dismiss} onClick={() => dismissToast(toast.id)} />
     </div>

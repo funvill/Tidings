@@ -24,6 +24,8 @@ pub struct AppState {
     pub pending_open: Mutex<OpenRequest>,
     /// Whether the window may close yet: the page saves first.
     pub close: crate::closing::CloseGate,
+    /// The PDFs the export has written, which `show_in_folder` may show.
+    pub written: crate::outside::Written,
 }
 
 impl AppState {

@@ -13,4 +13,8 @@ library_width: number | null,
 /**
  * The book window's side panel, in CSS pixels; unset until moved.
  */
-side_width: number | null, };
+side_width: number | null, 
+/**
+ * Blurb's colour profile, once chosen and found to be a CMYK profile.
+ */
+blurb_profile: string | null, };

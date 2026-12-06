@@ -9,6 +9,7 @@ import type { ExportProgress } from "./bindings/ExportProgress";
 import type { FilesDropped } from "./bindings/FilesDropped";
 import type { OpenRequest } from "./bindings/OpenRequest";
 import type { PhotoRecord } from "./bindings/PhotoRecord";
+import type { PrintJob } from "./bindings/PrintJob";
 import type { Problem } from "./bindings/Problem";
 import type { Settings } from "./bindings/Settings";
 import type { Api } from "./types";
@@ -94,11 +95,13 @@ export function createFakeApi(): FakeApi {
     last_folder: null,
     library_width: null,
     side_width: null,
+    blurb_profile: null,
   });
   let settings: Settings = freshSettings();
   const disk = new Map<string, Stored>();
   const gone = new Set<string>();
   const present = new Set<string>();
+  const written = new Set<string>();
   const damaged = new Set<string>();
   let current: string | null = null;
   let counter = 0;
@@ -158,16 +161,31 @@ export function createFakeApi(): FakeApi {
       forgetRecent: vi.fn(async (path: string) => {
         settings = { ...settings, recent_books: settings.recent_books.filter((p) => p !== path) };
       }),
+      // A profile taken away is unreadable; one whose name says RGB stands for an RGB profile.
+      setBlurbProfile: vi.fn(async (path: string | null) => {
+        if (path !== null && gone.has(path)) throw problem("ProfileUnreadable", { path, reason: "The file is not there." });
+        if (path !== null && /rgb/i.test(baseName(path))) throw problem("ProfileUnusable", { reason: "it is an RGB profile, not a CMYK one" });
+        settings = { ...settings, blurb_profile: path };
+      }),
     },
     makeTestPhotos: vi.fn(async (count: number) =>
       Array.from({ length: count }, (_, i) => `C:\\data\\photo-${i + 1}.jpg`),
     ),
-    exportPdf: vi.fn(async () => {}),
+    exportPdf: vi.fn(async (_job: PrintJob, outPath: string) => {
+      written.add(outPath);
+      gone.delete(outPath);
+    }),
     exportBegin: vi.fn(async () => {}),
     exportCancel: vi.fn(async () => {}),
     onExportProgress: listener(progress),
     pickFolder: vi.fn(async () => "C:\\out"),
     pickProfile: vi.fn(async () => "C:\\profiles\\Blurb_ICC_Profile.icc"),
+    showInFolder: vi.fn(async (path: string) => {
+      if (!written.has(path)) throw problem("Other", { reason: "Tidings shows only the files it has just written." });
+    }),
+    openUrl: vi.fn(async (url: string) => {
+      if (!url.startsWith("https://www.blurb.com/")) throw problem("Other", { reason: "Tidings opens only Blurb's own pages." });
+    }),
 
     bookNew: vi.fn(async (path: string, docJson: string, overwrite: boolean) => {
       // Without overwrite a file that is there is refused; with it, replaced,
@@ -277,9 +295,16 @@ export function createFakeApi(): FakeApi {
         .photos.filter((p) => p.source.kind === "File" && gone.has(p.source.path))
         .map((p) => p.id),
     ),
-    // A file is there if it is a book on the "disk" or a file not taken away.
+    // A book is there if it is on the "disk"; a PDF if it was written or put
+    // there; any other file unless it was taken away.
     filesExist: vi.fn(async (paths: string[]) =>
-      paths.map((p) => !gone.has(p) && (disk.has(p) || extension(p) !== "tidings")),
+      paths.map((p) => {
+        if (gone.has(p)) return false;
+        const ext = extension(p);
+        if (ext === "tidings") return disk.has(p);
+        if (ext === "pdf") return written.has(p) || present.has(p);
+        return true;
+      }),
     ),
     pickPhotos: vi.fn(async () => photoPicks.shift() ?? []),
     pickBook: vi.fn(async () => bookPicks.shift() ?? null),
@@ -343,6 +368,7 @@ export function createFakeApi(): FakeApi {
     disk.clear();
     gone.clear();
     present.clear();
+    written.clear();
     damaged.clear();
     current = null;
     counter = 0;
