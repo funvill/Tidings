@@ -316,8 +316,6 @@ describe('text, paper, border, lock', () => {
   it.each([
     ['setCaption', (b: Book, f: string) => setCaption(b, f, 'x')],
     ['setText', (b: Book) => setText(b, addTextBox(b, spreadId(b), R(1, 1)), 'x')],
-    ['setPagePaper', (b: Book) => setPagePaper(b, spreadId(b), 'left', null)],
-    ['setFrameBorder', (b: Book, f: string) => setFrameBorder(b, f, null)],
     ['clearFrame', (b: Book, f: string) => clearFrame(b, f)],
     ['setCrop', (b: Book, f: string) => setCrop(b, f, { x: 0, y: 0, w: 1, h: 1 }, 1.5)],
     ['moveItems', (b: Book, f: string) => moveItems(b, [f], 1, 1)],
@@ -327,6 +325,18 @@ describe('text, paper, border, lock', () => {
     const [f] = fourUp(b);
     run(b, f!);
     expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  // The design (section 6) does not count a page's paper or a frame's border as an edit by hand.
+  it.each([
+    ['setPagePaper', (b: Book) => setPagePaper(b, spreadId(b), 'left', { kind: 'black' })],
+    ['setFrameBorder', (b: Book, f: string) => setFrameBorder(b, f, false)],
+  ])('%s leaves editedByHand alone', (_n, run) => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    b.spreads[3]!.editedByHand = false;
+    run(b, f!);
+    expect(b.spreads[3]!.editedByHand).toBe(false);
   });
 
   it('setLocked does not set editedByHand', () => {
@@ -681,6 +691,19 @@ describe('setSpacing', () => {
     const left = b.spreads[3]!.frames.map((f) => f.rect).sort((p, q) => p.y - q.y || p.x - q.x);
     expect(left[1]!.x - (left[0]!.x + left[0]!.w)).toBeCloseTo(18);
     expect(s4.frames[0]!.rect).toEqual(R(100, 100, 300, 300));
+  });
+});
+
+describe('setSpacing after paper and border', () => {
+  it('still lays out again a page given a paper colour or a frame border', () => {
+    const b = bookOf12();
+    laidOut(b, 3);
+    setPagePaper(b, b.spreads[3]!.id, 'left', { kind: 'black' });
+    setFrameBorder(b, b.spreads[3]!.frames[0]!.id, false);
+    setSpacing(b, { margin: 54 }, BUILT_IN_LAYOUTS);
+    const first = b.spreads[3]!.frames.map((f) => f.rect).sort((p, q) => p.y - q.y || p.x - q.x)[0]!;
+    expect(first.x).toBeCloseTo(54);
+    expect(b.spreads[3]!.paper.left).toEqual({ kind: 'black' });
   });
 });
 

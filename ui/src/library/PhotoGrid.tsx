@@ -118,7 +118,8 @@ export function PhotoGrid({
     }
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      keys.onPlace();
+      // A held Enter places once.
+      if (!e.repeat) keys.onPlace();
       return;
     }
     if (photos.length === 0) return;

@@ -96,6 +96,8 @@ export const editorText = {
   resizeItem: "Resize",
   nudge: "Move",
   deleteItems: "Delete",
+  /** The frame menu's Delete when the selection holds text boxes as well. */
+  deleteSelected: "Delete items",
   removePhoto: "Remove photo",
   deleteFrame: "Delete frame",
   swapPhotos: "Swap photos",

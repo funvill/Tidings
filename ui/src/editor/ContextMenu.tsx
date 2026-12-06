@@ -57,6 +57,8 @@ export function frameMenu(
   const couldBe = hasBorder(book, index, { ...frame, border: true });
   const borderReason = on || couldBe ? undefined : book.settings.border.width > 0 ? editorText.borderAtEdge : editorText.borderNoWidth;
   const frameIds = frames.map((f) => f.id);
+  // A selection with text boxes in it deletes more than frames.
+  const deleteLabel = many.length > frameIds.length ? editorText.deleteSelected : editorText.deleteFrame;
   const { previous, next } = neighbours(book, index, frame);
   const swapWhy = (other: Frame | undefined, none: string) => (state === "empty" ? editorText.noPhoto : other === undefined ? none : undefined);
   return [
@@ -82,11 +84,11 @@ export function frameMenu(
     },
     {
       id: "delete",
-      label: editorText.deleteFrame,
+      label: deleteLabel,
       icon: "trash",
       danger: true,
       shortcut: full.length === 0 ? "Delete" : undefined,
-      onSelect: () => change(editorText.deleteFrame, (d) => deleteItems(d, many)),
+      onSelect: () => change(deleteLabel, (d) => deleteItems(d, many)),
     },
     "separator",
     {

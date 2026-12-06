@@ -30,7 +30,7 @@ import { missingChars, useCoverage } from "./coverage";
 import { CropMode } from "./CropMode";
 import { movePhotoToPaper } from "./drop";
 import { setStageDrop, useDrag, type Placer } from "./dragStore";
-import { clientToSpread, dropTargetAt, hitTest, itemsIn, sideAt, spreadToClient, type DropTarget, type Point } from "./geometry";
+import { clientToSpread, dropTargetAt, frameAt, hitTest, itemsIn, sideAt, spreadToClient, type DropTarget, type Point } from "./geometry";
 import { DragGhost, DropHighlight, Handles, Marquee, SnapLines } from "./Handles";
 import { centreOf, placeOn } from "./place";
 import { onCropRequest } from "./requests";
@@ -59,7 +59,11 @@ interface SpreadEditorProps {
   view: RefObject<HTMLDivElement | null>;
 }
 
-type Editing = { kind: "text" | "caption"; id: string };
+/** Text or a caption being edited, with the book it was started in: a commit to another book is skipped. */
+type Editing = { kind: "text" | "caption"; id: string; path: string | null; bookId: string };
+
+/** What was typed in the editor so far, kept by the spread editor in case the text editor goes without finishing. */
+type Draft = { editing: Editing; spreadId: string; text: string; pending: TextBox | null; before: string };
 
 const rectsEqual = (a: Book["spreads"][number] | undefined, b: Book["spreads"][number] | undefined) =>
   JSON.stringify([a?.frames, a?.texts]) === JSON.stringify([b?.frames, b?.texts]);
@@ -77,6 +81,45 @@ function commit(label: string, fn: (d: Book) => void, spreadId?: string): void {
   const next = produce(book, fn);
   if (rectsEqual(book.spreads.find((s) => s.id === id), next.spreads.find((s) => s.id === id))) return;
   change(label, fn);
+}
+
+/**
+ * Keeps typed text as one step, in the book and on the spread it was typed
+ * on: a caption; a new box's text (left empty, no box and no step); an
+ * existing box's text (emptied, the box is deleted). Nothing when another
+ * book is open now or the spread or item has gone; it never throws, as it
+ * may run as an editor goes. Returns a new box's id.
+ */
+function keepText(d: Draft): string | null {
+  const st = useBook.getState();
+  const b = st.book;
+  if (b === null || st.path !== d.editing.path || b.id !== d.editing.bookId) return null;
+  const spread = b.spreads.find((s) => s.id === d.spreadId);
+  if (spread === undefined) return null;
+  const { kind, id } = d.editing;
+  const text = d.text;
+  try {
+    if (kind === "caption") {
+      if (spread.frames.some((f) => f.id === id) && text !== d.before) commit(editorText.caption, (x) => setCaption(x, id, text), spread.id);
+      return null;
+    }
+    if (d.pending !== null) {
+      if (text.trim() === "") return null;
+      let made = "";
+      const box = d.pending;
+      st.change(editorText.addText, (x) => {
+        made = addTextBox(x, spread.id, box.rect);
+        setText(x, made, text);
+      });
+      return made === "" ? null : made;
+    }
+    if (!spread.texts.some((t) => t.id === id)) return null;
+    if (text.trim() === "") commit(editorText.deleteText, (x) => deleteItems(x, [id]), spread.id);
+    else if (text !== d.before) commit(editorText.editText, (x) => setText(x, id, text), spread.id);
+  } catch {
+    // The book changed under the edit: nothing is kept.
+  }
+  return null;
 }
 
 /** Whether the keys belong to the spread: the focus is on it, inside it, or on something that holds it (the region, the page). */
@@ -121,7 +164,14 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const [photoDrag, setPhotoDrag] = useState<{ at: Point; frameId: string; target: DropTarget | null } | null>(null);
   const [libTarget, setLibTarget] = useState<DropTarget | null>(null);
   const [cropping, setCropping] = useState<string | null>(null);
-  const [editing, setEditing] = useState<Editing | null>(null);
+  const draft = useRef<Draft | null>(null);
+  const [editing, setEditingState] = useState<Editing | null>(null);
+  /** Starts editing an item's text in the book on screen now; null ends it. */
+  const setEditing = (e: { kind: "text" | "caption"; id: string } | null) => {
+    const st = useBook.getState();
+    draft.current = null;
+    setEditingState(e === null || st.book === null ? null : { ...e, path: st.path, bookId: st.book.id });
+  };
   // A text box added with T or the menu, not in the book until text is typed in it.
   const [pending, setPending] = useState<TextBox | null>(null);
   // The live drag's latest pointer, drawn once a frame.
@@ -163,6 +213,14 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     const reach = Math.max((b.settings.gap ?? 9) * 1.5, 12 / zoomNow.current);
     return dropTargetAt(b, at, pt, reach, GAP_HIT_PX / zoomNow.current);
   }, []);
+  /** Where a frame's photo dragged by its grip goes: the frame under it first (a photo is never put in a gap), else the paper. */
+  const photoTargetAt = (b: Book, at: number, pt: Point): DropTarget | null => {
+    const s = b.spreads[at];
+    const f = s === undefined ? undefined : frameAt(s, pt);
+    if (f !== undefined) return { kind: "frame", id: f.id };
+    const t = targetAt(b, at, pt);
+    return t === null || t.kind === "gap" ? null : t;
+  };
 
   const focusSpread = () => root.current?.focus({ preventScroll: true });
 
@@ -246,8 +304,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     } else if (out.kind === "box") {
       setMarquee(boxOf(out.start, out.end));
     } else if (out.kind === "photo") {
-      const t = targetAt(b, at, toPt(out.at));
-      const target = t !== null && t.kind === "frame" && t.id === out.frameId ? null : t !== null && t.kind === "gap" ? null : t;
+      const t = photoTargetAt(b, at, toPt(out.at));
+      const target = t !== null && t.kind === "frame" && t.id === out.frameId ? null : t;
       setPhotoDrag({ at: out.at, frameId: out.frameId, target });
     }
   };
@@ -286,14 +344,16 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       }
       case "photo": {
         const pt = toPt(out.at);
-        const t = targetAt(b, at, pt);
+        const t = photoTargetAt(b, at, pt);
         const from = b.spreads[at]?.frames.find((f) => f.id === out.frameId);
         if (t === null || from === undefined || from.photoId === null) break;
         if (t.kind === "frame" && t.id !== out.frameId) {
           commit(editorText.swapPhotos, (d) => swapPhotos(d, out.frameId, t.id));
         } else if (t.kind === "paper") {
           const info = photoInfo(from.photoId);
-          if (info !== null) commit(editorText.movePhoto, (d) => movePhotoToPaper(d, at, out.frameId, info, pt));
+          // Beside a text box it was dropped on, not over it.
+          const where = t.at ?? pt;
+          if (info !== null) commit(editorText.movePhoto, (d) => movePhotoToPaper(d, at, out.frameId, info, where));
         }
         break;
       }
@@ -326,7 +386,10 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       if (e.pointerId !== pointerId) return;
       // The release was missed (outside the window): end the drag as it stands.
       if (e.buttons === 0) {
-        onUp(e);
+        // Where it was last shown, not where the pointer came back.
+        const { outcome } = release(gesture.current);
+        end();
+        apply(outcome);
         return;
       }
       gesture.current = move(gesture.current, { x: e.clientX, y: e.clientY }, e.altKey);
@@ -459,24 +522,33 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     setEditing({ kind: "text", id: box.id });
   };
 
-  /** Text editing ended: an empty box goes (a new one leaves no step), else the text is kept as one step. */
-  const finishText = (box: TextBox, text: string, spreadId: string) => {
+  /** Text editing ended (or its editor went): the typed text is kept as one step, see keepText. */
+  const finishText = (d: Draft) => {
     setEditing(null);
-    const st = useBook.getState();
-    if (pending?.id === box.id) {
-      setPending(null);
-      if (text.trim() === "") return;
-      let id = "";
-      st.change(editorText.addText, (d) => {
-        id = addTextBox(d, spreadId, box.rect);
-        setText(d, id, text);
-      });
-      if (id !== "" && st.view.spreadIndex === index) st.selectItems([id]);
-      return;
-    }
-    if (text.trim() === "") commit(editorText.deleteText, (d) => deleteItems(d, [box.id]), spreadId);
-    else if (text !== box.text) commit(editorText.editText, (d) => setText(d, box.id, text), spreadId);
+    if (d.pending !== null) setPending(null);
+    const id = keepText(d);
+    if (id !== null && useBook.getState().view.spreadIndex === index) useBook.getState().selectItems([id]);
   };
+  /** The draft of the editor open now, to keep when the editor goes (another spread, the editor closing). */
+  const draftOf = (text: string, spreadId: string): Draft | null => {
+    if (editing === null) return null;
+    const item = editing.kind === "text" ? editText : editFrame;
+    if (item === undefined) return null;
+    const before = editing.kind === "text" ? (editText?.text ?? "") : (editFrame?.caption ?? "");
+    return { editing, spreadId, text, pending: pending?.id === editing.id ? pending : null, before };
+  };
+  const holdDraft = (text: string, spreadId: string) => {
+    draft.current = draftOf(text, spreadId);
+  };
+  // An editor still open as the spread editor goes keeps what was typed.
+  useEffect(
+    () => () => {
+      const d = draft.current;
+      draft.current = null;
+      if (d !== null) keepText(d);
+    },
+    [],
+  );
 
   /** Pastes the clipboard's photos and places them where a drop at `pt` would. */
   const pasteAt = (pt: Point) => {
@@ -696,7 +768,12 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
           zoom={zoom}
           label={editorText.textArea}
           unsupportedIn={(text) => missingChars(text, editText.style.family, coverage)}
-          onDone={(text) => finishText(editText, text, spread.id)}
+          onDraft={(text) => holdDraft(text, spread.id)}
+          onDone={(text) => {
+            const d = draftOf(text, spread.id);
+            if (d !== null) finishText(d);
+            else setEditing(null);
+          }}
         />
       )}
       {editFrame !== undefined && (
@@ -708,9 +785,11 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
           zoom={zoom}
           label={editorText.captionArea}
           unsupportedIn={(text) => missingChars(text, book.settings.captionStyle.family, coverage)}
+          onDraft={(text) => holdDraft(text, spread.id)}
           onDone={(text) => {
-            setEditing(null);
-            if (text !== editFrame.caption) commit(editorText.caption, (d) => setCaption(d, editFrame.id, text), spread.id);
+            const d = draftOf(text, spread.id);
+            if (d !== null) finishText(d);
+            else setEditing(null);
           }}
         />
       )}

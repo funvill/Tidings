@@ -511,6 +511,20 @@ describe("the Text panel", () => {
     expect(await within(panel()).findByText("The font can't print these characters: 😀 ✈")).toBeInTheDocument();
   });
 
+  it("deletes a box emptied in its text field when the field is left, in the typing's undo step", async () => {
+    openWith((b) => void (b.spreads[2]!.texts = [text("Hello")]));
+    act(() => useBook.getState().selectItems(["t1"]));
+    renderPanel();
+    const field = within(panel()).getByRole("textbox", { name: "Text" });
+    await userEvent.clear(field);
+    expect(useBook.getState().book!.spreads[2]!.texts).toHaveLength(1);
+    act(() => field.blur());
+    expect(useBook.getState().book!.spreads[2]!.texts).toEqual([]);
+    act(() => useBook.getState().undo());
+    expect(useBook.getState().book!.spreads[2]!.texts.map((t) => t.text)).toEqual(["Hello"]);
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
   it("says when the text doesn't fit its box", () => {
     openWith((b) => void (b.spreads[2]!.texts = [text("one two three four five six seven eight nine ten")]));
     act(() => useBook.getState().selectItems(["t1"]));

@@ -44,9 +44,11 @@ export function dropPhotos(book: Book, index: number, target: DropTarget, photos
       if (out !== null) pushedOut.push(out);
     });
   } else {
+    // Beside a text box (`at`), each further frame steps along only, so none comes over the box.
     const at = target.at ?? pt;
+    const down = target.at === undefined ? CASCADE : 0;
     photos.forEach((p, i) => {
-      addFrame(book, spread.id, newFrameRect(p, { x: at.x + i * CASCADE, y: at.y + i * CASCADE }), p);
+      addFrame(book, spread.id, newFrameRect(p, { x: at.x + i * CASCADE, y: at.y + i * down }), p);
     });
   }
   return { pushedOut, placed: photos.length };

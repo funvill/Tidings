@@ -458,18 +458,15 @@ export function setTextStyle(book: Book, textId: string, patch: Partial<TextStyl
   touch(found.spread);
 }
 
-/** null is the book's colour. */
+/** null is the book's colour. Not an edit by hand (design, section 6): the page still follows its layout. */
 export function setPagePaper(book: Book, spreadId: string, side: 'left' | 'right', color: Color | null): void {
   const spread = findSpread(book, spreadId);
   spread.paper = { ...spread.paper, [side]: color };
-  touch(spread);
 }
 
-/** null follows the book. */
+/** null follows the book. Like the page's paper, not an edit by hand: the page still follows its layout. */
 export function setFrameBorder(book: Book, frameId: string, on: boolean | null): void {
-  const { spread, frame } = findFrame(book, frameId);
-  frame.border = on;
-  touch(spread);
+  findFrame(book, frameId).frame.border = on;
 }
 
 /** A lock is not an edit of the pages, so it leaves `editedByHand` alone. */

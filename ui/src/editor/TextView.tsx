@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Rect } from "../book/blurb";
 import type { TextStyle } from "../book/model";
 import { LINE_HEIGHT } from "../book/textLayout";
@@ -109,39 +109,29 @@ interface TextEditorProps {
   label: string;
   /** Characters of the text the font can't draw. */
   unsupportedIn: (text: string) => string[];
-  /** Escape, clicking away, or the editor going (another spread shown): the text is kept. */
+  /** Escape or clicking away: the text is kept. */
   onDone: (text: string) => void;
+  /** Each change typed, so the owner can keep it if the editor goes without Escape or a blur. */
+  onDraft?: (text: string) => void;
 }
 
 /**
  * Text edited in place: a textarea over the box in the box's font, size,
  * colour, alignment and line pitch, so the lines sit where print puts them.
- * Escape (not while an input method is composing), clicking away, or the
- * editor going keeps what was typed; characters the font lacks are named as
- * they are typed.
+ * Escape (not while an input method is composing) or clicking away keeps
+ * what was typed; characters the font lacks are named as they are typed.
+ * Nothing is kept from an effect's cleanup (StrictMode runs one straight
+ * after mounting): the owner keeps the draft it is given if the editor goes.
  */
-export function TextEditor({ box, style, value, zoom, label, unsupportedIn, onDone }: TextEditorProps) {
+export function TextEditor({ box, style, value, zoom, label, unsupportedIn, onDone, onDraft }: TextEditorProps) {
   const [draft, setDraft] = useState(value);
   const area = useRef<HTMLTextAreaElement>(null);
   const done = useRef(false);
-  const latest = useRef({ draft: value, onDone });
-  useLayoutEffect(() => {
-    latest.current = { draft, onDone };
-  });
   const finish = (text: string) => {
     if (done.current) return;
     done.current = true;
     onDone(text);
   };
-  // Gone without Escape or a blur (another spread shown): what was typed is kept.
-  useEffect(
-    () => () => {
-      if (done.current) return;
-      done.current = true;
-      latest.current.onDone(latest.current.draft);
-    },
-    [],
-  );
   useEffect(() => {
     const el = area.current;
     if (el === null) return;
@@ -165,7 +155,10 @@ export function TextEditor({ box, style, value, zoom, label, unsupportedIn, onDo
           textAlign: style.align === "centre" ? "center" : style.align,
           lineHeight: LINE_HEIGHT,
         }}
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          onDraft?.(e.target.value);
+        }}
         onBlur={(e) => finish(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key !== "Escape" || e.nativeEvent.isComposing) return;

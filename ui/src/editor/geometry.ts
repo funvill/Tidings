@@ -125,7 +125,7 @@ export function gapAt(book: Book, index: number, pt: Point, reach: number, hit =
 export type DropTarget = { kind: "frame"; id: string } | ({ kind: "gap" } & Gap) | { kind: "paper"; side: "left" | "right"; at?: Point };
 
 /** The topmost frame under a point, text boxes ignored. */
-function frameAt(spread: Spread, pt: Point): Frame | undefined {
+export function frameAt(spread: Spread, pt: Point): Frame | undefined {
   for (let i = spread.frames.length - 1; i >= 0; i--) {
     const f = spread.frames[i] as Frame;
     if (inside(f.rect, pt)) return f;

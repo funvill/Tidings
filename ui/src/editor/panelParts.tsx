@@ -209,6 +209,8 @@ interface LiveTextProps {
   multiline?: boolean;
   /** The text as it goes in the book once the field is left, e.g. trimmed; runs on in the same undo step. */
   tidy?: (text: string) => string;
+  /** Once the field is left with a text changed since it took the focus, before the run settles: a change made here joins the typing's undo step. */
+  onLeave?: (text: string) => void;
 }
 
 /**
@@ -217,8 +219,9 @@ interface LiveTextProps {
  * refuses, it takes the whole run back. While it has the focus it shows what
  * was typed, even text kept out of the book; otherwise the book's value.
  */
-export function LiveText({ label, runKey, value, onLive, validate, multiline = false, tidy }: LiveTextProps) {
+export function LiveText({ label, runKey, value, onLive, validate, multiline = false, tidy, onLeave }: LiveTextProps) {
   const [typed, setTyped] = useState<string | null>(null);
+  const atFocus = useRef(value);
   const shown = typed ?? value;
   const bad = typed === null ? undefined : validate?.(typed);
   const props = {
@@ -228,11 +231,15 @@ export function LiveText({ label, runKey, value, onLive, validate, multiline = f
       setTyped(text);
       if (validate?.(text) === undefined && text !== value) onLive(text);
     },
-    onFocus: () => setTyped(value),
+    onFocus: () => {
+      atFocus.current = value;
+      setTyped(value);
+    },
     onBlur: () => {
       // Left on a text the book can't take: back to what it was before.
       if (typed !== null && validate?.(typed) !== undefined) useBook.getState().revertRun(runKey);
       else if (typed !== null && tidy !== undefined && tidy(typed) !== typed) onLive(tidy(typed));
+      if (typed !== null && typed !== atFocus.current && validate?.(typed) === undefined) onLeave?.(tidy?.(typed) ?? typed);
       setTyped(null);
       settle();
     },

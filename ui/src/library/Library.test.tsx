@@ -532,6 +532,11 @@ describe("placing from the library and the stage", () => {
     const lib = useBook.getState().library;
     expect(useBook.getState().book!.spreads[2]!.frames.map((f) => f.photoId)).toEqual([lib[0]!.id, lib[1]!.id]);
     expect(await screen.findByText("1 photo not placed: no empty frame")).toBeInTheDocument();
+    // A held Enter repeats: only the first press places.
+    act(() => useBook.getState().undo());
+    await userEvent.click(tile("IMG_0003.jpg"));
+    fireEvent.keyDown(grid(), { key: "Enter", repeat: true });
+    expect(useBook.getState().book!.spreads[2]!.frames.map((f) => f.photoId)).toEqual([null, null]);
     // The same as a button, for the pointer.
     act(() => useBook.getState().undo());
     await userEvent.click(tile("IMG_0003.jpg"));

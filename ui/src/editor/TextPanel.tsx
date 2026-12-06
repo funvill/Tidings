@@ -1,4 +1,4 @@
-import { setText, setTextStyle } from "../book/edit";
+import { deleteItems, setText, setTextStyle } from "../book/edit";
 import type { TextBox, TextStyle } from "../book/model";
 import { layoutText, type Measure } from "../book/textLayout";
 import { editorText } from "../text/editor";
@@ -21,6 +21,10 @@ export function TextPanel({ text, measure }: { text: TextBox; measure: Measure |
         value={text.text}
         multiline
         onLive={(t) => liveChange(editorText.editText, `text-${text.id}`, (d) => setText(d, text.id, t))}
+        // Left empty, the box goes, as when it is emptied in place, in the same step as the typing.
+        onLeave={(t) => {
+          if (t.trim() === "") liveChange(editorText.deleteText, `text-${text.id}`, (d) => deleteItems(d, [text.id]));
+        }}
       />
       {unsupported.length > 0 && <Note tone="warn">{editorText.cantPrintList(unsupported)}</Note>}
       {overflows && <Note tone="warn">{editorText.overflows}</Note>}
