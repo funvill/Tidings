@@ -1,6 +1,7 @@
 import { produce } from 'immer';
 import { describe, expect, it } from 'vitest';
 import {
+  boundsFor,
   addFrame, addSpread, addTextBox, clearFrame, coverCrop, deleteItems, deleteSpread, duplicateSpread,
   insertPhoto, keepOnSpread, moveItems, moveSpread, panZoomCrop, placePhoto, removePhotoEverywhere,
   resizeItem, setCaption, setCrop, setFrameBorder, setLocked, setPagePaper, setText, setTextStyle,
@@ -435,5 +436,156 @@ describe('tidyPage', () => {
     const e = bookOf12();
     tidyPage(e, spreadId(e), 'right', BUILT_IN_LAYOUTS);
     expect(e.spreads[3]!.layoutId).toBeNull();
+  });
+});
+
+describe('inside an immer draft (what the store passes)', () => {
+  // Every edit function, run in `produce`, as useBook.change does.
+  const cases: [string, (d: Book) => unknown][] = [
+    ['coverCrop', () => coverCrop(4000, 3000, 100, 100)],
+    ['panZoomCrop', () => panZoomCrop({ x: 0, y: 0, w: 1, h: 1 }, 1, 1, { dx: 0, dy: 0 }, 2)],
+    ['keepOnSpread', () => keepOnSpread(R(0, 0), { x: 0, y: 0, w: 100, h: 100 })],
+    ['placePhoto', (d) => placePhoto(d, frameIds(d)[0]!, photo('z'))],
+    ['swapPhotos', (d) => swapPhotos(d, frameIds(d)[0]!, frameIds(d)[1]!)],
+    ['insertPhoto', (d) => insertPhoto(d, spreadId(d), 'left', 1, photo('n'))],
+    ['clearFrame', (d) => clearFrame(d, frameIds(d)[0]!)],
+    ['removePhotoEverywhere', (d) => removePhotoEverywhere(d, 'a')],
+    ['addFrame', (d) => addFrame(d, spreadId(d), R(10, 10), photo('q'))],
+    ['addTextBox', (d) => addTextBox(d, spreadId(d), R(10, 10))],
+    ['moveItems', (d) => moveItems(d, frameIds(d), 5, 5)],
+    ['resizeItem', (d) => resizeItem(d, frameIds(d)[0]!, 'se', 5, 5)],
+    ['deleteItems', (d) => deleteItems(d, frameIds(d))],
+    ['setCrop', (d) => setCrop(d, frameIds(d)[0]!, { x: 0, y: 0, w: 1, h: 1 }, 1.3)],
+    ['setCaption', (d) => setCaption(d, frameIds(d)[0]!, 'c')],
+    ['setText', (d) => setText(d, d.spreads[3]!.texts[0]!.id, 't')],
+    ['setTextStyle', (d) => setTextStyle(d, d.spreads[3]!.texts[0]!.id, { bold: true })],
+    ['setPagePaper', (d) => setPagePaper(d, spreadId(d), 'left', { kind: 'black' })],
+    ['setFrameBorder', (d) => setFrameBorder(d, frameIds(d)[0]!, true)],
+    ['setLocked', (d) => setLocked(d, spreadId(d), true)],
+    ['addSpread', (d) => addSpread(d, 2)],
+    ['duplicateSpread', (d) => duplicateSpread(d, 3)],
+    ['deleteSpread', (d) => deleteSpread(d, 4)],
+    ['moveSpread', (d) => moveSpread(d, 2, 5)],
+    ['tidyPage', (d) => tidyPage(d, spreadId(d), 'left', BUILT_IN_LAYOUTS)],
+  ];
+  const frameIds = (d: Book) => d.spreads[3]!.frames.map((f) => f.id);
+
+  it.each(cases)('%s', (_name, run) => {
+    const b = bookOf12();
+    fourUp(b);
+    addTextBox(b, spreadId(b), R(50, 300));
+    expect(() => produce(b, (d) => void run(d))).not.toThrow();
+  });
+
+  it('duplicateSpread in a draft copies the spread', () => {
+    const b = bookOf12();
+    fourUp(b);
+    const next = produce(b, (d) => void duplicateSpread(d, 3));
+    expect(next.spreads[4]!.frames.map((f) => f.photoId)).toEqual(['a', 'b', 'c', 'd']);
+  });
+});
+
+describe('bounds', () => {
+  it('the first spread has only its right page, the last only its left', () => {
+    const b = bookOf12();
+    expect(boundsFor(b, 0)).toEqual({ x: 846, y: -9, w: 855, h: 864 });
+    expect(boundsFor(b, b.spreads.length - 1)).toEqual({ x: -9, y: -9, w: 855, h: 864 });
+    expect(boundsFor(b, 3)).toEqual({ x: -9, y: -9, w: 1710, h: 864 });
+  });
+
+  it('a frame cannot be parked on the missing left page of the first spread', () => {
+    const b = bookOf12();
+    const id = addFrame(b, spreadId(b, 0), R(100, 100), null);
+    expect(frameOf(b, id).rect.x).toBeGreaterThanOrEqual(846 + 18 - 100);
+    moveItems(b, [id], -5000, 0);
+    expect(frameOf(b, id).rect.x + 100).toBeGreaterThanOrEqual(846 + 18);
+    resizeItem(b, id, 'e', -5000, 0);
+    expect(frameOf(b, id).rect.x + frameOf(b, id).rect.w).toBeGreaterThanOrEqual(846 + 18);
+  });
+
+  it('a frame cannot be parked on the missing right page of the last spread', () => {
+    const b = bookOf12();
+    const last = b.spreads.length - 1;
+    const id = addFrame(b, spreadId(b, last), R(100, 100), null);
+    moveItems(b, [id], 5000, 0);
+    expect(frameOf(b, id).rect.x).toBeLessThanOrEqual(846 - 18);
+  });
+
+  it('the cover has its own, larger space and an item does not jump', () => {
+    const b = bookOf12();
+    const w = boundsFor(b, -1).w;
+    expect(w).toBeGreaterThan(1760);
+    const id = addFrame(b, b.cover.id, R(1750, 400), null);
+    expect(frameOf(b, id).rect.x).toBe(1750);
+    moveItems(b, [id], 0, 0);
+    expect(frameOf(b, id).rect).toEqual(R(1750, 400));
+    resizeItem(b, id, 'e', 0, 0);
+    expect(frameOf(b, id).rect).toEqual(R(1750, 400));
+    const t = addTextBox(b, b.cover.id, R(1760, 100));
+    expect(b.cover.texts.find((x) => x.id === t)!.rect.x).toBe(1760);
+  });
+});
+
+describe('spread insertion points', () => {
+  it('addSpread after the last index goes before the last spread', () => {
+    const b = bookOf12();
+    const last = b.spreads[b.spreads.length - 1]!.id;
+    const n = b.spreads.length;
+    const id = addSpread(b, n - 1);
+    expect(b.spreads).toHaveLength(n + 1);
+    expect(b.spreads[n]!.id).toBe(last);
+    expect(b.spreads[n - 1]!.id).toBe(id);
+  });
+  it('addSpread after index 0 goes after the first', () => {
+    const b = bookOf12();
+    const first = b.spreads[0]!.id;
+    const id = addSpread(b, 0);
+    expect(b.spreads[0]!.id).toBe(first);
+    expect(b.spreads[1]!.id).toBe(id);
+  });
+  it('duplicateSpread of the last keeps the original last', () => {
+    const b = bookOf12();
+    const n = b.spreads.length;
+    const last = b.spreads[n - 1]!.id;
+    duplicateSpread(b, n - 1);
+    expect(b.spreads[n]!.id).toBe(last);
+  });
+});
+
+describe('non-finite input is ignored', () => {
+  it('leaves frames alone', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    const before = structuredClone(frameOf(b, f!));
+    moveItems(b, [f!], NaN, 0);
+    resizeItem(b, f!, 'e', Infinity, 0);
+    setCrop(b, f!, { x: NaN, y: 0, w: 1, h: 1 }, 1);
+    setCrop(b, f!, { x: 0, y: 0, w: 1, h: 1 }, 0);
+    expect(frameOf(b, f!)).toEqual(before);
+  });
+  it('coverCrop and panZoomCrop give back something finite', () => {
+    expect(coverCrop(0, 0, 100, 100)).toEqual({ x: 0, y: 0, w: 1, h: 1 });
+    const c = { x: 0.1, y: 0.1, w: 0.5, h: 0.5 };
+    expect(panZoomCrop(c, 1, 1, { dx: NaN, dy: 0 }, 1)).toEqual(c);
+    expect(panZoomCrop(c, 1, 1, { dx: 0, dy: 0 }, 0)).toEqual(c);
+  });
+});
+
+describe('tidyPage on a one-page spread', () => {
+  it('does nothing for side spread on the first spread rather than throwing', () => {
+    const b = bookOf12();
+    addFrame(b, spreadId(b, 0), R(900, 100), photo('x'));
+    addFrame(b, spreadId(b, 0), R(1100, 100), photo('y'));
+    b.spreads[0]!.editedByHand = false;
+    expect(() => tidyPage(b, spreadId(b, 0), 'spread', BUILT_IN_LAYOUTS)).not.toThrow();
+    expect(b.spreads[0]!.frames).toHaveLength(2);
+    expect(b.spreads[0]!.editedByHand).toBe(false);
+  });
+  it('still tidies the right page of the first spread', () => {
+    const b = bookOf12();
+    addFrame(b, spreadId(b, 0), R(900, 100), photo('x'));
+    addFrame(b, spreadId(b, 0), R(1100, 100), photo('y'));
+    tidyPage(b, spreadId(b, 0), 'right', BUILT_IN_LAYOUTS);
+    expect(b.spreads[0]!.layoutId).toBe('side-by-side');
   });
 });
