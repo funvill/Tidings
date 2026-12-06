@@ -81,27 +81,25 @@ async function switching<T>(call: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Takes the photos the book removed out of its file for good, once it is
- * opened again: the removal could be undone until it was closed. Not an
- * edit, so not undoable; the book is saved at once without them.
+ * Takes the photos the book removed out of its file for good, as it is
+ * opened again: until it was closed, undo could bring them back. This runs
+ * before the book is shown, so nothing else reaches the shell first. Not an
+ * edit and not undoable; the book is saved without them once it is shown.
+ * If the shell refuses, they stay listed and go at the next open.
  */
-async function purgeRemoved(path: string, book: Book): Promise<void> {
-  const ids = book.removed;
-  if (ids.length === 0) return;
+async function purgeRemoved(opened: { book: Book; photos: LibraryPhoto[]; missing: string[] }): Promise<boolean> {
+  const ids = opened.book.removed;
+  if (ids.length === 0) return false;
   try {
     await api.photosRemove(ids);
   } catch {
-    return; // They stay listed and are tried again at the next open.
+    return false;
   }
-  const state = useBook.getState();
-  if (state.path !== path || state.book === null || shellBook() !== path) return;
   const gone = new Set(ids);
-  useBook.setState({
-    book: { ...state.book, removed: state.book.removed.filter((id) => !gone.has(id)) },
-    library: state.library.filter((p) => !gone.has(p.id)),
-    missing: state.missing.filter((id) => !gone.has(id)),
-  });
-  await retrySave();
+  opened.book = { ...opened.book, removed: [] };
+  opened.photos = opened.photos.filter((p) => !gone.has(p.id));
+  opened.missing = opened.missing.filter((id) => !gone.has(id));
+  return true;
 }
 
 /** Makes a new book file and opens it. Rejects with the shell's Problem. */
@@ -156,8 +154,10 @@ export async function openBook(path: string): Promise<boolean> {
     useBook.getState().close();
     return false;
   }
-  adopt(path, book, opened.photos, opened.missing);
-  await purgeRemoved(path, book);
+  const shown = { book, photos: opened.photos, missing: opened.missing };
+  const purged = await purgeRemoved(shown);
+  adopt(path, shown.book, shown.photos, shown.missing);
+  if (purged) await retrySave();
   return true;
 }
 

@@ -82,6 +82,19 @@ describe("the book window", () => {
     expect(await screen.findByText("Saved a copy as Japan copy.tidings")).toBeInTheDocument();
   });
 
+  it("does not save a copy where it cannot check for a file of that name", async () => {
+    await makeBook();
+    await openInApp();
+    vi.mocked(api.filesExist).mockRejectedValueOnce({ kind: "Io", detail: "{}" });
+    fake.control.queuePickNewBook("C:\\Books\\Japan copy.tidings");
+    await userEvent.click(screen.getByRole("button", { name: "Book menu" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Save a copy…" }));
+    expect(
+      await screen.findByText("Couldn't check whether Japan copy.tidings is already there. Choose the place again."),
+    ).toBeInTheDocument();
+    expect(api.bookSaveCopy).not.toHaveBeenCalled();
+  });
+
   it("saves the waiting edit, then closes the book and shows the start screen", async () => {
     await makeBook();
     await openInApp();

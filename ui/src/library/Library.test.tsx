@@ -1,8 +1,9 @@
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { RAW_OR_VIDEO } from "../api/fake";
+import { App } from "../app/App";
 import { closeBook, openBook } from "../app/session";
 import { useBook } from "../book/store";
 import { BOOK_PATH, fake, makeBook, openInApp, photoPaths, photoRecord, placed } from "../test/book";
@@ -246,6 +247,24 @@ describe("the library", () => {
     );
     expect(fake.control.readBook(BOOK_PATH)!.photos).toHaveLength(1);
     expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("takes removed photos out before adding the photos waiting for the book", async () => {
+    const ids = await makeBook({
+      photos: photoPaths(2),
+      arrange: (book, ids) => void (book.removed = [ids.get("IMG_0002.jpg")!]),
+    });
+    render(<App autosaveDelayMs={20} />);
+    await waitFor(() => expect(fake.control.listeners().openRequest).toBe(1));
+    act(() => fake.control.emitOpenRequest({ books: [], photos: ["C:\\Photos\\IMG_0002.jpg"] }));
+    await act(async () => {
+      await openBook(BOOK_PATH);
+    });
+    expect(await screen.findByText("Added 1 photo")).toBeInTheDocument();
+    expect(tiles()).toHaveLength(2);
+    const onDisk = fake.control.readBook(BOOK_PATH)!.photos.map((p) => p.file_name);
+    expect(onDisk.sort()).toEqual(["IMG_0001.jpg", "IMG_0002.jpg"]);
+    expect(useBook.getState().library.some((p) => p.id === ids.get("IMG_0002.jpg"))).toBe(false);
   });
 
   it("restores a removed photo that is added again, as one added photo", async () => {
