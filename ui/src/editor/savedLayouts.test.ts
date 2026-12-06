@@ -12,14 +12,15 @@ describe("readLayout", () => {
     expect(readLayout(layout())).toMatchObject({ id: "saved-1", name: "Pair", builtIn: false });
   });
 
-  it("skips a layout with an id the shell would refuse, or fractions outside the page", () => {
+  it("skips a layout with an id the shell would refuse", () => {
     for (const id of ["", "../x", "a b", "x".repeat(101)]) expect(readLayout(layout({ id }))).toBeNull();
-    for (const f of [
-      { x: -0.1, y: 0, w: 0.5, h: 1 },
-      { x: 0.6, y: 0, w: 0.5, h: 1 },
-      { x: 0, y: 0, w: 0, h: 1 },
-      { x: 0, y: 0.5, w: 1, h: 0.6 },
-    ]) {
+  });
+
+  it("pulls fractions a little outside the page back inside it, and skips a frame that can't be read", () => {
+    const [f] = readLayout(layout({ frames: [{ x: -0.03, y: 0, w: 0.5, h: 1.02 }] }))!.frames;
+    expect([f!.x, f!.y, f!.w, f!.h].map((v) => Math.round(v * 1e6) / 1e6)).toEqual([0, 0, 0.47, 1]);
+    expect(readLayout(layout({ frames: [{ x: 0.6, y: 0, w: 0.5, h: 1 }] }))!.frames[0]!.w).toBeCloseTo(0.4);
+    for (const f of [{ x: 0, y: 0, w: 0, h: 1 }, { x: 1.2, y: 0, w: 0.5, h: 1 }, { x: 0, y: 0, w: "a", h: 1 }, { x: 0, y: 0, w: null, h: 1 }]) {
       expect(readLayout(layout({ frames: [f] }))).toBeNull();
     }
   });

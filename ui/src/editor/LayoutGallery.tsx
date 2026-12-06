@@ -1,7 +1,8 @@
-import { useId } from "react";
+import { useEffect, useId } from "react";
 import type { LayoutDef } from "../book/layouts";
 import { MenuButton } from "../controls";
 import { editorText } from "../text/editor";
+import { loadSavedLayouts } from "./savedLayouts";
 
 interface LayoutGalleryProps {
   /** The layouts that can go on this page, built-in first, then saved. */
@@ -52,6 +53,8 @@ function Preview({ def }: { def: LayoutDef }) {
 export function LayoutGallery({ layouts, current, onChoose, onDelete }: LayoutGalleryProps) {
   const counts = [...new Set(layouts.map((d) => d.frames.length))].sort((a, b) => a - b);
   const headingId = useId();
+  // Reads the saved layouts if they are not in yet; after a failed read, again.
+  useEffect(() => void loadSavedLayouts(), []);
   return (
     <div role="group" aria-labelledby={headingId} className="td-gallery">
       <h3 id={headingId} className="td-panel__legend">

@@ -5,7 +5,7 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 import { api } from "../api";
-import { BUILT_IN_LAYOUTS, type LayoutDef } from "../book/layouts";
+import { BUILT_IN_LAYOUTS, type FracRect, type LayoutDef } from "../book/layouts";
 
 interface SavedLayouts {
   layouts: LayoutDef[];
@@ -18,16 +18,21 @@ let loading: Promise<void> | null = null;
 
 /** The ids the shell keeps a layout under. */
 const ID = /^[A-Za-z0-9_-]{1,100}$/;
-/** How far past the page a fraction may reach, for rounding. */
-const SLACK = 1e-6;
-
-/** A rect in fractions of its box, inside the box and not empty. */
-function isFrac(r: unknown): boolean {
-  if (typeof r !== "object" || r === null) return false;
+/**
+ * A rect in fractions of its box, pulled inside the box (a layout saved before
+ * frames were kept inside the page may reach a little past it); null when it
+ * is not a rect of numbers or nothing of it is inside.
+ */
+function inside(r: unknown): FracRect | null {
+  if (typeof r !== "object" || r === null) return null;
   const v = r as Record<string, unknown>;
-  if (!["x", "y", "w", "h"].every((k) => typeof v[k] === "number" && Number.isFinite(v[k]))) return false;
-  const { x, y, w, h } = v as { x: number; y: number; w: number; h: number };
-  return x >= -SLACK && y >= -SLACK && w > 0 && h > 0 && x + w <= 1 + SLACK && y + h <= 1 + SLACK;
+  if (!["x", "y", "w", "h"].every((k) => typeof v[k] === "number" && Number.isFinite(v[k]))) return null;
+  const { x, y, w, h } = v as unknown as FracRect;
+  const x0 = Math.max(0, x);
+  const y0 = Math.max(0, y);
+  const x1 = Math.min(1, x + w);
+  const y1 = Math.min(1, y + h);
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
 }
 
 /** A saved layout from its JSON text; null when it is not one. Every field it was saved with is kept. */
@@ -42,9 +47,14 @@ export function readLayout(json: string): LayoutDef | null {
   const d = value as Partial<LayoutDef>;
   if (typeof d.id !== "string" || !ID.test(d.id) || typeof d.name !== "string") return null;
   if (d.scope !== "page" && d.scope !== "spread") return null;
-  if (!Array.isArray(d.frames) || !d.frames.every(isFrac)) return null;
-  const texts = Array.isArray(d.texts) ? d.texts.filter((t) => isFrac(t?.rect) && ["footer", "heading", "column"].includes(t?.role)) : [];
-  return { ...(d as LayoutDef), bleed: d.bleed === true, captions: d.captions === true, texts, builtIn: false };
+  if (!Array.isArray(d.frames)) return null;
+  const frames = d.frames.map(inside);
+  if (!frames.every((f): f is FracRect => f !== null)) return null;
+  const texts = (Array.isArray(d.texts) ? d.texts : []).flatMap((t) => {
+    const rect = inside(t?.rect);
+    return rect !== null && ["footer", "heading", "column"].includes(t?.role) ? [{ ...t, rect }] : [];
+  });
+  return { ...(d as LayoutDef), frames, bleed: d.bleed === true, captions: d.captions === true, texts, builtIn: false };
 }
 
 /** Reads the saved layouts once; a failure leaves none, and the next call tries again. */

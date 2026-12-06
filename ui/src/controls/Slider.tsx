@@ -81,6 +81,7 @@ export function Slider({
         onDoubleClick={neutral === undefined ? undefined : () => onChange(neutral)}
         onKeyUp={onCommit === undefined ? undefined : (e) => onCommit(Number(e.currentTarget.value))}
         onBlur={onCommit === undefined ? undefined : (e) => onCommit(Number(e.currentTarget.value))}
+        onPointerCancel={onCommit === undefined ? undefined : (e) => onCommit(Number(e.currentTarget.value))}
       />
       <output htmlFor={id} className="td-slider__value td-num">
         {format(value)}

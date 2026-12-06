@@ -291,6 +291,18 @@ describe("modes whose item goes", () => {
     expect(selected()).toEqual(["f2"]);
   });
 
+  it("leaves crop mode, keeping nothing of it, when a re-lay moves its frame, and does not come back on undo", () => {
+    openWith([frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]);
+    render(<Stage measure={five} />);
+    fireEvent.doubleClick(spreadEl(), client(150, 150));
+    expect(screen.getByRole("toolbar", { name: "Crop" })).toBeInTheDocument();
+    act(() => useBook.getState().change("Margin", (d) => void (d.spreads[2]!.frames[0]!.rect = { x: 120, y: 120, w: 180, h: 180 })));
+    expect(screen.queryByRole("toolbar", { name: "Crop" })).toBeNull();
+    expect(useBook.getState().book!.spreads[2]!.frames[0]!.crop).toBeNull();
+    act(() => useBook.getState().undo());
+    expect(screen.queryByRole("toolbar", { name: "Crop" })).toBeNull();
+  });
+
   it("survives an undo that takes away the item being dragged", () => {
     openWith([]);
     render(<Stage measure={five} />);

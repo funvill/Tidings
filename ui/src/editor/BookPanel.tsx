@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { BLURB_12, maxPages, type Paper } from "../book/blurb";
 import { setCaptionStyle, setSpacing, spacingPlan, type Relayout } from "../book/edit";
 import { pageCount, type Book, type TextStyle } from "../book/model";
@@ -50,6 +50,8 @@ export function BookPanel({ book }: { book: Book }) {
     plan.current = null;
     settle();
   };
+  // A panel that goes mid-run keeps no plan for the next.
+  useEffect(() => () => void (plan.current = null), []);
   const spacing = (key: "margin" | "gap", value: number) => {
     const pages = planFor(key);
     liveChange(editorText.spacingStep, key, (d) => setSpacing(d, { [key]: value }, all, pages));

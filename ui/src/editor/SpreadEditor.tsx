@@ -164,6 +164,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const [photoDrag, setPhotoDrag] = useState<{ at: Point; frameId: string; target: DropTarget | null } | null>(null);
   const [libTarget, setLibTarget] = useState<DropTarget | null>(null);
   const [cropping, setCropping] = useState<string | null>(null);
+  /** Where the frame being cropped was when cropping began; a crop drawn for it means nothing once a re-lay moves it. */
+  const [cropAt, setCropAt] = useState<Rect | null>(null);
   const draft = useRef<Draft | null>(null);
   const [editing, setEditingState] = useState<Editing | null>(null);
   /** Starts editing an item's text in the book on screen now; null ends it. */
@@ -188,7 +190,11 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     cropFrame?.photoId == null || missing.includes(cropFrame.photoId) || book.removed.includes(cropFrame.photoId)
       ? undefined
       : photos.find((p) => p.id === cropFrame.photoId);
-  const croppingNow = cropFrame !== undefined && cropPhoto !== undefined ? cropFrame.id : null;
+  const cropMoved =
+    cropFrame !== undefined && cropAt !== null && (["x", "y", "w", "h"] as const).some((k) => Math.abs(cropFrame.rect[k] - cropAt[k]) > 1e-9);
+  const croppingNow = cropFrame !== undefined && cropPhoto !== undefined && !cropMoved ? cropFrame.id : null;
+  // Once over, it stays over: an undo that brings the frame back does not reopen it.
+  if (cropping !== null && croppingNow === null) setCropping(null);
   const editText =
     editing?.kind === "text" ? (pending?.id === editing.id ? pending : spread?.texts.find((t) => t.id === editing.id)) : undefined;
   const editFrame = editing?.kind === "caption" ? spread?.frames.find((f) => f.id === editing.id) : undefined;
@@ -493,6 +499,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     const f = spread?.frames.find((x) => x.id === frameId);
     if (f?.photoId == null || !byId.has(f.photoId) || missingSet.has(f.photoId) || book.removed.includes(f.photoId)) return;
     useBook.getState().selectItems([frameId]);
+    setCropAt({ ...f.rect });
     setCropping(frameId);
   };
   // The side panel's Crop button.

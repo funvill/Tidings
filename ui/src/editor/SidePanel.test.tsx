@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
-import { boundsFor, layoutOn } from "../book/edit";
+import { boundsFor, layoutOn, spacingPlan } from "../book/edit";
 import { applyLayout, BUILT_IN_LAYOUTS, layoutFromPage, type LayoutDef } from "../book/layouts";
 import { newBook, type Book, type Frame, type TextBox } from "../book/model";
 import { useBook } from "../book/store";
@@ -13,6 +13,12 @@ import { fake, makeBook, openInApp, photoPaths, photoRecord } from "../test/book
 import { useSavedLayouts } from "./savedLayouts";
 import { SidePanel } from "./SidePanel";
 import { Stage } from "./Stage";
+
+// The real edit operations, with the side panel's planning call counted.
+vi.mock("../book/edit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../book/edit")>();
+  return { ...actual, spacingPlan: vi.fn(actual.spacingPlan) };
+});
 
 /** Five points a character. */
 const five: Measure = (text) => Array.from(text).length * 5;
@@ -120,6 +126,22 @@ describe("the Book panel", () => {
     act(() => useBook.getState().undo());
     expect(book().settings.margin).toBe(36);
     expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("finds the pages to lay out again once per slider run, and afresh after a cancelled drag", () => {
+    openWith((b) => laidOut(b, 2, "grid-2x2", ["a", "b", "c", "d"]));
+    renderPanel();
+    const slider = screen.getByRole("slider", { name: "Margin" });
+    vi.mocked(spacingPlan).mockClear();
+    for (const v of ["40", "45", "50"]) fireEvent.input(slider, { target: { value: v } });
+    fireEvent.change(slider, { target: { value: "50" } });
+    expect(spacingPlan).toHaveBeenCalledTimes(1);
+    for (const v of ["55", "60"]) fireEvent.input(slider, { target: { value: v } });
+    fireEvent.pointerCancel(slider);
+    fireEvent.input(slider, { target: { value: "65" } });
+    fireEvent.change(slider, { target: { value: "65" } });
+    expect(spacingPlan).toHaveBeenCalledTimes(3);
+    expect(book().settings.margin).toBe(65);
   });
 
   it("makes a second drag of the same slider a step of its own, settled by the release wherever it happens", () => {
@@ -383,6 +405,17 @@ describe("the Page panel", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Delete layout" }));
     await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete layout" }));
     expect(api.layoutsDelete).toHaveBeenCalledWith("saved-1");
+  });
+
+  it("reads the saved layouts again when the gallery shows after a failed read", async () => {
+    const saved = JSON.stringify({ id: "saved-9", name: "Later pair", scope: "page", frames: [{ x: 0, y: 0, w: 0.5, h: 1 }] });
+    vi.mocked(api.layoutsList).mockRejectedValueOnce(new Error("busy")).mockResolvedValueOnce([saved]);
+    openWith((b) => laidOut(b, 2, "side-by-side", ["a", "b"]));
+    renderPanel();
+    await waitFor(() => expect(api.layoutsList).toHaveBeenCalledTimes(1));
+    act(() => useBook.getState().selectPage("left"));
+    const gallery = within(panel()).getByRole("group", { name: "Layouts" });
+    expect(await within(gallery).findByRole("button", { name: "Later pair" })).toBeInTheDocument();
   });
 
   it("has no serious accessibility findings", async () => {

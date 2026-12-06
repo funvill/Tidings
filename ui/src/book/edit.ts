@@ -684,7 +684,8 @@ function relay(spread: Spread, side: Side, def: LayoutDef, settings: BookSetting
     if (was.crop) f.crop = refitCrop(was.crop, was.rect, f.rect);
   }
   if (oldFrames.length === frames.length) {
-    const unused = [...oldFrames];
+    // In reading order too, so two copies of a photo keep their own ids.
+    const unused = inReadingOrder(oldFrames);
     const take = (test: (o: (typeof oldFrames)[number]) => boolean) => {
       const i = unused.findIndex(test);
       return i < 0 ? undefined : unused.splice(i, 1)[0];
@@ -743,8 +744,11 @@ function followPlan(book: Book, plan: Relayout[], all: LayoutDef[]): void {
     const spread = spreads.get(spreadId);
     const def = defs.get(layoutId);
     if (spread === undefined || def === undefined) continue;
+    // Spreads moved since the plan was taken: a page that is gone, or a spread layout on what is now an end spread.
+    const only = onlyPageOf(book, spread);
+    if (!sidesOf(only).includes(side) || (def.scope === 'spread' && only !== null)) continue;
     const kept = spread.layoutId;
-    relay(spread, side, def, book.settings, onlyPageOf(book, spread));
+    relay(spread, side, def, book.settings, only);
     spread.layoutId = kept;
   }
 }
@@ -764,19 +768,24 @@ export function setSpacing(book: Book, patch: { margin?: number; gap?: number },
 
 /**
  * Changes the Captions style. Every layout caption line in the book (the
- * footer boxes, on every spread and the cover) takes it; free text boxes keep
- * theirs. The caption size sets the room under captions and the height of the
- * caption line, so a size change lays out again the pages in `plan` (by
- * default, the pages that follow a layout before the change), as setSpacing
- * does.
+ * footer boxes, on every spread and the cover that is not locked) takes its
+ * font, weight, colour and alignment; free text boxes keep theirs. The
+ * caption size sets the room under captions and the height of the caption
+ * line, so a size change lays out again the pages in `plan` (by default, the
+ * pages that follow a layout before the change), as setSpacing does, and
+ * only their caption lines take the new size.
  */
 export function setCaptionStyle(book: Book, patch: Partial<TextStyle>, all: LayoutDef[], plan?: Relayout[]): void {
   const next = { ...book.settings.captionStyle, ...patch };
   if (!Number.isFinite(next.size) || next.size <= 0) next.size = book.settings.captionStyle.size;
   const todo = next.size !== book.settings.captionStyle.size ? (plan ?? spacingPlan(book, all)) : [];
   book.settings.captionStyle = next;
+  // A locked spread is kept as it is. Elsewhere the caption lines take the
+  // style but keep their size: only a page laid out again below grows its
+  // caption line's strip to fit a new size.
   for (const spread of everySpread(book)) {
-    for (const t of spread.texts) if (t.role === 'footer') t.style = { ...next };
+    if (spread.locked) continue;
+    for (const t of spread.texts) if (t.role === 'footer') t.style = { ...next, size: t.style.size };
   }
   followPlan(book, todo, all);
 }

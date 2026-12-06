@@ -838,6 +838,18 @@ describe('the same photo twice on a page', () => {
     const [l, r] = [...s.frames].sort((p, q) => p.rect.x - q.rect.x);
     expect(l!.crop!.x + l!.crop!.w / 2).toBeCloseTo(0.2, 6);
     expect(r!.crop!.x + r!.crop!.w / 2).toBeCloseTo(0.7, 6);
+    expect([l!.id, r!.id]).toEqual([first!.id, second!.id]);
+  });
+
+  it('keeps each copy its own id when the copies come in reading order unlike the stacking order', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'right', 'side-by-side', ['a', 'a']);
+    const s = b.spreads[3]!;
+    s.frames.reverse();
+    const [first, second] = [...s.frames].sort((p, q) => p.rect.x - q.rect.x);
+    setSpacing(b, { margin: 60 }, BUILT_IN_LAYOUTS);
+    const [l, r] = [...s.frames].sort((p, q) => p.rect.x - q.rect.x);
+    expect([l!.id, r!.id]).toEqual([first!.id, second!.id]);
   });
 });
 
@@ -869,6 +881,47 @@ describe('a caption size change', () => {
       expect(b.spreads[i]!.texts.find((t) => t.role === 'footer')!.style).toMatchObject({ bold: true, family: 'Caveat' });
     }
     expect(b.spreads[4]!.texts.find((t) => t.id === free)!.style).toEqual(freeStyle);
+  });
+});
+
+describe('a plan gone stale', () => {
+  it('skips a page that no longer exists and a spread layout on what is now an end spread, without throwing', () => {
+    const b = bookOf12();
+    laidOut(b, 1, 'left', 'grid-2x2');
+    laidOut(b, 2, 'left', 'large', ['q']);
+    chooseLayout(b, spreadId(b, 2), 'left', def('spread-full'));
+    b.spreads[2]!.editedByHand = false;
+    const plan = spacingPlan(b, BUILT_IN_LAYOUTS);
+    expect(plan.map((p) => p.layoutId)).toEqual(['grid-2x2', 'spread-full']);
+    b.spreads.splice(0, 1);
+    const last = b.spreads.length - 1;
+    b.spreads.splice(2, last - 1);
+    // Spread 1 is now the first (no left page) and the old spread 2 the last.
+    const before = JSON.stringify(b.spreads);
+    expect(() => setSpacing(b, { margin: 50 }, BUILT_IN_LAYOUTS, plan)).not.toThrow();
+    expect(JSON.stringify(b.spreads)).toBe(before);
+  });
+});
+
+describe('a Captions style change on locked and hand-edited spreads', () => {
+  it('leaves a locked spread entirely alone', () => {
+    const b = bookOf12();
+    laidOut(b, 5, 'left', 'grid-3x2-text', ['g', 'h', 'i', 'j', 'k', 'l']);
+    b.spreads[5]!.locked = true;
+    const before = JSON.stringify(b.spreads[5]);
+    setCaptionStyle(b, { size: 18, bold: true, family: 'Caveat' }, BUILT_IN_LAYOUTS);
+    expect(JSON.stringify(b.spreads[5])).toBe(before);
+  });
+
+  it('gives a hand-edited spread its caption line font, weight, colour and alignment, but not the size', () => {
+    const b = bookOf12();
+    laidOut(b, 5, 'left', 'grid-3x2-text', ['g', 'h', 'i', 'j', 'k', 'l']);
+    b.spreads[5]!.editedByHand = true;
+    const footer = () => b.spreads[5]!.texts.find((t) => t.role === 'footer')!;
+    const rect = { ...footer().rect };
+    setCaptionStyle(b, { size: 18, bold: true, family: 'Caveat', align: 'centre', color: { kind: 'white' } }, BUILT_IN_LAYOUTS);
+    expect(footer().style).toEqual({ family: 'Caveat', bold: true, size: 9, color: { kind: 'white' }, align: 'centre' });
+    expect(footer().rect).toEqual(rect);
   });
 });
 
