@@ -12,6 +12,12 @@ const TOLERANCE: f64 = 0.05;
 
 /// Re-opens `path` and checks it against the job: page count, each page's
 /// size and trim box (to 0.05 pt).
+///
+/// Memory: lopdf reads the whole file into one buffer before it parses
+/// (every `load*` function ends in `read_to_end`; it has no way to read a
+/// file in pieces), so this holds the file's size once, up to the 2 GB Blurb
+/// allows for a pages file. The stream filter below only stops the photos
+/// and fonts being kept a second time as parsed objects.
 pub fn verify_pdf(path: &Path, job: &PrintJob) -> Result<(), PrintError> {
     let doc = Document::load_with_options(path, LoadOptions::with_filter(without_streams))
         .map_err(|e| failed(format!("cannot open {}: {e}", path.display())))?;

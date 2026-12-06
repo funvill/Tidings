@@ -26,9 +26,15 @@ pub struct PreparedPhoto {
     pub height_px: u32,
 }
 
-/// Prepares the photo at `path` for a printed size: upright, in sRGB, cut to
-/// `crop`, resampled down (never up) to at most 300 pixels per printed inch,
+/// Prepares the photo at `path` for a printed size: upright, 8-bit RGB in
+/// sRGB, cut to `crop`, resampled down (never up) to at most 300 pixels per printed inch,
 /// flattened on white, and encoded as a quality 92, 4:4:4 JPEG.
+///
+/// A grey photo becomes RGB. The JPEG decoder turns a CMYK or YCCK photo into
+/// RGB itself, reading the samples the way Photoshop writes them (inverted),
+/// so the photo's embedded CMYK profile cannot be used and is ignored; only
+/// an RGB profile is applied. A profile that is bad or not RGB leaves the
+/// pixels as they are, which is the same as treating them as sRGB.
 pub fn prepare_photo(
     path: &Path,
     crop: &CropFrac,
@@ -103,13 +109,21 @@ fn points_to_pixels(pt: f64) -> u32 {
 }
 
 /// The crop as a pixel rectangle (x, y, w, h) inside a `iw` x `ih` photo, at
-/// least 1 x 1.
+/// least 1 x 1. A crop that is not a finite number, or whose far edge
+/// overflows, is the whole picture; any other crop is clamped to the picture.
 fn crop_pixels(crop: &CropFrac, iw: u32, ih: u32) -> (u32, u32, u32, u32) {
+    let (right, bottom) = (crop.x + crop.w, crop.y + crop.h);
+    let finite = [crop.x, crop.y, crop.w, crop.h, right, bottom]
+        .iter()
+        .all(|v| v.is_finite());
+    if !finite {
+        return (0, 0, iw.max(1), ih.max(1));
+    }
     let edge = |frac: f64, size: u32| (frac.clamp(0.0, 1.0) * f64::from(size)).round() as u32;
     let x0 = edge(crop.x, iw).min(iw.saturating_sub(1));
     let y0 = edge(crop.y, ih).min(ih.saturating_sub(1));
-    let x1 = edge(crop.x + crop.w, iw).clamp(x0 + 1, iw);
-    let y1 = edge(crop.y + crop.h, ih).clamp(y0 + 1, ih);
+    let x1 = edge(right, iw).clamp(x0 + 1, iw.max(x0 + 1));
+    let y1 = edge(bottom, ih).clamp(y0 + 1, ih.max(y0 + 1));
     (x0, y0, x1 - x0, y1 - y0)
 }
 
@@ -169,7 +183,8 @@ fn to_srgb(rgba: &mut RgbaImage, icc: &[u8]) {
     for strip in rgba.as_mut().chunks_mut(STRIP * 4) {
         scratch.clear();
         scratch.extend_from_slice(strip);
-        if transform.transform(&scratch, strip).is_err() {
+        let done = catch_unwind(AssertUnwindSafe(|| transform.transform(&scratch, strip)));
+        if !matches!(done, Ok(Ok(()))) {
             strip.copy_from_slice(&scratch);
         }
     }
@@ -334,6 +349,183 @@ mod tests {
             .get_pixel(16, 16)
             .0;
         assert!(px.iter().all(|&c| c >= 250), "{px:?}");
+    }
+
+    /// A JPEG from raw samples of any colour type.
+    fn jpeg_of(w: u16, h: u16, color: ColorType, sample: &[u8], icc: Option<&[u8]>) -> Vec<u8> {
+        let data: Vec<u8> = (0..w as usize * h as usize)
+            .flat_map(|_| sample.iter().copied())
+            .collect();
+        let mut out = Vec::new();
+        let mut enc = Encoder::new(&mut out, 100);
+        if let Some(icc) = icc {
+            enc.add_icc_profile(icc).unwrap();
+        }
+        enc.encode(&data, w, h, color).unwrap();
+        out
+    }
+
+    /// The pixel at the middle of what `prepare_photo` made.
+    fn middle(out: &PreparedPhoto) -> [u8; 3] {
+        let img = image::load_from_memory(&out.jpeg).unwrap();
+        assert!(matches!(img, DynamicImage::ImageRgb8(_)), "not 8-bit RGB");
+        img.to_rgb8()
+            .get_pixel(out.width_px / 2, out.height_px / 2)
+            .0
+    }
+
+    fn near(a: [u8; 3], b: [u8; 3], by: i32) -> bool {
+        a.iter()
+            .zip(b)
+            .all(|(x, y)| (i32::from(*x) - i32::from(y)).abs() <= by)
+    }
+
+    /// The system's coated CMYK profile, when this machine has one.
+    fn cmyk_profile() -> Option<Vec<u8>> {
+        let path = Path::new(r"C:\Windows\System32\spool\drivers\color\RSWOP.icm");
+        let bytes = std::fs::read(path).ok();
+        if bytes.is_none() {
+            eprintln!("note: RSWOP.icm not found, the CMYK profile case is skipped");
+        }
+        bytes
+    }
+
+    #[test]
+    fn a_grey_jpeg_becomes_rgb_with_equal_channels() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = write(
+            dir.path(),
+            "g.jpg",
+            &jpeg_of(32, 32, ColorType::Luma, &[128], None),
+        );
+        let out = prepare_photo(&p, &WHOLE, 1000.0, 1000.0).unwrap();
+        let px = middle(&out);
+        assert!(near(px, [128, 128, 128], 3), "{px:?}");
+    }
+
+    #[test]
+    fn a_cmyk_jpeg_is_not_inverted() {
+        // Samples here are ink amounts (the encoder writes them inverted, as
+        // Photoshop does). 100% magenta and yellow, no cyan or black, is red.
+        let dir = tempfile::tempdir().unwrap();
+        let red = write(
+            dir.path(),
+            "red.jpg",
+            &jpeg_of(32, 32, ColorType::Cmyk, &[0, 255, 255, 0], None),
+        );
+        let px = middle(&prepare_photo(&red, &WHOLE, 1000.0, 1000.0).unwrap());
+        assert!(near(px, [255, 0, 0], 40), "{px:?}");
+        let paper = write(
+            dir.path(),
+            "paper.jpg",
+            &jpeg_of(32, 32, ColorType::Cmyk, &[0, 0, 0, 0], None),
+        );
+        let px = middle(&prepare_photo(&paper, &WHOLE, 1000.0, 1000.0).unwrap());
+        assert!(near(px, [255, 255, 255], 8), "{px:?}");
+        let black = write(
+            dir.path(),
+            "black.jpg",
+            &jpeg_of(32, 32, ColorType::Cmyk, &[0, 0, 0, 255], None),
+        );
+        let px = middle(&prepare_photo(&black, &WHOLE, 1000.0, 1000.0).unwrap());
+        assert!(near(px, [0, 0, 0], 8), "{px:?}");
+    }
+
+    #[test]
+    fn a_cmyk_jpeg_with_a_cmyk_profile_still_comes_out_as_srgb_rgb() {
+        let Some(icc) = cmyk_profile() else { return };
+        let dir = tempfile::tempdir().unwrap();
+        let p = write(
+            dir.path(),
+            "red.jpg",
+            &jpeg_of(32, 32, ColorType::Cmyk, &[0, 255, 255, 0], Some(&icc)),
+        );
+        let out = prepare_photo(&p, &WHOLE, 1000.0, 1000.0).unwrap();
+        let px = middle(&out);
+        assert!(px[0] > 180 && px[1] < 90 && px[2] < 90, "{px:?}");
+    }
+
+    #[test]
+    fn a_bad_embedded_profile_is_treated_as_srgb() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = [10u8, 200, 30];
+        let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        for (name, bad) in [
+            ("garbage", b"this is not a profile".to_vec()),
+            ("cut", p3[..p3.len() / 2].to_vec()),
+            ("header", p3[..64].to_vec()),
+        ] {
+            let p = write(
+                dir.path(),
+                &format!("{name}.jpg"),
+                &jpeg(32, 32, raw, Some(&bad), None),
+            );
+            let out =
+                prepare_photo(&p, &WHOLE, 1000.0, 1000.0).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let px = middle(&out);
+            assert!(near(px, raw, 6), "{name}: {px:?}");
+        }
+    }
+
+    #[test]
+    fn crop_pixels_clamps_to_the_picture() {
+        let c = |x, y, w, h| crop_pixels(&CropFrac { x, y, w, h }, 100, 50);
+        assert_eq!(c(0.0, 0.0, 1.0, 1.0), (0, 0, 100, 50));
+        assert_eq!(c(-0.5, -0.5, 1.0, 1.0), (0, 0, 50, 25));
+        assert_eq!(c(0.5, 0.5, 5.0, 5.0), (50, 25, 50, 25));
+        let (x, y, w, h) = c(3.0, 3.0, 1.0, 1.0);
+        assert!(w >= 1 && h >= 1 && x + w <= 100 && y + h <= 50);
+        let (_, _, w, h) = c(0.2, 0.2, 0.0, -1.0);
+        assert!(w >= 1 && h >= 1);
+    }
+
+    #[test]
+    fn a_crop_that_is_not_a_number_is_the_whole_picture() {
+        let whole = (0, 0, 100, 50);
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            for which in 0..4 {
+                let mut v = [0.0, 0.0, 1.0, 1.0];
+                v[which] = bad;
+                let crop = CropFrac {
+                    x: v[0],
+                    y: v[1],
+                    w: v[2],
+                    h: v[3],
+                };
+                assert_eq!(crop_pixels(&crop, 100, 50), whole, "{v:?}");
+            }
+        }
+        let huge = CropFrac {
+            x: f64::MAX,
+            y: 0.0,
+            w: f64::MAX,
+            h: 1.0,
+        };
+        let (_, _, w, h) = crop_pixels(&huge, 100, 50);
+        assert!(w >= 1 && h >= 1);
+    }
+
+    #[test]
+    fn odd_crops_never_panic_or_give_an_empty_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = write(
+            dir.path(),
+            "a.jpg",
+            &jpeg(40, 20, [10, 200, 30], None, None),
+        );
+        for (x, y, w, h) in [
+            (f64::NAN, 0.0, 1.0, 1.0),
+            (0.0, 0.0, f64::NAN, f64::NAN),
+            (-1.0, -1.0, 0.5, 0.5),
+            (0.0, 0.0, 0.0, 0.0),
+            (0.0, 0.0, -0.5, -0.5),
+            (5.0, 5.0, 1.0, 1.0),
+            (0.5, 0.5, 100.0, 100.0),
+        ] {
+            let crop = CropFrac { x, y, w, h };
+            let out = prepare_photo(&p, &crop, 1000.0, 1000.0).unwrap();
+            assert!(out.width_px >= 1 && out.height_px >= 1, "{crop:?}");
+        }
     }
 
     #[test]

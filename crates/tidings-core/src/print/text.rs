@@ -22,6 +22,9 @@ pub struct FontSet {
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapedGlyph {
     pub id: u16,
+    /// The byte offset in `ShapedLine::text` of the first character this
+    /// glyph stands for (a ligature stands for several characters).
+    pub cluster: usize,
     pub advance: f64,
     pub x_offset: f64,
     pub y_offset: f64,
@@ -32,6 +35,9 @@ pub struct ShapedGlyph {
 pub struct ShapedLine {
     pub glyphs: Vec<ShapedGlyph>,
     pub width: f64,
+    /// The text that was shaped: the line with control characters taken out
+    /// (a tab is one space). Each glyph's `cluster` indexes into it.
+    pub text: String,
 }
 
 fn key(font: &FontKey) -> (String, bool) {
@@ -87,8 +93,12 @@ impl FontSet {
             .ok_or_else(|| missing(font))
     }
 
-    /// Shape one line with kerning and ligatures on. A character the font has
-    /// no glyph for is `MissingGlyph` (page 0; the writer fills in the page).
+    /// Shape one line with kerning and ligatures on. Control characters
+    /// (tab, line breaks and the other C0 and C1 codes) are taken out first,
+    /// a tab becoming one space, because a font draws them as an empty box.
+    /// A character the font has no glyph for is `MissingGlyph` (page 0; the
+    /// writer fills in the page), whether the font's character map lacks it
+    /// or the shaper still ends on glyph 0.
     pub fn shape_line(
         &self,
         font: &FontKey,
@@ -97,34 +107,59 @@ impl FontSet {
     ) -> Result<ShapedLine, PrintError> {
         let data = self.font_data(font)?;
         let face = rustybuzz::Face::from_slice(data, 0).ok_or_else(|| missing(font))?;
-        if let Some(ch) = text
-            .chars()
-            .find(|c| !c.is_control() && face.glyph_index(*c).is_none())
-        {
-            return Err(PrintError::MissingGlyph {
-                ch,
-                family: font.family.clone(),
-                page: 0,
-            });
+        let text = strip_controls(text);
+        let missing_glyph = |ch: char| PrintError::MissingGlyph {
+            ch,
+            family: font.family.clone(),
+            page: 0,
+        };
+        if let Some(ch) = text.chars().find(|c| face.glyph_index(*c).is_none()) {
+            return Err(missing_glyph(ch));
         }
         let scale = size / f64::from(face.units_per_em());
         let mut buffer = rustybuzz::UnicodeBuffer::new();
-        buffer.push_str(text);
+        buffer.push_str(&text);
         let shaped = rustybuzz::shape(&face, &[], buffer);
-        let glyphs: Vec<ShapedGlyph> = shaped
-            .glyph_infos()
-            .iter()
-            .zip(shaped.glyph_positions())
-            .map(|(info, pos)| ShapedGlyph {
-                id: u16::try_from(info.glyph_id).unwrap_or(0),
+        let mut glyphs = Vec::with_capacity(shaped.len());
+        for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+            let cluster = info.cluster as usize;
+            let id = u16::try_from(info.glyph_id).map_err(|_| PrintError::Write {
+                path: font.family.clone(),
+                reason: format!("glyph {} does not fit a PDF font", info.glyph_id),
+            })?;
+            if id == 0 {
+                let ch = text
+                    .get(cluster..)
+                    .and_then(|rest| rest.chars().next())
+                    .unwrap_or(char::REPLACEMENT_CHARACTER);
+                return Err(missing_glyph(ch));
+            }
+            glyphs.push(ShapedGlyph {
+                id,
+                cluster,
                 advance: f64::from(pos.x_advance) * scale,
                 x_offset: f64::from(pos.x_offset) * scale,
                 y_offset: f64::from(pos.y_offset) * scale,
-            })
-            .collect();
+            });
+        }
         let width = glyphs.iter().map(|g| g.advance).sum();
-        Ok(ShapedLine { glyphs, width })
+        Ok(ShapedLine {
+            glyphs,
+            width,
+            text,
+        })
     }
+}
+
+/// The text without control characters; a tab becomes one space.
+fn strip_controls(text: &str) -> String {
+    text.chars()
+        .filter_map(|c| match c {
+            '\t' => Some(' '),
+            c if c.is_control() => None,
+            c => Some(c),
+        })
+        .collect()
 }
 
 /// Where the line starts, given the anchor the window sent.
@@ -230,5 +265,49 @@ mod tests {
         assert_eq!(line_start_x(100.0, 40.0, &Align::Left), 100.0);
         assert_eq!(line_start_x(100.0, 40.0, &Align::Centre), 80.0);
         assert_eq!(line_start_x(100.0, 40.0, &Align::Right), 60.0);
+    }
+
+    #[test]
+    fn a_tab_is_one_space_and_other_controls_vanish() {
+        let f = fonts();
+        let shape = |t: &str| f.shape_line(&inter(false), t, 24.0).unwrap();
+        assert_eq!(shape("a\tb"), shape("a b"));
+        assert_eq!(shape("a\r\nb\u{0}\u{7f}\u{85}"), shape("ab"));
+        assert!(shape("a\tb").glyphs.iter().all(|g| g.id != 0));
+        assert!(shape("\n").glyphs.is_empty());
+    }
+
+    #[test]
+    fn fi_is_shaped_with_clusters_that_cover_both_letters() {
+        // Inter's static fonts do not ligate "fi", so there are two glyphs,
+        // one per letter; a font that does ligate gives one glyph at 0.
+        let l = fonts().shape_line(&inter(false), "fi", 24.0).unwrap();
+        assert_eq!(l.text, "fi");
+        let clusters: Vec<usize> = l.glyphs.iter().map(|g| g.cluster).collect();
+        assert!(
+            clusters == [0] || clusters == [0, 1],
+            "unexpected clusters {clusters:?}"
+        );
+        assert!(l.glyphs.iter().all(|g| g.id != 0));
+    }
+
+    #[test]
+    fn a_combining_mark_stays_in_its_base_letters_cluster() {
+        let l = fonts()
+            .shape_line(&inter(false), "e\u{301}x", 24.0)
+            .unwrap();
+        assert!(l.glyphs.iter().all(|g| g.id != 0));
+        let (last, before) = l.glyphs.split_last().unwrap();
+        assert_eq!(last.cluster, "e\u{301}".len());
+        assert!(before.iter().all(|g| g.cluster == 0));
+        assert!(l.width > 0.0);
+    }
+
+    #[test]
+    fn a_space_has_a_glyph_and_an_advance() {
+        let l = fonts().shape_line(&inter(false), " ", 24.0).unwrap();
+        assert_eq!(l.glyphs.len(), 1);
+        assert_ne!(l.glyphs[0].id, 0);
+        assert!(l.glyphs[0].advance > 0.0);
     }
 }
