@@ -129,7 +129,7 @@ export function startAutosave(
   let dirty = false;
   let lastRevision = useBook.getState().revision;
   let inFlight: Promise<void> | null = null;
-  let queued: Snapshot | null = null;
+  const queue: Snapshot[] = [];
 
   const write = async (snap: Snapshot): Promise<void> => {
     let next: 'saved' | 'failed' = 'saved';
@@ -144,18 +144,18 @@ export function startAutosave(
     }
   };
 
+  // Runs the queue in order. inFlight is cleared in the same tick the queue is
+  // found empty, so a flush can never queue behind a loop that has already ended.
   const drain = (first: Snapshot): Promise<void> => {
     const task = (async () => {
-      let snap: Snapshot | null = first;
+      let snap: Snapshot | undefined = first;
       while (snap) {
         if (snap.generation === generation) useBook.setState({ saveState: 'saving' });
         await write(snap);
-        snap = queued;
-        queued = null;
+        snap = queue.shift();
       }
-    })().finally(() => {
       inFlight = null;
-    });
+    })();
     inFlight = task;
     return task;
   };
@@ -168,7 +168,10 @@ export function startAutosave(
     dirty = false;
     const snap = { path, json: JSON.stringify(book), revision, generation };
     if (inFlight) {
-      queued = snap;
+      // Coalesce only edits to the same book; never drop another book's edit.
+      const last = queue[queue.length - 1];
+      if (last && last.path === snap.path && last.generation === snap.generation) queue[queue.length - 1] = snap;
+      else queue.push(snap);
       return inFlight;
     }
     return drain(snap);

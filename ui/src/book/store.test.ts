@@ -190,4 +190,42 @@ describe('autosave', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(useBook.getState().saveState).toBe('saved');
   });
+
+  it('keeps the earlier book queued edit when a later book queues behind a slow save', async () => {
+    const calls: { path: string; title: string }[] = [];
+    const releases: (() => void)[] = [];
+    const save = vi.fn((path: string, json: string) => {
+      calls.push({ path, title: JSON.parse(json).title });
+      return new Promise<void>((resolve) => releases.push(resolve));
+    });
+    stop = startAutosave(save, 100);
+    rename('A1');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls).toEqual([{ path: 'C:/books/a.tidings', title: 'A1' }]);
+    rename('A2');
+    useBook.getState().open('C:/books/b.tidings', newBook('B', 'premium-matte'), []);
+    rename('B1');
+    await vi.advanceTimersByTimeAsync(100);
+    for (let i = 0; i < 3; i++) {
+      releases[i]?.();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(calls).toEqual([
+      { path: 'C:/books/a.tidings', title: 'A1' },
+      { path: 'C:/books/a.tidings', title: 'A2' },
+      { path: 'C:/books/b.tidings', title: 'B1' },
+    ]);
+  });
+
+  it('does not strand a flush that lands right after the queue drains', async () => {
+    const save = vi.fn().mockResolvedValue(undefined);
+    stop = startAutosave(save, 100);
+    rename('A');
+    const first = flushAutosave();
+    rename('B');
+    const second = flushAutosave();
+    await Promise.all([first, second]);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(save.mock.calls[1]![1] as string).title).toBe('B');
+  });
 });
