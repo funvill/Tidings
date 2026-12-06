@@ -11,6 +11,13 @@ import { showToast } from "../controls/toastQueue";
 import { problemReason } from "../text/book";
 import { libraryText } from "../text/library";
 
+// A find changes which photos are missing. A check that started before it
+// would answer with the old state and mark relinked photos missing again, so
+// no check starts while a find runs, and one that was already out is
+// discarded when it answers (its generation is not the current one).
+let finding = 0;
+let generation = 0;
+
 /** The ids the person sees as missing now. */
 export function missingNow(): string[] {
   const { library, book, missing } = useBook.getState();
@@ -29,11 +36,16 @@ export async function findMissingPhotos(): Promise<void> {
   if (folder === null || !shellHasShownBook()) return;
   const { path, book } = useBook.getState();
   let result;
+  finding++;
+  generation++;
   try {
     result = await api.photosFind(folder);
   } catch (error) {
     showToast({ kind: "error", message: libraryText.couldNotFind(problemReason(error)) });
     return;
+  } finally {
+    finding--;
+    generation++;
   }
   const state = useBook.getState();
   if (state.path !== path || state.book?.id !== book?.id) return;
@@ -51,8 +63,9 @@ export async function findMissingPhotos(): Promise<void> {
 
 /** Asks the shell which files are not there now, and marks them. A failure leaves the marks as they were. */
 export async function checkMissing(): Promise<void> {
-  if (!shellHasShownBook()) return;
+  if (finding > 0 || !shellHasShownBook()) return;
   const path = useBook.getState().path;
+  const started = generation;
   let ids: string[];
   try {
     ids = await api.photosCheckMissing();
@@ -60,7 +73,7 @@ export async function checkMissing(): Promise<void> {
     return;
   }
   const state = useBook.getState();
-  if (state.path !== path || !shellHasShownBook()) return;
+  if (state.path !== path || started !== generation || !shellHasShownBook()) return;
   const same = ids.length === state.missing.length && ids.every((id) => state.missing.includes(id));
   if (!same) state.setMissing(ids);
 }

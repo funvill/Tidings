@@ -9,7 +9,7 @@ use tidings_core::fixtures::write_test_photos;
 use tidings_core::import::{PhotoSource, read_photo};
 use tidings_lib::books::{
     add_pasted_png, add_photos, add_photos_with, book_current, check_missing, close_book,
-    find_photos, new_book, open_book, read_info_again, set_favourite_many,
+    find_photos, find_photos_with, new_book, open_book, read_info_again, set_favourite_many,
 };
 use tidings_lib::state::AppState;
 
@@ -546,4 +546,89 @@ fn finding_with_no_book_open_is_a_problem() {
         "NoBookOpen"
     );
     assert_eq!(check_missing(&rig.state).unwrap_err().kind, "NoBookOpen");
+}
+
+#[test]
+fn a_file_another_photo_of_the_library_uses_is_not_taken() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(2);
+    add_photos(&rig.state, &paths[1..]).unwrap();
+    // A different picture under the same name, in the library already.
+    let other = write_test_photos(&rig.dir.path().join("other"), 2).unwrap();
+    add_photos(&rig.state, &other[1..]).unwrap();
+    fs::remove_file(&paths[1]).unwrap();
+
+    let found = find_photos(&rig.state, &rig.dir.path().join("other")).unwrap();
+    assert_eq!((found.relinked.len(), found.still_missing), (0, 1));
+}
+
+#[test]
+fn two_missing_photos_with_one_file_relink_one() {
+    let rig = Rig::new();
+    rig.start();
+    let a = rig.photos(1);
+    // The same name and size in another place: two photos, both then lost.
+    let copy_dir = rig.dir.path().join("copy");
+    fs::create_dir_all(&copy_dir).unwrap();
+    let copy = copy_dir.join("photo-01.jpg");
+    fs::copy(&a[0], &copy).unwrap();
+    add_photos(&rig.state, &[a[0].clone(), copy.clone()]).unwrap();
+    fs::remove_file(&a[0]).unwrap();
+    fs::remove_file(&copy).unwrap();
+    let folder = rig.dir.path().join("moved");
+    fs::create_dir_all(&folder).unwrap();
+    write_test_photos(&folder, 1).unwrap();
+
+    let found = find_photos(&rig.state, &folder).unwrap();
+    assert_eq!((found.relinked.len(), found.still_missing), (1, 1));
+}
+
+#[test]
+fn a_star_given_while_the_folder_was_read_survives_the_relink() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(1);
+    let added = add_photos(&rig.state, &paths).unwrap().added;
+    set_favourite_many(&rig.state, &[added[0].id.clone()], true).unwrap();
+    move_into(&rig, "m", &paths);
+    let id = added[0].id.clone();
+
+    // While the walk is over, the person un-stars the photo.
+    let found = find_photos_with(&rig.state, &rig.dir.path().join("moved").join("m"), &|| {
+        set_favourite_many(&rig.state, std::slice::from_ref(&id), false).unwrap();
+    })
+    .unwrap();
+    assert_eq!(found.relinked.len(), 1);
+    assert!(!found.relinked[0].favourite);
+    close_book(&rig.state);
+    let opened = open_book(&rig.state, &rig.data(), &rig.book("b.tidings")).unwrap();
+    assert!(!opened.photos[0].favourite);
+    assert!(opened.missing.is_empty());
+}
+
+#[test]
+fn what_is_found_comes_back_in_a_fixed_order() {
+    let rig = Rig::new();
+    rig.start();
+    let paths = rig.photos(5);
+    add_photos(&rig.state, &paths).unwrap();
+    let moved = move_into(&rig, "m", &paths);
+    assert_eq!(moved.len(), 5);
+    let found = find_photos(&rig.state, &rig.dir.path().join("moved").join("m")).unwrap();
+    let names: Vec<&str> = found
+        .relinked
+        .iter()
+        .map(|p| p.file_name.as_str())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "photo-01.jpg",
+            "photo-02.jpg",
+            "photo-03.jpg",
+            "photo-04.jpg",
+            "photo-05.jpg"
+        ]
+    );
 }

@@ -2,6 +2,7 @@
 //! files under a folder by name, then by size. Nothing here changes, moves
 //! or writes beside a photo.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::import::{PhotoRecord, PhotoSource, expand};
@@ -13,50 +14,93 @@ pub struct Relinked {
     pub new_path: String,
 }
 
-/// Whether two file names are the same, in the letter case the platform's
-/// file system uses.
-fn same_name(a: &str, b: &str) -> bool {
-    if cfg!(windows) {
-        a.to_lowercase() == b.to_lowercase()
+/// A file name as the file system compares it: case-folded on Windows and
+/// macOS, which are case-insensitive by default, exact elsewhere.
+fn fold_name(name: &str) -> String {
+    if cfg!(any(windows, target_os = "macos")) {
+        name.to_lowercase()
     } else {
-        a == b
+        name.to_string()
+    }
+}
+
+/// A path as the book compares paths (see `same_file`).
+fn path_key(path: &str) -> String {
+    if cfg!(windows) {
+        path.replace('/', "\\").to_lowercase()
+    } else {
+        path.to_string()
     }
 }
 
 /// For each missing photo, looks under `folder` (and its subfolders) for a
-/// file with the same name; with several, prefers the same size in bytes,
-/// then the first by path. Pasted pictures are never looked for. A photo with
-/// no match is left out.
-pub fn find_photos(missing: &[PhotoRecord], folder: &Path) -> Vec<Relinked> {
-    let wanted = || {
-        missing
-            .iter()
-            .filter(|p| matches!(p.source, PhotoSource::File { .. }))
-    };
-    if wanted().next().is_none() {
+/// file with the same name. A file is used for at most one photo, and never
+/// when it is one of `in_use` (the paths other photos in the library hold).
+///
+/// Two passes, so an exact match is never lost to a guess: first a file with
+/// the same size in bytes (the first by path); then, for what is left, a file
+/// of another size, but only when it is the one file left under that name,
+/// since with several there is no telling which is the photo. Pasted pictures
+/// are never looked for. A photo with no match is left out; the rest come
+/// back in the order given.
+pub fn find_photos(missing: &[PhotoRecord], folder: &Path, in_use: &[&str]) -> Vec<Relinked> {
+    let wanted: Vec<&PhotoRecord> = missing
+        .iter()
+        .filter(|p| matches!(p.source, PhotoSource::File { .. }))
+        .collect();
+    if wanted.is_empty() {
         return Vec::new();
     }
-    // Every picture under the folder, with its size, read once.
-    let found: Vec<(String, String, Option<u64>)> = expand(&[folder.to_path_buf()])
-        .into_iter()
-        .filter_map(|path| {
-            let name = path.file_name()?.to_string_lossy().into_owned();
-            let bytes = std::fs::metadata(&path).ok().map(|m| m.len());
-            Some((name, path.to_string_lossy().into_owned(), bytes))
-        })
-        .collect();
-    wanted()
-        .filter_map(|photo| {
-            let mut named = found
-                .iter()
-                .filter(|(name, _, _)| same_name(name, &photo.file_name));
-            let first = named.clone().next()?;
-            let best = named
-                .find(|(_, _, bytes)| *bytes == Some(photo.bytes))
-                .unwrap_or(first);
-            Some(Relinked {
-                id: photo.id.clone(),
-                new_path: best.1.clone(),
+    // Every picture under the folder, by name; sizes are read only for the
+    // names that are looked for.
+    let mut by_name: HashMap<String, Vec<String>> = HashMap::new();
+    for path in expand(&[folder.to_path_buf()]) {
+        if let Some(name) = path.file_name() {
+            by_name
+                .entry(fold_name(&name.to_string_lossy()))
+                .or_default()
+                .push(path.to_string_lossy().into_owned());
+        }
+    }
+    let mut claimed: HashSet<String> = in_use.iter().map(|p| path_key(p)).collect();
+    let mut chosen: HashMap<&str, String> = HashMap::new();
+
+    // Pass one: the same size.
+    for photo in &wanted {
+        let Some(candidates) = by_name.get(&fold_name(&photo.file_name)) else {
+            continue;
+        };
+        let hit = candidates.iter().find(|c| {
+            !claimed.contains(&path_key(c))
+                && std::fs::metadata(c).is_ok_and(|m| m.len() == photo.bytes)
+        });
+        if let Some(hit) = hit {
+            claimed.insert(path_key(hit));
+            chosen.insert(photo.id.as_str(), hit.clone());
+        }
+    }
+    // Pass two: the name alone, when there is no doubt.
+    for photo in &wanted {
+        if chosen.contains_key(photo.id.as_str()) {
+            continue;
+        }
+        let Some(candidates) = by_name.get(&fold_name(&photo.file_name)) else {
+            continue;
+        };
+        let mut free = candidates
+            .iter()
+            .filter(|c| !claimed.contains(&path_key(c)));
+        if let (Some(only), None) = (free.next(), free.next()) {
+            claimed.insert(path_key(only));
+            chosen.insert(photo.id.as_str(), only.clone());
+        }
+    }
+    wanted
+        .iter()
+        .filter_map(|p| {
+            chosen.remove(p.id.as_str()).map(|new_path| Relinked {
+                id: p.id.clone(),
+                new_path,
             })
         })
         .collect()
@@ -104,7 +148,7 @@ mod tests {
             record("b", "b.jpg", 3),
             record("c", "c.jpg", 4),
         ];
-        let found = find_photos(&missing, d.path());
+        let found = find_photos(&missing, d.path(), &[]);
         assert_eq!(
             found,
             [
@@ -125,24 +169,76 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         put(d.path(), "a/x.jpg", b"short");
         let right = put(d.path(), "z/x.jpg", b"exactly this");
-        let found = find_photos(&[record("x", "x.jpg", 12)], d.path());
+        let found = find_photos(&[record("x", "x.jpg", 12)], d.path(), &[]);
         assert_eq!(found[0].new_path, right);
     }
 
     #[test]
-    fn with_no_size_match_the_first_by_path_is_used() {
+    fn a_single_candidate_of_another_size_is_taken() {
         let d = tempfile::tempdir().unwrap();
-        let first = put(d.path(), "a/x.jpg", b"one");
+        let only = put(d.path(), "a/x.jpg", b"one");
+        let found = find_photos(&[record("x", "x.jpg", 99)], d.path(), &[]);
+        assert_eq!(found[0].new_path, only);
+    }
+
+    #[test]
+    fn several_candidates_none_of_the_size_leave_the_photo_missing() {
+        let d = tempfile::tempdir().unwrap();
+        put(d.path(), "a/x.jpg", b"one");
         put(d.path(), "b/x.jpg", b"two!");
-        let found = find_photos(&[record("x", "x.jpg", 99)], d.path());
-        assert_eq!(found[0].new_path, first);
+        assert!(find_photos(&[record("x", "x.jpg", 99)], d.path(), &[]).is_empty());
+    }
+
+    #[test]
+    fn two_missing_photos_with_one_file_relink_only_one() {
+        let d = tempfile::tempdir().unwrap();
+        let file = put(d.path(), "x.jpg", b"abc");
+        let missing = [record("first", "x.jpg", 3), record("second", "x.jpg", 3)];
+        let found = find_photos(&missing, d.path(), &[]);
+        assert_eq!(
+            found,
+            [Relinked {
+                id: "first".into(),
+                new_path: file
+            }]
+        );
+    }
+
+    #[test]
+    fn a_same_size_match_beats_a_name_only_claim_on_the_same_file() {
+        let d = tempfile::tempdir().unwrap();
+        let file = put(d.path(), "x.jpg", b"abc");
+        // The first photo would take the file by name alone; the second is the exact match.
+        let missing = [record("wrong", "x.jpg", 99), record("right", "x.jpg", 3)];
+        let found = find_photos(&missing, d.path(), &[]);
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            (found[0].id.as_str(), found[0].new_path.as_str()),
+            ("right", file.as_str())
+        );
+    }
+
+    #[test]
+    fn a_file_another_photo_already_uses_is_not_taken() {
+        let d = tempfile::tempdir().unwrap();
+        let used = put(d.path(), "x.jpg", b"abc");
+        assert!(find_photos(&[record("x", "x.jpg", 3)], d.path(), &[used.as_str()]).is_empty());
+    }
+
+    #[test]
+    fn a_used_file_is_skipped_for_the_next_candidate() {
+        let d = tempfile::tempdir().unwrap();
+        let used = put(d.path(), "a/x.jpg", b"abc");
+        let free = put(d.path(), "b/x.jpg", b"abc");
+        let found = find_photos(&[record("x", "x.jpg", 3)], d.path(), &[used.as_str()]);
+        assert_eq!(found[0].new_path, free);
     }
 
     #[test]
     fn no_match_leaves_the_photo_out() {
         let d = tempfile::tempdir().unwrap();
         put(d.path(), "other.jpg", b"x");
-        assert!(find_photos(&[record("x", "x.jpg", 1)], d.path()).is_empty());
+        assert!(find_photos(&[record("x", "x.jpg", 1)], d.path(), &[]).is_empty());
     }
 
     #[test]
@@ -151,6 +247,6 @@ mod tests {
         put(d.path(), "Pasted picture.png", b"x");
         let mut p = record("p", "Pasted picture.png", 1);
         p.source = PhotoSource::Pasted { id: "q".into() };
-        assert!(find_photos(&[p], d.path()).is_empty());
+        assert!(find_photos(&[p], d.path(), &[]).is_empty());
     }
 }

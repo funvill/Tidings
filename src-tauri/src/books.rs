@@ -174,10 +174,18 @@ fn is_missing(photo: &PhotoRecord) -> bool {
     matches!(&photo.source, PhotoSource::File { path } if !Path::new(path).is_file())
 }
 
-/// The photos of the open book that are missing, in the order they were added.
-fn missing_records(state: &AppState) -> Result<(PathBuf, Vec<PhotoRecord>), Problem> {
+/// What a look at the open book's files found: the book it was of, its
+/// missing photos, and the paths its other file photos hold.
+struct Missing {
+    book_path: PathBuf,
+    /// Ordered by file name, then id, so the same book gives the same answer.
+    photos: Vec<PhotoRecord>,
+    in_use: Vec<String>,
+}
+
+fn missing_records(state: &AppState) -> Result<Missing, Problem> {
     // Copied under a short lock; the files are looked at after it is let go.
-    let (book_path, mut files): (PathBuf, Vec<PhotoRecord>) = {
+    let (book_path, files): (PathBuf, Vec<PhotoRecord>) = {
         let guard = state.lock();
         let book = guard.as_ref().ok_or_else(Problem::no_book)?;
         let files = book
@@ -188,25 +196,58 @@ fn missing_records(state: &AppState) -> Result<(PathBuf, Vec<PhotoRecord>), Prob
             .collect();
         (book.path.clone(), files)
     };
-    files.retain(is_missing);
-    Ok((book_path, files))
+    let (mut photos, others): (Vec<_>, Vec<_>) = files.into_iter().partition(is_missing);
+    photos.sort_by(|a, b| (&a.file_name, &a.id).cmp(&(&b.file_name, &b.id)));
+    let in_use = others.iter().map(|p| p.path().to_string()).collect();
+    Ok(Missing {
+        book_path,
+        photos,
+        in_use,
+    })
 }
 
-/// The ids of the photos whose file is not there now.
+/// The ids of the photos whose file is not there now, in a fixed order.
 pub fn check_missing(state: &AppState) -> Result<Vec<String>, Problem> {
-    let (_, missing) = missing_records(state)?;
-    Ok(missing.into_iter().map(|p| p.id).collect())
+    let missing = missing_records(state)?;
+    Ok(missing.photos.into_iter().map(|p| p.id).collect())
+}
+
+/// What a relink found for one photo, read with the book unlocked.
+struct Moved {
+    id: String,
+    path: String,
+    bytes: u64,
+    modified: i64,
+    /// Set when the file is not the size it was: the new file's own size.
+    dimensions: Option<(u32, u32)>,
 }
 
 /// Looks under `folder` for the missing photos, matching by file name and
-/// then size, and saves the new places together. A relinked photo keeps its
-/// id, info, favourite and frames; its path, size and time change, and its
-/// dimensions are read again when the file is not the same size as before.
+/// then size (see `tidings_core::relink`), and saves the new places together.
+/// A relinked photo keeps its id, info, favourite and frames: only its path,
+/// size in bytes, time and, when the file is not the size it was, its
+/// dimensions change, and they change on the photo as it is when saved, so an
+/// edit made while the folder was read is kept.
 pub fn find_photos(state: &AppState, folder: &Path) -> Result<FindResult, Problem> {
-    let (book_path, missing) = missing_records(state)?;
+    find_photos_with(state, folder, &|| {})
+}
+
+/// `find_photos`, calling `between` after the folder is read and before the
+/// book is written, so a test can change a photo in that gap.
+pub fn find_photos_with(
+    state: &AppState,
+    folder: &Path,
+    between: &dyn Fn(),
+) -> Result<FindResult, Problem> {
+    let Missing {
+        book_path,
+        photos: missing,
+        in_use,
+    } = missing_records(state)?;
     // The slow part, with the book unlocked.
-    let mut changed = Vec::new();
-    for found in tidings_core::relink::find_photos(&missing, folder) {
+    let in_use: Vec<&str> = in_use.iter().map(String::as_str).collect();
+    let mut moved = Vec::new();
+    for found in tidings_core::relink::find_photos(&missing, folder, &in_use) {
         let Some(old) = missing.iter().find(|p| p.id == found.id) else {
             continue;
         };
@@ -214,47 +255,70 @@ pub fn find_photos(state: &AppState, folder: &Path) -> Result<FindResult, Proble
         let Ok(meta) = std::fs::metadata(new_path) else {
             continue;
         };
-        let mut record = old.clone();
-        if meta.len() == old.bytes {
-            record.modified = meta
+        let (bytes, modified, dimensions) = if meta.len() == old.bytes {
+            let modified = meta
                 .modified()
                 .ok()
                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                 .map_or(old.modified, |d| i64::try_from(d.as_secs()).unwrap_or(0));
+            (old.bytes, modified, None)
         } else {
             // Another file under the same name: its size is its own.
             let Ok(read) = read_photo(new_path) else {
                 continue;
             };
-            record.bytes = read.bytes;
-            record.modified = read.modified;
-            record.width = read.width;
-            record.height = read.height;
-        }
-        record.source = PhotoSource::File {
-            path: found.new_path,
+            (read.bytes, read.modified, Some((read.width, read.height)))
         };
-        changed.push(record);
+        moved.push(Moved {
+            id: found.id,
+            path: found.new_path,
+            bytes,
+            modified,
+            dimensions,
+        });
     }
+    between();
+
     let mut guard = state.lock();
     let book = guard
         .as_mut()
         .filter(|b| b.path == book_path)
         .ok_or_else(Problem::no_book)?;
-    // A photo removed while the folder was read is not brought back.
-    changed.retain(|r| book.photos.contains_key(&r.id));
+    let mut changed: Vec<PhotoRecord> = Vec::new();
+    for m in moved {
+        // The photo as it is now. One removed meanwhile is not brought back;
+        // one that is no longer missing, or whose new file another photo now
+        // holds, is left alone.
+        let Some(mut record) = book.photos.get(&m.id).cloned() else {
+            continue;
+        };
+        if !is_missing(&record) {
+            continue;
+        }
+        let taken = book
+            .photos
+            .values()
+            .chain(changed.iter())
+            .any(|p| p.id != m.id && same_file(p.path(), &m.path));
+        if taken {
+            continue;
+        }
+        record.source = PhotoSource::File { path: m.path };
+        record.bytes = m.bytes;
+        record.modified = m.modified;
+        if let Some((width, height)) = m.dimensions {
+            record.width = width;
+            record.height = height;
+        }
+        changed.push(record);
+    }
     book.file.update_photos(&changed)?;
     for record in &changed {
         book.photos.insert(record.id.clone(), record.clone());
     }
-    let still_missing = missing.len()
-        - missing
-            .iter()
-            .filter(|m| changed.iter().any(|c| c.id == m.id))
-            .count();
     Ok(FindResult {
+        still_missing: missing.len() - changed.len(),
         relinked: changed,
-        still_missing,
     })
 }
 

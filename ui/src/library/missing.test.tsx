@@ -184,6 +184,43 @@ describe("checking when the window is used again", () => {
     await act(async () => void (await opening));
   });
 
+  it("discards a check that answers after a find, so a relinked photo is not marked missing again", async () => {
+    await makeBook({ photos: photoPaths(1) });
+    fake.control.deleteFile(gone(1));
+    fake.control.putFile("D:\\Backup\\IMG_0001.jpg");
+    vi.mocked(api.pickFolder).mockResolvedValueOnce("D:\\Backup");
+    await openInApp();
+    const id = useBook.getState().library[0]!.id;
+    let answer: (ids: string[]) => void = () => {};
+    vi.mocked(api.photosCheckMissing).mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    focusWindow();
+    await waitFor(() => expect(api.photosCheckMissing).toHaveBeenCalledTimes(1));
+
+    await userEvent.click(screen.getByRole("button", { name: "Find photos…" }));
+    expect(await screen.findByText("Found 1 photo.")).toBeInTheDocument();
+    await act(async () => answer([id])); // from before the find
+    expect(useBook.getState().missing).toEqual([]);
+    expect(warning()).not.toBeInTheDocument();
+  });
+
+  it("does not start a check while a find is running", async () => {
+    await makeBook({ photos: photoPaths(1) });
+    fake.control.deleteFile(gone(1));
+    await openInApp();
+    let release: (folder: string | null) => void = () => {};
+    vi.mocked(api.photosFind).mockImplementationOnce(
+      () => new Promise((r) => void (release = () => r({ relinked: [], still_missing: 1 }))),
+    );
+    vi.mocked(api.pickFolder).mockResolvedValueOnce("D:\\Backup");
+    await userEvent.click(screen.getByRole("button", { name: "Find photos…" }));
+    await waitFor(() => expect(api.photosFind).toHaveBeenCalled());
+    focusWindow();
+    await act(() => new Promise((r) => setTimeout(r, 400)));
+    expect(api.photosCheckMissing).not.toHaveBeenCalled();
+    release(null);
+    await screen.findByText("Found no photos there. 1 is still missing.");
+  });
+
   it("stops listening when the book window goes away", async () => {
     await makeBook({ photos: photoPaths(1) });
     const view = await openInApp();
