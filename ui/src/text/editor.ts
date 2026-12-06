@@ -31,11 +31,13 @@ export const editorText = {
   leastZoom: "Zoomed out as far as it goes",
   spread: (pages: string) => `Spread, ${pages}`,
   fontsFailed: "Couldn't load the book's fonts, so text on the pages is hidden.",
+  tryAgain: "Try again",
 
   // On the spread
   insideCover: "Inside cover (not printed)",
   empty: "Empty",
   missing: "Missing",
+  cantShow: "Can't show this photo",
   lowResolution: "Low resolution",
   dpi: (dpi: number) => `${dpi} DPI`,
   locked: "Locked",
@@ -65,6 +67,7 @@ export const editorText = {
   movePages: "Move pages",
   firstLastFixed: "The first and last pages stay where they are.",
   firstLastKept: "The first and last pages can't be deleted.",
+  lastStaysLast: "The last page stays last: add pages after an earlier spread.",
   tooFew: (min: number) => `A book needs at least ${min} pages.`,
   tooMany: (max: number) => `A book on this paper has at most ${max} pages.`,
   alreadyFirst: "These pages are already the first that can move.",

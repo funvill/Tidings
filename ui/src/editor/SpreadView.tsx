@@ -33,6 +33,9 @@ function clipBox(hasLeft: boolean, hasRight: boolean, guides: boolean): Rect {
   return { x: x0, y: -b, w: x1 - x0, h: TRIM + 2 * b };
 }
 
+/** Whether any of `r` is inside `clip`: an item wholly outside is clipped away, unseen. */
+const overlaps = (r: Rect, clip: Rect) => r.x < clip.x + clip.w && r.x + r.w > clip.x && r.y < clip.y + clip.h && r.y + r.h > clip.y;
+
 /**
  * One spread on the stage, from the print list's geometry: each page in its
  * paper colour with a hairline round it, the inside cover beside the first
@@ -91,10 +94,22 @@ export function SpreadView({ book, index, zoom, guides, photos, missing, measure
               (f) => f.captions.length > 0 && <TextLines key={`caption-${f.id}`} box={f.rect} lines={f.captions} zoom={zoom} />,
             )}
             {drawing.frames.map((f) => (
-              <FrameView key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={zoom} />
+              <FrameView
+                key={f.id}
+                drawing={f}
+                photo={f.photoId === null ? undefined : byId.get(f.photoId)}
+                zoom={zoom}
+                hidden={!overlaps(f.rect, clip)}
+              />
             ))}
             {drawing.texts.map((t) => (
-              <TextView key={t.id} drawing={t} text={spread.texts.find((x) => x.id === t.id)?.text ?? ""} zoom={zoom} />
+              <TextView
+                key={t.id}
+                drawing={t}
+                text={spread.texts.find((x) => x.id === t.id)?.text ?? ""}
+                zoom={zoom}
+                hidden={!overlaps(t.rect, clip)}
+              />
             ))}
           </div>
         </div>

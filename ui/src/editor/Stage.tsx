@@ -1,22 +1,25 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { overlayOpen, typing } from "../app/overlay";
 import { pageCount, spreadPages } from "../book/model";
 import { useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
-import { IconButton } from "../controls";
+import { Banner, Button, IconButton } from "../controls";
 import { editorText, pagesName } from "../text/editor";
-import { useBookMeasure } from "./bookFonts";
+import { useBookFonts } from "./bookFonts";
+import { clientToSpread, spreadToClient, type Point } from "./geometry";
 import { SPREAD_H, SPREAD_W } from "./space";
 import { SpreadView } from "./SpreadView";
 import "./Stage.css";
 
-/** Room left round the spread when it is fitted, in CSS pixels. */
+/** Room left round the spread when it is fitted, in CSS pixels: the canvas's padding, set from here alone. */
 const FIT_PAD = 24;
 /** The stage's size before it can be measured (and under tests, which do no layout). */
 const FALLBACK = { width: 1000, height: 600 };
 export const ZOOM_MIN = 0.1;
 export const ZOOM_MAX = 4;
 const ZOOM_STEP = 1.25;
+/** How fast the wheel zooms: the zoom is multiplied by exp(-deltaY x this), at most one step a turn. */
+const WHEEL_RATE = 0.0025;
 
 /** The zoom that fits the whole spread, bleed included, in a view of this size. */
 export function fitZoom(size: { width: number; height: number }): number {
@@ -25,11 +28,40 @@ export function fitZoom(size: { width: number; height: number }): number {
   return Math.max(ZOOM_MIN / 4, Math.min(w, h));
 }
 
-const clampZoom = (z: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+/** A zoom kept between the least (or the fit, when that is smaller) and the most. */
+const clampZoom = (z: number, fit: number) => Math.min(ZOOM_MAX, Math.max(Math.min(ZOOM_MIN, fit), z));
 
-/** The zoom after one step in or out from `now`. */
-function stepZoom(now: number, dir: 1 | -1): number {
-  return clampZoom(dir > 0 ? now * ZOOM_STEP : now / ZOOM_STEP);
+/** The zoom after one step in or out from `now`; a fit under the least zoom is as far out as it goes. */
+export function stepZoom(now: number, dir: 1 | -1, fit: number): number {
+  return clampZoom(dir > 0 ? now * ZOOM_STEP : now / ZOOM_STEP, fit);
+}
+
+/** The zoom after a wheel turn of `deltaY` pixels: small turns (a touchpad pinch) make small changes. */
+function wheelZoom(now: number, deltaY: number, fit: number): number {
+  const factor = Math.min(ZOOM_STEP, Math.max(1 / ZOOM_STEP, Math.exp(-deltaY * WHEEL_RATE)));
+  return clampZoom(now * factor, fit);
+}
+
+interface Anchor {
+  /** The client position whose spread point stays put. */
+  client: Point;
+  spreadBox: { left: number; top: number };
+  zoom: number;
+}
+
+/**
+ * The scroll that keeps the spread point under `before.client` at that
+ * client position once the spread is drawn at `after.zoom` and laid out at
+ * `after.spreadBox` (measured before this scroll is applied).
+ */
+export function anchorScroll(
+  before: Anchor,
+  after: { spreadBox: { left: number; top: number }; zoom: number },
+  scroll: { left: number; top: number },
+): { left: number; top: number } {
+  const pt = clientToSpread(before.client, before.spreadBox, before.zoom);
+  const now = spreadToClient(pt, after.spreadBox, after.zoom);
+  return { left: scroll.left + now.x - before.client.x, top: scroll.top + now.y - before.client.y };
 }
 
 interface StageProps {
@@ -45,8 +77,16 @@ interface StageProps {
  * the wheel.
  */
 export function Stage({ measure: given }: StageProps) {
-  const measure = useBookMeasure(given);
-  const book = useBook((s) => s.book);
+  const fonts = useBookFonts(given);
+  const measure = fonts.measure;
+  // Only what the spread on screen is drawn from: an edit elsewhere in the
+  // book draws nothing again.
+  const spread = useBook((s) => s.book?.spreads[s.view.spreadIndex]);
+  const settings = useBook((s) => s.book?.settings);
+  const removed = useBook((s) => s.book?.removed);
+  const spreads = useBook((s) => s.book?.spreads.length ?? 0);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- read afresh when what is drawn changes
+  const book = useMemo(() => useBook.getState().book, [spread, settings, removed, spreads]);
   const view = useBook((s) => s.view);
   const library = useBook((s) => s.library);
   const missing = useBook((s) => s.missing);
@@ -66,11 +106,34 @@ export function Stage({ measure: given }: StageProps) {
 
   const fit = fitZoom(size.width > 0 && size.height > 0 ? size : FALLBACK);
   const zoom = view.zoom === "fit" ? fit : view.zoom;
-  // The zoom the keys and the wheel step from, kept for their listeners.
-  const zoomNow = useRef(zoom);
+  // The zoom and fit the keys and the wheel step from, kept for their listeners.
+  const zoomNow = useRef({ zoom, fit });
+  // The point to keep still through the next zoom change.
+  const anchor = useRef<Anchor | null>(null);
   useLayoutEffect(() => {
-    zoomNow.current = zoom;
-  }, [zoom]);
+    zoomNow.current = { zoom, fit };
+    const a = anchor.current;
+    anchor.current = null;
+    const el = box.current;
+    const spreadEl = el?.querySelector<HTMLElement>(".td-spread");
+    if (a === null || el === null || spreadEl == null || a.zoom === zoom) return;
+    const r = spreadEl.getBoundingClientRect();
+    const next = anchorScroll(a, { spreadBox: r, zoom }, { left: el.scrollLeft, top: el.scrollTop });
+    el.scrollLeft = next.left;
+    el.scrollTop = next.top;
+  }, [zoom, fit]);
+
+  /** Zooms to `z`, keeping the spread point at `client` (the view's centre unless given) where it is. */
+  const zoomTo = useCallback((z: number, client?: Point) => {
+    const el = box.current;
+    const spreadEl = el?.querySelector<HTMLElement>(".td-spread");
+    if (el != null && spreadEl != null) {
+      const v = el.getBoundingClientRect();
+      const at = client ?? { x: v.left + v.width / 2, y: v.top + v.height / 2 };
+      anchor.current = { client: at, spreadBox: spreadEl.getBoundingClientRect(), zoom: zoomNow.current.zoom };
+    }
+    useBook.getState().setZoom(z);
+  }, []);
 
   // Keys for the stage, kept from fields, menus and dialogs.
   useEffect(() => {
@@ -83,9 +146,9 @@ export function Stage({ measure: given }: StageProps) {
       } else if (mod && !e.altKey && e.key === "0") {
         state.setZoom("fit");
       } else if (mod && !e.altKey && (e.key === "=" || e.key === "+")) {
-        state.setZoom(stepZoom(zoomNow.current, 1));
+        zoomTo(stepZoom(zoomNow.current.zoom, 1, zoomNow.current.fit));
       } else if (mod && !e.altKey && (e.key === "-" || e.key === "_")) {
-        state.setZoom(stepZoom(zoomNow.current, -1));
+        zoomTo(stepZoom(zoomNow.current.zoom, -1, zoomNow.current.fit));
       } else {
         return;
       }
@@ -93,7 +156,7 @@ export function Stage({ measure: given }: StageProps) {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [zoomTo]);
 
   // Ctrl and the wheel zoom the spread, not the whole window: the listener
   // must not be passive to stop the webview's own zoom.
@@ -103,11 +166,13 @@ export function Stage({ measure: given }: StageProps) {
     const onWheel = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
       e.preventDefault();
-      useBook.getState().setZoom(stepZoom(zoomNow.current, e.deltaY < 0 ? 1 : -1));
+      // Lines (16 px) or pages, as some wheels report, become pixels.
+      const pixels = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? el.clientHeight : 1);
+      zoomTo(wheelZoom(zoomNow.current.zoom, pixels, zoomNow.current.fit), { x: e.clientX, y: e.clientY });
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [zoomTo]);
 
   if (book === null) return null;
   const index = view.spreadIndex;
@@ -118,8 +183,20 @@ export function Stage({ measure: given }: StageProps) {
 
   return (
     <div className="td-stage">
+      {fonts.failed && (
+        <Banner
+          tone="error"
+          actions={
+            <Button size="sm" onClick={fonts.retry}>
+              {editorText.tryAgain}
+            </Button>
+          }
+        >
+          {editorText.fontsFailed}
+        </Banner>
+      )}
       <div className="td-stage__view" ref={box}>
-        <div className="td-stage__canvas">
+        <div className="td-stage__canvas" style={{ padding: FIT_PAD }}>
           <SpreadView
             book={book}
             index={index}
@@ -156,8 +233,8 @@ export function Stage({ measure: given }: StageProps) {
             icon="zoom-out"
             label={editorText.zoomOut}
             shortcut="Ctrl+Minus"
-            disabledReason={zoom <= ZOOM_MIN + 1e-9 ? editorText.leastZoom : undefined}
-            onClick={() => useBook.getState().setZoom(stepZoom(zoom, -1))}
+            disabledReason={zoom <= Math.min(ZOOM_MIN, fit) + 1e-9 ? editorText.leastZoom : undefined}
+            onClick={() => zoomTo(stepZoom(zoom, -1, fit))}
           />
           <span className="td-stage__level td-num" data-testid="zoom-level">
             {editorText.zoomLevel(percent)}
@@ -167,7 +244,7 @@ export function Stage({ measure: given }: StageProps) {
             label={editorText.zoomIn}
             shortcut="Ctrl+Plus"
             disabledReason={zoom >= ZOOM_MAX - 1e-9 ? editorText.mostZoom : undefined}
-            onClick={() => useBook.getState().setZoom(stepZoom(zoom, 1))}
+            onClick={() => zoomTo(stepZoom(zoom, 1, fit))}
           />
           <IconButton
             icon="fit"

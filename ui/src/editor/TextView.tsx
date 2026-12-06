@@ -52,16 +52,19 @@ interface TextViewProps {
   /** The box's text, for its name. */
   text: string;
   zoom: number;
+  /** Clipped away (over the inside cover): kept out of the accessibility tree. */
+  hidden?: boolean;
 }
 
 /** A text box on the spread: an element at its rect, carrying its id, with its lines drawn inside. */
-export function TextView({ drawing, text, zoom }: TextViewProps) {
+export function TextView({ drawing, text, zoom, hidden = false }: TextViewProps) {
   return (
     <div
       className="td-text"
       data-text-id={drawing.id}
-      role="img"
-      aria-label={editorText.textBox(text)}
+      role={hidden ? undefined : "img"}
+      aria-label={hidden ? undefined : editorText.textBox(text)}
+      aria-hidden={hidden || undefined}
       style={placeAt(drawing.rect, zoom)}
     >
       <TextLines box={drawing.rect} lines={drawing.lines} zoom={zoom} className="td-text__lines" at={drawing.rect} />

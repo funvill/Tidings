@@ -192,6 +192,48 @@ describe("PageStrip", () => {
     expect(ids()).toEqual(after);
   });
 
+  it("forgets a drag that ended off the tiles, so the next click still goes to its spread", async () => {
+    render(<PageStrip />);
+    const from = tiles()[3]!;
+    fireEvent.pointerDown(from, { button: 0, clientX: tileX(2), clientY: 20, pointerId: 1 });
+    fireEvent.pointerMove(from, { clientX: tileX(4), clientY: 20, pointerId: 1 });
+    fireEvent.pointerUp(from, { clientX: tileX(4), clientY: 20, pointerId: 1 });
+    // No click followed that drag. A press and click on the first tile is a plain click.
+    const first = tiles()[1]!;
+    fireEvent.pointerDown(first, { button: 0, clientX: tileX(0), clientY: 20, pointerId: 2 });
+    fireEvent.click(first);
+    expect(useBook.getState().view.spreadIndex).toBe(0);
+  });
+
+  it("drops a drag when the pointer capture is lost", () => {
+    const before = ids();
+    render(<PageStrip />);
+    const from = tiles()[3]!;
+    fireEvent.pointerDown(from, { button: 0, clientX: tileX(2), clientY: 20, pointerId: 1 });
+    fireEvent.pointerMove(from, { clientX: tileX(4), clientY: 20, pointerId: 1 });
+    fireEvent.lostPointerCapture(from, { pointerId: 1 });
+    expect(document.querySelector(".td-strip__tile--drop")).toBeNull();
+    fireEvent.pointerUp(from, { clientX: tileX(4), clientY: 20, pointerId: 1 });
+    expect(ids()).toEqual(before);
+  });
+
+  it("brings the current tile into view when another book opens", () => {
+    render(<PageStrip />);
+    list().scrollLeft = 2000;
+    openBook(newBook("B", "premium-matte"));
+    // The first spread's tile starts at STRIP_PAD + STRIP_SLOT.
+    expect(list().scrollLeft).toBeLessThanOrEqual(STRIP_PAD + STRIP_SLOT);
+  });
+
+  it("can't add pages after the last spread, and says why", async () => {
+    act(() => useBook.getState().goToSpread(10));
+    render(<PageStrip />);
+    await openMenu();
+    const add = screen.getByRole("menuitem", { name: "Add pages after" });
+    expect(add).toHaveAttribute("aria-disabled", "true");
+    expect(add).toHaveAccessibleDescription("The last page stays last: add pages after an earlier spread.");
+  });
+
   it("moves a spread with Ctrl and the arrow keys", async () => {
     act(() => useBook.getState().goToSpread(2));
     const before = ids();

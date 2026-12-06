@@ -1,10 +1,16 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { newBook } from "../book/model";
 import { useBook } from "../book/store";
 import { seriousFindings } from "../test/axe";
-import { Stage } from "./Stage";
+import { drawSpread } from "./drawing";
+import { anchorScroll, Stage, stepZoom, ZOOM_MIN } from "./Stage";
+
+vi.mock("./drawing", async (original) => {
+  const real = await original<typeof import("./drawing")>();
+  return { ...real, drawSpread: vi.fn(real.drawSpread) };
+});
 
 beforeEach(() => {
   act(() => useBook.getState().open("C:\\Books\\a.tidings", newBook("A", "premium-matte"), []));
@@ -78,6 +84,49 @@ describe("Stage", () => {
     const fit = Number(screen.getByTestId("zoom-level").textContent?.replace("%", ""));
     fireEvent.wheel(view, { deltaY: -100, ctrlKey: true });
     expect(useBook.getState().view.zoom as number).toBeGreaterThan(fit / 100);
+  });
+
+  it("zooms by a step that follows the wheel's distance, so a touchpad pinch does not jump", () => {
+    act(() => useBook.getState().setZoom(1));
+    render(<Stage measure={null} />);
+    const view = document.querySelector(".td-stage__view")!;
+    fireEvent.wheel(view, { deltaY: -4, ctrlKey: true });
+    const z = useBook.getState().view.zoom as number;
+    expect(z).toBeGreaterThan(1);
+    expect(z).toBeLessThan(1.05);
+    // A big wheel turn is still one step at most.
+    fireEvent.wheel(view, { deltaY: -1000, ctrlKey: true });
+    expect(useBook.getState().view.zoom as number).toBeCloseTo(z * 1.25, 5);
+  });
+
+  it("keeps the spread point under the pointer still when zooming", () => {
+    // At zoom 1 the point 100 pt into the trim is at client x 24 + (9 + 100) = 133 with no scroll.
+    const before = { spreadBox: { left: 24, top: 24 }, zoom: 1 };
+    const client = { x: 133, y: 133 };
+    // After zooming to 2 with no scroll yet, the spread is laid out at the same place.
+    const scroll = anchorScroll({ client, ...before }, { spreadBox: { left: 24, top: 24 }, zoom: 2 }, { left: 0, top: 0 });
+    // The point is now drawn at 24 + 109 x 2 = 242: scroll 109 to bring it back under the pointer.
+    expect(scroll).toEqual({ left: 109, top: 109 });
+  });
+
+  it("zooms out from a fit below the least zoom without jumping up to it", () => {
+    expect(stepZoom(0.05, -1, 0.05)).toBe(0.05);
+    expect(stepZoom(0.05, 1, 0.05)).toBeCloseTo(0.0625, 6);
+    expect(stepZoom(0.5, -1, 0.6)).toBeCloseTo(0.4, 6);
+    expect(stepZoom(0.11, -1, 0.6)).toBe(ZOOM_MIN);
+  });
+
+  it("does not draw the spread again when another part of the book changes", () => {
+    render(<Stage measure={null} />);
+    const calls = vi.mocked(drawSpread).mock.calls.length;
+    act(() => useBook.getState().change("Rename", (d) => void (d.title = "Another")));
+    act(() => useBook.getState().change("Edit page 5", (d) => void (d.spreads[5]!.locked = true)));
+    expect(vi.mocked(drawSpread).mock.calls.length).toBe(calls);
+  });
+
+  it("pads the canvas from one source", () => {
+    render(<Stage measure={null} />);
+    expect((document.querySelector(".td-stage__canvas") as HTMLElement).style.padding).toBe("24px");
   });
 
   it("draws the spread at the chosen zoom", () => {

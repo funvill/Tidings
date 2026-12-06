@@ -13,7 +13,7 @@
 
 import { printedDpi } from '../book/dpi';
 import { spreadPages, type Book, type Color, type Crop, type Frame, type Rect, type Spread, type TextBox, type TextStyle } from '../book/model';
-import { printedFrame } from '../book/printList';
+import { frameParts, printedFrame } from '../book/printList';
 import { layoutText, type Measure } from '../book/textLayout';
 
 export interface DrawContext {
@@ -42,6 +42,8 @@ export interface FrameDrawing {
   rect: Rect;
   /** Empty: no photo, or one the book does not have. Missing: the photo's file can't be found. */
   state: 'photo' | 'empty' | 'missing';
+  /** The frame less its caption strip: where an empty or missing frame's box goes, so the caption shows. */
+  body: Rect;
   photoId: string | null;
   /** The border colour filled behind the photo, or null when the frame prints none. */
   border: { rect: Rect; color: string } | null;
@@ -108,6 +110,7 @@ function drawFrame(book: Book, index: number, frame: Frame, ctx: DrawContext): F
     id: frame.id,
     rect: frame.rect,
     state,
+    body: frameParts(frame, book.settings.captionStyle).photo,
     photoId: state === 'empty' ? null : frame.photoId,
     border: printed.border === null ? null : { rect: printed.border.rect, color: cssColor(printed.border.color) },
     photo,

@@ -12,6 +12,8 @@ interface FramePictureProps {
   zoom: number;
   /** The address of the picture; the stage's preview unless given (the strip passes thumbnails). */
   url?: (photo: PhotoRecord) => string;
+  /** Whether a picture that fails to load says so in words (the strip's tiles are too small). */
+  sayFailure?: boolean;
 }
 
 const preview = (p: PhotoRecord) => previewUrl(p.id, p.modified);
@@ -21,7 +23,7 @@ const preview = (p: PhotoRecord) => previewUrl(p.id, p.modified);
  * the printed rect, the whole picture placed behind it by the crop. Drawn in
  * spread space; no interaction here.
  */
-export const FramePicture = memo(function FramePicture({ drawing, photo, zoom, url = preview }: FramePictureProps) {
+export const FramePicture = memo(function FramePicture({ drawing, photo, zoom, url = preview, sayFailure = true }: FramePictureProps) {
   const [failed, setFailed] = useState<string | null>(null);
   const shown = drawing.photo;
   const src = photo === undefined ? null : url(photo);
@@ -47,6 +49,14 @@ export const FramePicture = memo(function FramePicture({ drawing, photo, zoom, u
           />
         </div>
       )}
+      {shown !== null && src !== null && failed === src && sayFailure && (
+        <div className="td-frame-photo td-frame-photo--failed" style={placeAt(shown.rect, zoom)}>
+          <span className="td-frame__mark">
+            <Icon name="image" />
+            <span>{editorText.cantShow}</span>
+          </span>
+        </div>
+      )}
     </>
   );
 });
@@ -55,7 +65,12 @@ interface FrameViewProps {
   drawing: FrameDrawing;
   photo: PhotoRecord | undefined;
   zoom: number;
+  /** Clipped away (over the inside cover): kept out of the accessibility tree. */
+  hidden?: boolean;
 }
+
+/** Under this width on screen, the Low resolution badge shows only its icon. */
+const BADGE_WORDS_MIN_PX = 140;
 
 /** The frame's name for a screen reader: its photo and its marks. */
 function frameName(drawing: FrameDrawing, photo: PhotoRecord | undefined, dpi: number | null): string {
@@ -72,35 +87,43 @@ function frameName(drawing: FrameDrawing, photo: PhotoRecord | undefined, dpi: n
  * icon and a word; a photo printed under 150 DPI gets a Low resolution badge
  * with its DPI. The picture itself is FramePicture, drawn underneath.
  */
-export const FrameView = memo(function FrameView({ drawing, photo, zoom }: FrameViewProps) {
-  const low = drawing.dpi !== null && drawing.dpi < LOW_DPI_WARN ? Math.round(drawing.dpi) : null;
+export const FrameView = memo(function FrameView({ drawing, photo, zoom, hidden = false }: FrameViewProps) {
+  // Rounded down, so a photo just under the line never reads "150 DPI".
+  const low = drawing.dpi !== null && drawing.dpi < LOW_DPI_WARN ? Math.floor(drawing.dpi) : null;
+  const words = drawing.rect.w * zoom >= BADGE_WORDS_MIN_PX;
+  const r = drawing.rect;
+  const body = drawing.body;
   return (
     <div
       className={`td-frame td-frame--${drawing.state}`}
       data-frame-id={drawing.id}
       data-state={drawing.state}
-      role="img"
-      aria-label={frameName(drawing, photo, low)}
-      style={placeAt(drawing.rect, zoom)}
+      role={hidden ? undefined : "img"}
+      aria-label={hidden ? undefined : frameName(drawing, photo, low)}
+      aria-hidden={hidden || undefined}
+      style={placeAt(r, zoom)}
     >
-      {drawing.state === "empty" && (
-        <span className="td-frame__mark">
-          <Icon name="image" />
-          <span>{editorText.empty}</span>
-        </span>
-      )}
-      {drawing.state === "missing" && (
-        <span className="td-frame__mark">
-          <Icon name="alert" />
-          <span>{editorText.missing}</span>
-          <span className="td-frame__file">{photo?.file_name}</span>
-        </span>
+      {drawing.state !== "photo" && (
+        <div className="td-frame__fill" style={placeAt(body, zoom, r)}>
+          {drawing.state === "empty" ? (
+            <span className="td-frame__mark">
+              <Icon name="image" />
+              <span>{editorText.empty}</span>
+            </span>
+          ) : (
+            <span className="td-frame__mark">
+              <Icon name="alert" />
+              <span>{editorText.missing}</span>
+              <span className="td-frame__file">{photo?.file_name}</span>
+            </span>
+          )}
+        </div>
       )}
       {low !== null && (
-        <span className="td-badge td-frame__badge">
+        <span className="td-badge td-frame__badge" title={`${editorText.lowResolution}, ${editorText.dpi(low)}`}>
           <Icon name="warning" size="sm" />
-          <span>{editorText.lowResolution}</span>
-          <span className="td-num">{editorText.dpi(low)}</span>
+          {words && <span>{editorText.lowResolution}</span>}
+          {words && <span className="td-num">{editorText.dpi(low)}</span>}
         </span>
       )}
     </div>

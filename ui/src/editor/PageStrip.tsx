@@ -62,7 +62,7 @@ const SpreadThumb = memo(function SpreadThumb({ book, index, ctx, byId }: ThumbP
             <div className="td-strip__plane" style={{ left: -clip.x * z, top: -clip.y * z }}>
               {drawing.frames.map((f) =>
                 f.state === "photo" ? (
-                  <FramePicture key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={z} url={thumb} />
+                  <FramePicture key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={z} url={thumb} sayFailure={false} />
                 ) : (
                   <div key={f.id} className="td-strip__empty" style={placeAt(f.rect, z)} />
                 ),
@@ -122,7 +122,7 @@ function pageMenu(book: Book, index: number): MenuEntry[] {
       id: "add",
       label: editorText.addAfter,
       icon: "plus",
-      disabledReason: room,
+      disabledReason: index === book.spreads.length - 1 ? editorText.lastStaysLast : room,
       onSelect: () => addNew(editorText.addAfter, (d) => addSpread(d, index)),
     },
     {
@@ -215,11 +215,13 @@ export function PageStrip() {
     return () => observer.disconnect();
   }, []);
 
+  const bookId = book?.id ?? null;
   const shown = width > 0 ? width : FALLBACK_WIDTH;
   const items = (book?.spreads.length ?? 0) + 1;
 
-  // The current tile is brought into view when the spread changes; the
-  // scroll event then redraws the tiles. A scroll by the person is left alone.
+  // The current tile is brought into view when the spread changes or another
+  // book opens; the scroll event then redraws the tiles. A scroll by the
+  // person is left alone.
   useEffect(() => {
     const el = list.current;
     if (el === null) return;
@@ -227,7 +229,7 @@ export function PageStrip() {
     const left = STRIP_PAD + (index + 1) * STRIP_SLOT;
     if (left < el.scrollLeft) el.scrollLeft = Math.max(0, left - STRIP_PAD);
     else if (left + STRIP_SLOT > el.scrollLeft + view) el.scrollLeft = left + STRIP_SLOT - view + STRIP_PAD;
-  }, [index]);
+  }, [index, bookId]);
 
   if (book === null) return null;
   const lastSpread = book.spreads.length - 1;
@@ -270,8 +272,9 @@ export function PageStrip() {
   };
 
   const onPointerDown = (spread: number) => (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || !movable(book, spread)) return;
+    // A drag that ended off the tiles had no click to clear this.
     dragged.current = false;
+    if (e.button !== 0 || !movable(book, spread)) return;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     setDrag({ from: spread, pointerId: e.pointerId, startX: e.clientX, dragging: false, over: null });
   };
@@ -355,6 +358,7 @@ export function PageStrip() {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={() => setDrag(null)}
+        onLostPointerCapture={() => setDrag(null)}
       >
         <SpreadThumb book={book} index={spread} ctx={ctx} byId={byId} />
         <span className="td-strip__label td-num" aria-hidden="true">

@@ -23,7 +23,7 @@
   width: max-content;
   min-width: 100%;
   min-height: 100%;
-  padding: var(--space-6);
+  /* The padding is set inline from FIT_PAD in Stage.tsx, which fits the spread inside it. */
 }
 
 .td-stage__bar {

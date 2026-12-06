@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { previewUrl } from "../api";
 import { newBook, type Book, type Frame } from "../book/model";
@@ -187,6 +187,60 @@ describe("SpreadView", () => {
     book.spreads[3]!.locked = true;
     show(book, 3);
     expect(screen.getByText("Locked")).toBeInTheDocument();
+  });
+
+  it("leaves the caption strip of an empty or missing frame uncovered, as print does", () => {
+    const book = bookWith(2, [
+      frame("f1", { x: 100, y: 100, w: 200, h: 200 }, null, { caption: "Kyoto" }),
+      frame("f2", { x: 400, y: 100, w: 200, h: 200 }, "a", { caption: "Nara" }),
+    ]);
+    const { container } = show(book, 2, { missing: ["a"] });
+    // A 9 pt caption takes 9 x 1.6 = 14.4 pt off the bottom; the filled box stops above it.
+    for (const id of ["f1", "f2"]) {
+      const fill = container.querySelector(`[data-frame-id='${id}'] .td-frame__fill`) as HTMLElement;
+      expect(box(fill)).toEqual({ left: "0px", top: "0px", width: "200px", height: "185.6px" });
+    }
+    expect(screen.getByText("Kyoto")).toBeInTheDocument();
+    expect(screen.getByText("Nara")).toBeInTheDocument();
+  });
+
+  it("never reads 150 DPI on the Low resolution badge: the DPI is rounded down", () => {
+    // 99% of 416 px (the border insets the crop) over the 198 pt photo is 149.76 DPI.
+    const sq = photoRecord("C:\\Photos\\sq.jpg", { id: "sq", width: 416, height: 416 });
+    const book = bookWith(2, [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "sq")]);
+    const { container } = render(
+      <SpreadView book={book} index={2} zoom={1} guides photos={[sq]} missing={[]} measure={five} />,
+    );
+    const f = container.querySelector("[data-frame-id='f1']") as HTMLElement;
+    expect(within(f).getByText("149 DPI")).toBeInTheDocument();
+  });
+
+  it("keeps the Low resolution badge inside a small frame: the icon stays, with its name", () => {
+    const book = bookWith(2, [frame("f1", { x: 100, y: 100, w: 480, h: 320 }, "a")]);
+    const { container } = show(book, 2, { zoom: 0.15 });
+    const f = container.querySelector("[data-frame-id='f1']") as HTMLElement;
+    expect(within(f).queryByText("Low resolution")).toBeNull();
+    const badge = f.querySelector(".td-frame__badge") as HTMLElement;
+    expect(badge.querySelector(".td-icon")).not.toBeNull();
+    expect(badge).toHaveAttribute("title", "Low resolution, 90 DPI");
+  });
+
+  it("says when a preview can't be shown, with an icon and words", () => {
+    const book = bookWith(2, [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]);
+    const { container } = show(book, 2);
+    fireEvent.error(container.querySelector("img")!);
+    expect(screen.getByText("Can't show this photo")).toBeInTheDocument();
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  it("keeps frames clipped away over the inside cover out of the accessibility tree", () => {
+    const book = bookWith(0, [
+      frame("hidden", { x: 100, y: 100, w: 200, h: 200 }, "a"),
+      frame("shown", { x: 900, y: 100, w: 200, h: 200 }, "b"),
+    ]);
+    show(book, 0);
+    expect(screen.queryByRole("img", { name: /a\.jpg/ })).toBeNull();
+    expect(screen.getByRole("img", { name: /b\.jpg/ })).toBeInTheDocument();
   });
 
   it("has no serious accessibility findings", async () => {

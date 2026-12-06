@@ -1,13 +1,17 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Measure } from "../book/textLayout";
+import { loadBookFonts } from "./fonts";
 
 const measure: Measure = (text) => text.length * 7;
 
 vi.mock("./fonts", () => ({ loadBookFonts: vi.fn(() => Promise.resolve()) }));
 vi.mock("./measure", () => ({ canvasMeasure: vi.fn(() => measure) }));
 
-afterEach(() => {
+afterEach(async () => {
+  (await import("./bookFonts")).resetBookFonts();
+  vi.mocked(loadBookFonts).mockImplementation(() => Promise.resolve());
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   delete (document as { fonts?: unknown }).fonts;
 });
@@ -36,5 +40,45 @@ describe("useBookMeasure", () => {
     }
     render(<Probe />);
     expect(screen.getByText("given")).toBeInTheDocument();
+  });
+
+  function canLoad() {
+    vi.stubGlobal("FontFace", class {});
+    Object.defineProperty(document, "fonts", { value: { add: () => {} }, configurable: true });
+  }
+
+  it("says lastingly that the fonts failed, and loads them again on Try again", async () => {
+    canLoad();
+    vi.mocked(loadBookFonts).mockImplementationOnce(() => Promise.reject(new Error("gone")));
+    const { useBookFonts } = await import("./bookFonts");
+    function Probe() {
+      const { measure, failed, retry } = useBookFonts();
+      return (
+        <span>
+          {failed ? "failed" : measure === null ? "waiting" : "ready"}
+          <button onClick={retry}>again</button>
+        </span>
+      );
+    }
+    render(<Probe />);
+    expect(await screen.findByText("failed")).toBeInTheDocument();
+    await act(async () => screen.getByRole("button", { name: "again" }).click());
+    expect(await screen.findByText("ready")).toBeInTheDocument();
+  });
+
+  it("gives up on fonts that never load, rather than hiding text for good", async () => {
+    canLoad();
+    vi.useFakeTimers();
+    vi.mocked(loadBookFonts).mockImplementationOnce(() => new Promise(() => {}));
+    const { useBookFonts, FONT_TIMEOUT_MS } = await import("./bookFonts");
+    function Probe() {
+      const { failed } = useBookFonts();
+      return <span>{failed ? "failed" : "waiting"}</span>;
+    }
+    render(<Probe />);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(FONT_TIMEOUT_MS + 10);
+    });
+    expect(screen.getByText("failed")).toBeInTheDocument();
   });
 });

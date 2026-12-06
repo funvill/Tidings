@@ -77,9 +77,16 @@
   white-space: pre;
 }
 
-/* An empty or missing frame: a filled box with an icon and a word. */
-.td-frame--empty,
-.td-frame--missing {
+/* The hit box keeps its badge inside it, however small the frame. */
+.td-frame {
+  overflow: hidden;
+}
+
+/* An empty or missing frame: a filled box with an icon and a word, over the
+   photo part only, so a caption below it shows as it prints. */
+.td-frame__fill,
+.td-frame-photo--failed {
+  position: absolute;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -99,6 +106,10 @@
   font: var(--text-xs);
   text-align: center;
   pointer-events: none;
+}
+
+.td-frame-photo--failed {
+  border-style: dashed;
 }
 
 .td-frame--missing .td-frame__mark {
