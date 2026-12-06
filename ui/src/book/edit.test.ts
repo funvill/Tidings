@@ -1,0 +1,439 @@
+import { produce } from 'immer';
+import { describe, expect, it } from 'vitest';
+import {
+  addFrame, addSpread, addTextBox, clearFrame, coverCrop, deleteItems, deleteSpread, duplicateSpread,
+  insertPhoto, keepOnSpread, moveItems, moveSpread, panZoomCrop, placePhoto, removePhotoEverywhere,
+  resizeItem, setCaption, setCrop, setFrameBorder, setLocked, setPagePaper, setText, setTextStyle,
+  swapPhotos, tidyPage,
+} from './edit';
+import { BUILT_IN_LAYOUTS } from './layouts';
+import { newBook, type Book } from './model';
+
+const photo = (id: string, width = 4000, height = 3000) => ({ id, width, height });
+const R = (x: number, y: number, w = 100, h = 100) => ({ x, y, w, h });
+
+/** A 12-spread book (22 pages). */
+function bookOf12(): Book {
+  const b = newBook('t', 'premium-matte');
+  addSpread(b, 5);
+  for (const s of b.spreads) s.editedByHand = false;
+  return b;
+}
+
+function spreadId(b: Book, i = 3): string {
+  return b.spreads[i]?.id ?? '';
+}
+
+/** Four frames on the left page of spread 3, with photos a b c d. */
+function fourUp(b: Book, ids = ['a', 'b', 'c', 'd']): string[] {
+  const out = ids.map((id, i) => addFrame(b, spreadId(b), R(40 + 200 * i, 100), id === '' ? null : photo(id)));
+  b.spreads[3]!.editedByHand = false;
+  return out;
+}
+
+const frameOf = (b: Book, id: string) => {
+  for (const s of [...b.spreads, b.cover]) for (const f of s.frames) if (f.id === id) return f;
+  throw new Error('no frame');
+};
+
+describe('coverCrop and setCrop', () => {
+  it('covers a square frame from a 4:3 photo, centred', () => {
+    expect(coverCrop(4000, 3000, 100, 100)).toEqual({ x: 0.125, y: 0, w: 0.75, h: 1 });
+  });
+
+  it('clamps a crop wider than the photo and keeps the frame aspect', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    setCrop(b, f!, { x: -0.2, y: 0, w: 1.4, h: 1 }, 4 / 3);
+    const c = frameOf(b, f!).crop!;
+    expect(c.x).toBeGreaterThanOrEqual(0);
+    expect(c.y).toBeGreaterThanOrEqual(0);
+    expect(c.x + c.w).toBeLessThanOrEqual(1 + 1e-9);
+    expect(c.y + c.h).toBeLessThanOrEqual(1 + 1e-9);
+    expect((c.w * 4) / (c.h * 3)).toBeCloseTo(1, 6);
+  });
+
+  it('keeps a crop inside the photo when it is panned out', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    setCrop(b, f!, { x: 0.9, y: 0.5, w: 0.5, h: 0.5 }, 1);
+    const c = frameOf(b, f!).crop!;
+    expect(c.x + c.w).toBeLessThanOrEqual(1 + 1e-9);
+    expect(c.y + c.h).toBeLessThanOrEqual(1 + 1e-9);
+  });
+});
+
+describe('panZoomCrop', () => {
+  const full = { x: 0, y: 0, w: 1, h: 1 };
+  it('cannot zoom out past the cover fit', () => {
+    expect(panZoomCrop(full, 1, 1, { dx: 0, dy: 0 }, 0.5)).toEqual(full);
+  });
+  it('zooms in about the centre', () => {
+    const c = panZoomCrop(full, 1, 1, { dx: 0, dy: 0 }, 2);
+    expect(c.w).toBeCloseTo(0.5, 9);
+    expect(c.x).toBeCloseTo(0.25, 9);
+  });
+  it('pans and stays inside', () => {
+    const c = panZoomCrop({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 }, 1, 1, { dx: 5, dy: -5 }, 1);
+    expect(c).toEqual({ x: 0.5, y: 0, w: 0.5, h: 0.5 });
+  });
+});
+
+describe('placing and moving photos', () => {
+  it('placePhoto fills a frame with a cover crop and marks the spread', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b, ['']);
+    placePhoto(b, f!, photo('z'));
+    expect(frameOf(b, f!).photoId).toBe('z');
+    expect(frameOf(b, f!).crop).toEqual(coverCrop(4000, 3000, 100, 100));
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  it('swapPhotos exchanges photos and captions and resets crops', () => {
+    const b = bookOf12();
+    const ids = fourUp(b);
+    const a = ids[0];
+    const c = ids[2];
+    setCaption(b, a!, 'cap a');
+    setCaption(b, c!, 'cap c');
+    setCrop(b, a!, { x: 0, y: 0, w: 0.5, h: 0.5 * (4 / 3) }, 4 / 3);
+    b.spreads[3]!.editedByHand = false;
+    swapPhotos(b, a!, c!);
+    expect(frameOf(b, a!)).toMatchObject({ photoId: 'c', caption: 'cap c', crop: null });
+    expect(frameOf(b, c!)).toMatchObject({ photoId: 'a', caption: 'cap a', crop: null });
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  it('swapPhotos works between two spreads and marks both', () => {
+    const b = bookOf12();
+    const f1 = addFrame(b, spreadId(b, 2), R(10, 10), photo('p'));
+    const f2 = addFrame(b, spreadId(b, 4), R(10, 10), photo('q'));
+    for (const s of b.spreads) s.editedByHand = false;
+    swapPhotos(b, f1, f2);
+    expect(b.spreads[2]!.editedByHand && b.spreads[4]!.editedByHand).toBe(true);
+    expect(frameOf(b, f1).photoId).toBe('q');
+  });
+
+  it('insertPhoto into a full page shifts photos and pushes the last out', () => {
+    const b = bookOf12();
+    const ids = fourUp(b);
+    const r = insertPhoto(b, spreadId(b), 'left', 1, photo('n'));
+    expect(r).toEqual({ pushedOut: 'd' });
+    expect(ids.map((i) => frameOf(b, i).photoId)).toEqual(['a', 'n', 'b', 'c']);
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  it('insertPhoto stops at an empty frame, so nothing falls out', () => {
+    const b = bookOf12();
+    const ids = fourUp(b, ['a', 'b', '', 'd']);
+    const r = insertPhoto(b, spreadId(b), 'left', 0, photo('n'));
+    expect(r).toEqual({ pushedOut: null });
+    expect(ids.map((i) => frameOf(b, i).photoId)).toEqual(['n', 'a', 'b', 'd']);
+  });
+
+  it('insertPhoto carries captions with the photos it shifts', () => {
+    const b = bookOf12();
+    const ids = fourUp(b);
+    setCaption(b, ids[0]!, 'first');
+    insertPhoto(b, spreadId(b), 'left', 0, photo('n'));
+    expect(frameOf(b, ids[0]!).caption).toBe('');
+    expect(frameOf(b, ids[1]!)).toMatchObject({ photoId: 'a', caption: 'first' });
+  });
+
+  it('insertPhoto into a page with no frames pushes the photo itself out', () => {
+    const b = bookOf12();
+    expect(insertPhoto(b, spreadId(b), 'right', 0, photo('n'))).toEqual({ pushedOut: 'n' });
+  });
+
+  it('treats a removed photo as an empty frame', () => {
+    const b = bookOf12();
+    const ids = fourUp(b);
+    b.removed.push('b');
+    const r = insertPhoto(b, spreadId(b), 'left', 0, photo('n'));
+    expect(r).toEqual({ pushedOut: null });
+    expect(ids.map((i) => frameOf(b, i).photoId)).toEqual(['n', 'a', 'c', 'd']);
+  });
+
+  it('clearFrame empties the frame but keeps it', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    clearFrame(b, f!);
+    expect(frameOf(b, f!)).toMatchObject({ photoId: null, crop: null });
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  it('removePhotoEverywhere empties every frame holding it, cover included', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b, ['a', 'b', 'c', 'd']);
+    const g = addFrame(b, spreadId(b, 5), R(10, 10), photo('a'));
+    const h = addFrame(b, b.cover.id, R(10, 10), photo('a'));
+    for (const s of [...b.spreads, b.cover]) s.editedByHand = false;
+    removePhotoEverywhere(b, 'a');
+    for (const id of [f!, g, h]) expect(frameOf(b, id).photoId).toBeNull();
+    expect(b.spreads[3]!.editedByHand && b.spreads[5]!.editedByHand && b.cover.editedByHand).toBe(true);
+    expect(b.spreads[4]!.editedByHand).toBe(false);
+  });
+});
+
+describe('adding, moving, resizing, deleting', () => {
+  it('addFrame and addTextBox return ids and mark the spread', () => {
+    const b = bookOf12();
+    const f = addFrame(b, spreadId(b), R(50, 50), null);
+    const t = addTextBox(b, spreadId(b), R(50, 300, 200, 40));
+    expect(frameOf(b, f).photoId).toBeNull();
+    expect(b.spreads[3]!.texts[0]).toMatchObject({ id: t, role: 'free', text: '' });
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  it('addFrame keeps a rect dragged off the spread on it', () => {
+    const b = bookOf12();
+    const f = addFrame(b, spreadId(b), R(5000, 5000), null);
+    const r = frameOf(b, f).rect;
+    expect(r.x).toBeLessThanOrEqual(1701 - 18);
+    expect(r.y).toBeLessThanOrEqual(855 - 18);
+  });
+
+  it('moveItems moves frames and text together', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    const t = addTextBox(b, spreadId(b), R(50, 300));
+    moveItems(b, [f!, t], 10, -20);
+    expect(frameOf(b, f!).rect).toMatchObject({ x: 50, y: 80 });
+    expect(b.spreads[3]!.texts[0]!.rect).toMatchObject({ x: 60, y: 280 });
+  });
+
+  it('moveItems keeps at least 18 pt on the spread and the group together', () => {
+    const b = bookOf12();
+    const f1 = addFrame(b, spreadId(b), R(100, 100), null);
+    const f2 = addFrame(b, spreadId(b), R(300, 100), null);
+    moveItems(b, [f1, f2], 99999, 0);
+    const a = frameOf(b, f1).rect;
+    const c = frameOf(b, f2).rect;
+    expect(c.x - a.x).toBe(200);
+    expect(c.x).toBeLessThanOrEqual(1701 - 18);
+  });
+
+  it('resizeItem never goes below 18 x 18', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    resizeItem(b, f!, 'se', -500, -500);
+    expect(frameOf(b, f!).rect).toMatchObject({ w: 18, h: 18, x: 40, y: 100 });
+    resizeItem(b, f!, 'nw', 500, 500);
+    const r = frameOf(b, f!).rect;
+    expect(r.w).toBe(18);
+    expect(r.h).toBe(18);
+  });
+
+  it('the w handle moves x and w together', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    resizeItem(b, f!, 'w', -30, 0);
+    expect(frameOf(b, f!).rect).toEqual({ x: 10, y: 100, w: 130, h: 100 });
+    resizeItem(b, f!, 'w', 400, 0);
+    expect(frameOf(b, f!).rect).toEqual({ x: 122, y: 100, w: 18, h: 100 });
+  });
+
+  it('the n handle moves y and h; e and s change only w and h', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    resizeItem(b, f!, 'n', 0, 20);
+    expect(frameOf(b, f!).rect).toEqual({ x: 40, y: 120, w: 100, h: 80 });
+    resizeItem(b, f!, 'e', 10, 0);
+    resizeItem(b, f!, 's', 0, 10);
+    expect(frameOf(b, f!).rect).toEqual({ x: 40, y: 120, w: 110, h: 90 });
+  });
+
+  it('resizeItem refits the crop to cover and keeps the zoom', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    placePhoto(b, f!, photo('a'));
+    resizeItem(b, f!, 'e', 100, 0); // 200 x 100, a 2:1 frame on a 4:3 photo
+    const c = frameOf(b, f!).crop!;
+    expect(c.w).toBeCloseTo(1, 6);
+    expect((c.w * 4000) / (c.h * 3000)).toBeCloseTo(2, 6);
+    expect(c.y + c.h).toBeLessThanOrEqual(1 + 1e-9);
+  });
+
+  it('resizeItem works on text boxes', () => {
+    const b = bookOf12();
+    const t = addTextBox(b, spreadId(b), R(50, 300, 200, 40));
+    resizeItem(b, t, 'e', 50, 0);
+    expect(b.spreads[3]!.texts[0]!.rect.w).toBe(250);
+  });
+
+  it('deleteItems removes frames and text', () => {
+    const b = bookOf12();
+    const [f, g] = fourUp(b);
+    const t = addTextBox(b, spreadId(b), R(50, 300));
+    deleteItems(b, [f!, t]);
+    expect(b.spreads[3]!.frames.map((x) => x.id)).not.toContain(f);
+    expect(b.spreads[3]!.frames.map((x) => x.id)).toContain(g);
+    expect(b.spreads[3]!.texts).toHaveLength(0);
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+});
+
+describe('keepOnSpread', () => {
+  const bounds = { x: -9, y: -9, w: 1710, h: 864 };
+  it('pulls a rect dragged far off back so 18 pt overlaps', () => {
+    const r = keepOnSpread({ x: 5000, y: -4000, w: 100, h: 100 }, bounds);
+    expect(r.x).toBe(1701 - 18);
+    expect(r.y).toBe(-9 + 18 - 100);
+    expect(r.w).toBe(100);
+  });
+  it('pulls a rect off the far left back', () => {
+    expect(keepOnSpread({ x: -900, y: 0, w: 100, h: 100 }, bounds).x).toBe(-9 + 18 - 100);
+  });
+  it('gives a rect of nothing the 18 pt minimum', () => {
+    const r = keepOnSpread({ x: 10, y: 10, w: 0, h: -5 }, bounds);
+    expect(r).toMatchObject({ w: 18, h: 18 });
+  });
+  it('leaves a good rect alone', () => {
+    const r = R(10, 10);
+    expect(keepOnSpread(r, bounds)).toEqual(r);
+  });
+});
+
+describe('text, paper, border, lock', () => {
+  it('sets caption, text, style, paper and border', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    const t = addTextBox(b, spreadId(b), R(50, 300));
+    b.spreads[3]!.editedByHand = false;
+    setCaption(b, f!, 'hi');
+    setText(b, t, 'words');
+    setTextStyle(b, t, { bold: true, size: 20 });
+    setPagePaper(b, spreadId(b), 'right', { kind: 'black' });
+    setFrameBorder(b, f!, false);
+    const s = b.spreads[3]!;
+    expect(frameOf(b, f!)).toMatchObject({ caption: 'hi', border: false });
+    expect(s.texts[0]).toMatchObject({ text: 'words', style: { bold: true, size: 20, family: 'Inter' } });
+    expect(s.paper).toEqual({ left: null, right: { kind: 'black' } });
+  });
+
+  it.each([
+    ['setCaption', (b: Book, f: string) => setCaption(b, f, 'x')],
+    ['setText', (b: Book) => setText(b, addTextBox(b, spreadId(b), R(1, 1)), 'x')],
+    ['setPagePaper', (b: Book) => setPagePaper(b, spreadId(b), 'left', null)],
+    ['setFrameBorder', (b: Book, f: string) => setFrameBorder(b, f, null)],
+    ['clearFrame', (b: Book, f: string) => clearFrame(b, f)],
+    ['setCrop', (b: Book, f: string) => setCrop(b, f, { x: 0, y: 0, w: 1, h: 1 }, 1.5)],
+    ['moveItems', (b: Book, f: string) => moveItems(b, [f], 1, 1)],
+    ['resizeItem', (b: Book, f: string) => resizeItem(b, f, 'e', 1, 0)],
+  ])('%s sets editedByHand', (_n, run) => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    run(b, f!);
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  it('setLocked does not set editedByHand', () => {
+    const b = bookOf12();
+    setLocked(b, spreadId(b), true);
+    expect(b.spreads[3]!.locked).toBe(true);
+    expect(b.spreads[3]!.editedByHand).toBe(false);
+  });
+
+  it('works on an immer draft', () => {
+    const b = bookOf12();
+    const next = produce(b, (d) => {
+      addFrame(d, spreadId(d), R(10, 10), photo('x'));
+    });
+    expect(next.spreads[3]!.frames).toHaveLength(1);
+    expect(b.spreads[3]!.frames).toHaveLength(0);
+  });
+});
+
+describe('spreads', () => {
+  it('addSpread inserts after an index, in a fresh spread marked as edited', () => {
+    const b = bookOf12();
+    const before = b.spreads.length;
+    const id = addSpread(b, 2);
+    expect(b.spreads).toHaveLength(before + 1);
+    expect(b.spreads[3]!.id).toBe(id);
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  it('addSpread refuses to pass the paper maximum', () => {
+    const b = newBook('t', 'premium-matte');
+    while (b.spreads.length < 121) addSpread(b, 1);
+    expect(() => addSpread(b, 1)).toThrow();
+  });
+
+  it('duplicateSpread copies with new ids', () => {
+    const b = bookOf12();
+    const ids = fourUp(b);
+    setText(b, addTextBox(b, spreadId(b), R(1, 1)), 'keep');
+    const id = duplicateSpread(b, 3);
+    const copy = b.spreads[4]!;
+    expect(copy.id).toBe(id);
+    expect(copy.frames.map((f) => f.photoId)).toEqual(['a', 'b', 'c', 'd']);
+    expect(copy.frames.some((f) => ids.includes(f.id))).toBe(false);
+    expect(copy.texts[0]!.text).toBe('keep');
+    expect(copy.texts[0]!.id).not.toBe(b.spreads[3]!.texts[0]!.id);
+    expect(copy.editedByHand).toBe(true);
+  });
+
+  it('deleteSpread on a 20-page book throws', () => {
+    const b = newBook('t', 'premium-matte');
+    expect(() => deleteSpread(b, 3)).toThrow();
+    expect(b.spreads).toHaveLength(11);
+  });
+
+  it('deleteSpread returns the photos it freed, not ones still placed elsewhere', () => {
+    const b = bookOf12();
+    fourUp(b);
+    addFrame(b, spreadId(b, 6), R(10, 10), photo('a'));
+    const r = deleteSpread(b, 3);
+    expect(r.freed.sort()).toEqual(['b', 'c', 'd']);
+    expect(b.spreads).toHaveLength(11);
+  });
+
+  it('cannot delete the first or last spread', () => {
+    const b = bookOf12();
+    expect(() => deleteSpread(b, 0)).toThrow();
+    expect(() => deleteSpread(b, b.spreads.length - 1)).toThrow();
+  });
+
+  it('moveSpread reorders and refuses the ends', () => {
+    const b = bookOf12();
+    const id = b.spreads[2]!.id;
+    moveSpread(b, 2, 5);
+    expect(b.spreads[5]!.id).toBe(id);
+    expect(b.spreads[5]!.editedByHand).toBe(true);
+    expect(() => moveSpread(b, 0, 3)).toThrow();
+    expect(() => moveSpread(b, 3, 0)).toThrow();
+    expect(() => moveSpread(b, 3, b.spreads.length - 1)).toThrow();
+    expect(() => moveSpread(b, b.spreads.length - 1, 3)).toThrow();
+  });
+});
+
+describe('tidyPage', () => {
+  it('picks the layout with as many frames as there are photos', () => {
+    const b = bookOf12();
+    for (let i = 0; i < 6; i++) {
+      addFrame(b, spreadId(b), R(40 + 100 * (i % 3), 40 + 200 * Math.floor(i / 3)), i < 3 ? photo(`p${i}`) : null);
+    }
+    b.spreads[3]!.editedByHand = false;
+    tidyPage(b, spreadId(b), 'left', BUILT_IN_LAYOUTS);
+    const s = b.spreads[3]!;
+    expect(s.layoutId).toBe(BUILT_IN_LAYOUTS.find((d) => d.scope === 'page' && d.frames.length === 3)!.id);
+    expect(s.layoutId).toBe('three');
+    expect(s.frames).toHaveLength(3);
+    expect(s.frames.map((f) => f.photoId)).toEqual(['p0', 'p1', 'p2']);
+    expect(s.editedByHand).toBe(true);
+  });
+
+  it('drops removed photos and does nothing for an empty page', () => {
+    const b = bookOf12();
+    addFrame(b, spreadId(b), R(40, 40), photo('x'));
+    addFrame(b, spreadId(b), R(240, 40), photo('y'));
+    addFrame(b, spreadId(b), R(440, 40), photo('z'));
+    b.removed.push('y');
+    tidyPage(b, spreadId(b), 'left', BUILT_IN_LAYOUTS);
+    expect(b.spreads[3]!.frames.map((f) => f.photoId)).toEqual(['x', 'z']);
+    const e = bookOf12();
+    tidyPage(e, spreadId(e), 'right', BUILT_IN_LAYOUTS);
+    expect(e.spreads[3]!.layoutId).toBeNull();
+  });
+});
