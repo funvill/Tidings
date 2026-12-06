@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { applyLayout, BUILT_IN_LAYOUTS, layoutBox, layoutFromPage, layoutsFor, shuffleLayout, type LayoutDef } from './layouts';
-import { newBook, type Frame, type Spread } from './model';
+import { newBook, type BookSettings, type Frame, type Spread } from './model';
 
 const settings = newBook('t', 'premium-matte').settings;
+function withSettings(captionSize: number, margin: number): BookSettings {
+  const copy = structuredClone(settings);
+  copy.captionStyle.size = captionSize;
+  copy.margin = margin;
+  return copy;
+}
 const def = (id: string): LayoutDef => {
   const found = BUILT_IN_LAYOUTS.find((d) => d.id === id);
   if (!found) throw new Error(`no layout ${id}`);
@@ -86,6 +92,8 @@ describe('the built-in layouts', () => {
       for (let i = 0; i < frames.length; i++) {
         for (let j = i + 1; j < frames.length; j++) expect(intersects(at(frames, i), at(frames, j)), `${d.id} ${i} ${j}`).toBe(false);
       }
+      // With a footer strip the frames stop above it, so its nominal rect is not compared.
+      if (d.footerLines) continue;
       for (const t of d.texts) for (const f of frames) expect(intersects(t.rect, f), `${d.id} text`).toBe(false);
     }
   });
@@ -240,7 +248,12 @@ describe('layoutsFor and shuffleLayout', () => {
 });
 
 describe('layoutFromPage', () => {
-  it('is the inverse of applyLayout for every built-in layout', () => {
+  it.each([
+    ['the default settings', 9, 36],
+    ['a 12 pt caption', 12, 36],
+    ['a 54 pt margin', 9, 54],
+  ])('is the inverse of applyLayout for every built-in layout with %s', (_name, size, margin) => {
+    const settings = withSettings(size, margin);
     for (const d of BUILT_IN_LAYOUTS) {
       const spread = emptySpread();
       const side = d.scope === 'spread' ? 'spread' : 'right';
@@ -263,10 +276,94 @@ describe('layoutFromPage', () => {
     }
   });
 
+  it('refuses to save a spread layout from a single-page spread', () => {
+    const spread = emptySpread();
+    applyLayout(spread, 'spread', def('spread-full'), settings);
+    expect(() => layoutFromPage(spread, 'spread', 'x', settings, 'right')).toThrow(/single|one page/i);
+  });
+
   it('works from the left page too', () => {
     const spread = emptySpread();
     applyLayout(spread, 'left', def('mixed-2x2-text'), settings);
     const back = layoutFromPage(spread, 'left', 'L', settings);
     def('mixed-2x2-text').frames.forEach((f, i) => expect(at(back.frames, i).w).toBeCloseTo(f.w, 6));
+  });
+});
+
+describe('spread-4x4', () => {
+  it.each([36, 54])('keeps every photo %i pt (the margin) from the fold', (margin) => {
+    const s = withSettings(9, margin);
+    const spread = emptySpread();
+    applyLayout(spread, 'spread', def('spread-4x4'), s);
+    expect(spread.frames).toHaveLength(32);
+    for (const f of spread.frames) {
+      expect(Math.abs(f.rect.x - 846)).toBeGreaterThanOrEqual(margin - 1e-9);
+      expect(Math.abs(f.rect.x + f.rect.w - 846)).toBeGreaterThanOrEqual(margin - 1e-9);
+      expect(f.rect.x).toBeGreaterThanOrEqual(margin - 1e-9);
+      expect(f.rect.x + f.rect.w).toBeLessThanOrEqual(1692 - margin + 1e-9);
+    }
+    const left = spread.frames.filter((f) => f.rect.x < 846);
+    expect(left).toHaveLength(16);
+    expect(Math.max(...left.map((f) => f.rect.x + f.rect.w))).toBeCloseTo(846 - margin, 9);
+    expect(Math.min(...spread.frames.filter((f) => f.rect.x >= 846).map((f) => f.rect.x))).toBeCloseTo(846 + margin, 9);
+  });
+});
+
+describe('spread layouts on a single-page spread', () => {
+  it('are not offered', () => {
+    expect(layoutsFor(1, 'spread', BUILT_IN_LAYOUTS, 'right')).toEqual([]);
+    expect(layoutsFor(1, 'spread', BUILT_IN_LAYOUTS, null).map((d) => d.id)).toEqual(['spread-full']);
+    const spread = emptySpread();
+    applyLayout(spread, 'spread', def('spread-full'), settings);
+    expect(shuffleLayout(spread, 'spread', BUILT_IN_LAYOUTS, settings, 'left')).toBeNull();
+  });
+
+  it('cannot be applied', () => {
+    const spread = emptySpread();
+    expect(() => applyLayout(spread, 'spread', def('spread-full'), settings, 'right')).toThrow(/single-page/);
+    expect(spread.frames).toHaveLength(0);
+    expect(spread.layoutId).toBeNull();
+  });
+});
+
+describe('the footer strip', () => {
+  it.each([
+    [9, 36],
+    [12, 36],
+    [9, 54],
+  ])('is one caption line tall: size %i, margin %i', (size, margin) => {
+    const s = withSettings(size, margin);
+    const spread = emptySpread();
+    applyLayout(spread, 'right', def('grid-5x5-text'), s);
+    const strip = size * 1.6;
+    const footer = at(spread.texts, 0);
+    expect(footer.role).toBe('footer');
+    expect(footer.rect.h).toBeCloseTo(strip, 9);
+    expect(footer.rect.x).toBeCloseTo(846 + margin, 9);
+    expect(footer.rect.y + footer.rect.h).toBeCloseTo(846 - margin, 9);
+    const bottom = Math.max(...spread.frames.map((f) => f.rect.y + f.rect.h));
+    expect(bottom).toBeCloseTo(footer.rect.y - s.gap / 2, 9);
+    expect(Math.min(...spread.frames.map((f) => f.rect.y))).toBeCloseTo(margin, 9);
+  });
+});
+
+describe('reading order and borders', () => {
+  it('keeps a nudged frame in its row', () => {
+    const spread = emptySpread();
+    spread.frames = [
+      photoFrame('b', 'p2', 1100, 50.6),
+      photoFrame('a', 'p1', 900, 50),
+      photoFrame('d', 'p4', 1100, 300),
+      photoFrame('c', 'p3', 900, 300.8),
+    ];
+    applyLayout(spread, 'right', def('grid-2x2'), settings);
+    expect(spread.frames.map((f) => f.photoId)).toEqual(['p1', 'p2', 'p3', 'p4']);
+  });
+
+  it('carries the border setting with the photo', () => {
+    const spread = emptySpread();
+    spread.frames = [{ ...photoFrame('a', 'p1', 900, 400), border: false }, { ...photoFrame('b', 'p2', 900, 50), border: true }];
+    applyLayout(spread, 'right', def('grid-2x2'), settings);
+    expect(spread.frames.map((f) => f.border)).toEqual([true, false, null, null]);
   });
 });

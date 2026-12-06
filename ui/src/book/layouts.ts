@@ -29,6 +29,19 @@ export interface LayoutDef {
   captions: boolean;
   texts: LayoutText[];
   builtIn: boolean;
+  /**
+   * Lines of footer at the foot of the box, each as tall as a caption line
+   * (the book's caption size x 1.6). The frames then fill the box above the
+   * strip, and the layout's `footer` text is placed in it; that text's own
+   * rect is only nominal. Absent is none.
+   */
+  footerLines?: number;
+  /**
+   * A spread layout whose frames are fractions of the two pages side by side
+   * (x 0..0.5 is the left page, 0.5..1 the right), each taken of its own page's
+   * box, so the fold gets a margin on each side. Absent is one box across.
+   */
+  pageHalves?: boolean;
 }
 
 type Side = 'left' | 'right' | 'spread';
@@ -37,8 +50,8 @@ const FOLD = BLURB_12.trim;
 const EDGE = 1e-6;
 /** A caption or footer line is this many times the caption size tall. */
 const LINE = 1.6;
-/** The footer strip of the built-in layouts, for the default 9 pt caption on the default 774 pt box. */
-const FOOTER = (9 * LINE) / (BLURB_12.trim - 2 * 36);
+/** Where a footer text sits in a layout with a footer strip. Nominal: the strip's real height comes from the book's caption size. */
+const FOOTER_NOMINAL: FracRect = { x: 0, y: 0.98, w: 1, h: 0.02 };
 
 // ---------------------------------------------------------------- the gallery
 
@@ -60,9 +73,8 @@ function grid(cols: number, rowCount: number, area: FracRect = whole): FracRect[
   return rows(Array<number>(rowCount).fill(cols), area);
 }
 
-/** The area above a footer strip. */
-const aboveFooter: FracRect = { x: 0, y: 0, w: 1, h: 1 - FOOTER };
-const footerText: LayoutText = { rect: { x: 0, y: 1 - FOOTER, w: 1, h: FOOTER }, role: 'footer' };
+const footerText: LayoutText = { rect: FOOTER_NOMINAL, role: 'footer' };
+const withFooter = { texts: [footerText], footerLines: 1 };
 
 function def(id: string, name: string, frames: FracRect[], extra: Partial<LayoutDef> = {}): LayoutDef {
   return { id, name, scope: 'page', bleed: false, frames, captions: false, texts: [], builtIn: true, ...extra };
@@ -78,24 +90,24 @@ export const BUILT_IN_LAYOUTS: LayoutDef[] = [
     'mixed-2x2-text',
     'Mixed 2 × 2 with caption line',
     [
-      { x: 0, y: 0, w: 2 / 3, h: aboveFooter.h / 2 },
-      { x: 2 / 3, y: 0, w: 1 / 3, h: aboveFooter.h / 2 },
-      { x: 0, y: aboveFooter.h / 2, w: 1 / 3, h: aboveFooter.h / 2 },
-      { x: 1 / 3, y: aboveFooter.h / 2, w: 2 / 3, h: aboveFooter.h / 2 },
+      { x: 0, y: 0, w: 2 / 3, h: 0.5 },
+      { x: 2 / 3, y: 0, w: 1 / 3, h: 0.5 },
+      { x: 0, y: 0.5, w: 1 / 3, h: 0.5 },
+      { x: 1 / 3, y: 0.5, w: 2 / 3, h: 0.5 },
     ],
-    { texts: [footerText] },
+    withFooter,
   ),
   def('five', 'Five photos', rows([2, 3])),
   def('grid-2x3', '2 × 3 grid', grid(2, 3)),
-  def('grid-3x2-text', '3 × 2 grid with caption line', grid(3, 2, aboveFooter), { texts: [footerText] }),
+  def('grid-3x2-text', '3 × 2 grid with caption line', grid(3, 2), withFooter),
   def('seven', 'Seven photos', rows([3, 4])),
   def('eight', 'Eight photos', grid(2, 4)),
-  def('grid-5x5-text', '5 × 5 grid with caption line', grid(5, 5, aboveFooter), { texts: [footerText] }),
-  def('captions-5x4', '5 × 4 grid with a caption under each photo', grid(5, 4, aboveFooter), {
+  def('grid-5x5-text', '5 × 5 grid with caption line', grid(5, 5), withFooter),
+  def('captions-5x4', '5 × 4 grid with a caption under each photo', grid(5, 4), {
     captions: true,
-    texts: [footerText],
+    ...withFooter,
   }),
-  def('grid-9x9-text', '9 × 9 grid with caption line', grid(9, 9, aboveFooter), { texts: [footerText] }),
+  def('grid-9x9-text', '9 × 9 grid with caption line', grid(9, 9), withFooter),
   def('text-two-columns', 'Heading and two text columns', [], {
     texts: [
       { rect: { x: 0, y: 0, w: 1, h: 0.1 }, role: 'heading' },
@@ -104,7 +116,7 @@ export const BUILT_IN_LAYOUTS: LayoutDef[] = [
     ],
   }),
   def('spread-full', 'Full spread', [whole], { scope: 'spread', bleed: true }),
-  def('spread-4x4', '4 × 4 grid on each page', grid(8, 4), { scope: 'spread' }),
+  def('spread-4x4', '4 × 4 grid on each page', grid(8, 4), { scope: 'spread', pageHalves: true }),
   def(
     'spread-full-with-four',
     'Full spread with four on the left',
@@ -151,7 +163,8 @@ function textOnSide(rect: Rect, side: Side): boolean {
 // ------------------------------------------------------------------ applying
 
 /** The frame a fractional cell becomes: the book's gap is split between neighbours, and a caption keeps its room. */
-function frameRect(f: FracRect, box: Rect, gap: number, captionSpace: number): Rect {
+function frameRect(cell: FracRect, box: Rect, gap: number, captionSpace: number, scale: number): Rect {
+  const f = { ...cell, y: cell.y * scale, h: cell.h * scale };
   const half = gap / 2;
   const left = f.x > EDGE ? half : 0;
   const top = f.y > EDGE ? half : 0;
@@ -169,8 +182,8 @@ function fracRect(r: Rect, box: Rect): FracRect {
   return { x: (r.x - box.x) / box.w, y: (r.y - box.y) / box.h, w: r.w / box.w, h: r.h / box.h };
 }
 
-/** The inverse of frameRect. An edge off the box's edge was shrunk by half the gap. */
-function cellOf(frame: Frame, box: Rect, gap: number): FracRect {
+/** The inverse of frameRect, in the cell's own box. An edge off the box's edge was shrunk by half the gap. */
+function cellOf(frame: Frame, box: Rect, gap: number, scale: number): FracRect {
   const half = gap / 2;
   const r = { ...frame.rect, h: frame.rect.h + (frame.captionSpace ?? 0) };
   const onEdge = (a: number, b: number) => Math.abs(a - b) < 1e-4;
@@ -178,11 +191,48 @@ function cellOf(frame: Frame, box: Rect, gap: number): FracRect {
   const top = onEdge(r.y, box.y) ? 0 : half;
   const right = onEdge(r.x + r.w, box.x + box.w) ? 0 : half;
   const bottom = onEdge(r.y + r.h, box.y + box.h) ? 0 : half;
-  return fracRect({ x: r.x - left, y: r.y - top, w: r.w + left + right, h: r.h + top + bottom }, box);
+  const f = fracRect({ x: r.x - left, y: r.y - top, w: r.w + left + right, h: r.h + top + bottom }, box);
+  return { x: f.x, y: f.y / scale, w: f.w, h: f.h / scale };
 }
 
-function readingOrder(a: Frame, b: Frame): number {
-  return a.rect.y - b.rect.y || a.rect.x - b.rect.x;
+/** The box a cell is taken of, and the cell in that box's own fractions. */
+function placeCell(cell: FracRect, layout: LayoutDef, box: Rect, settings: BookSettings): { box: Rect; cell: FracRect } {
+  if (!layout.pageHalves) return { box, cell };
+  const rightHalf = cell.x + cell.w / 2 >= 0.5;
+  const offset = rightHalf ? 0.5 : 0;
+  return {
+    box: layoutBox(rightHalf ? 'right' : 'left', layout, settings, null),
+    cell: { x: (cell.x - offset) * 2, y: cell.y, w: cell.w * 2, h: cell.h },
+  };
+}
+
+/** The strip at the foot of a box for the layout's footer lines, in points. */
+function footerHeight(layout: Pick<LayoutDef, 'footerLines'>, settings: BookSettings): number {
+  return (layout.footerLines ?? 0) * settings.captionStyle.size * LINE;
+}
+
+/** What the frames' fractions are squeezed to, to leave the footer strip. */
+function footerScale(layout: Pick<LayoutDef, 'footerLines'>, box: Rect, settings: BookSettings): number {
+  return 1 - footerHeight(layout, settings) / box.h;
+}
+
+/** Frames in reading order: rows top to bottom (frames within 1 pt of a row's first share it), then left to right. */
+function inReadingOrder(frames: Frame[]): Frame[] {
+  const byY = [...frames].sort((a, b) => a.rect.y - b.rect.y);
+  const out: Frame[] = [];
+  let row: Frame[] = [];
+  let rowY = 0;
+  const flush = () => out.push(...row.sort((a, b) => a.rect.x - b.rect.x));
+  for (const f of byY) {
+    if (row.length > 0 && f.rect.y - rowY > 1) {
+      flush();
+      row = [];
+    }
+    if (row.length === 0) rowY = f.rect.y;
+    row.push(f);
+  }
+  flush();
+  return out;
 }
 
 function textStyleFor(role: LayoutText['role'], settings: BookSettings): TextBox['style'] {
@@ -206,25 +256,32 @@ export function applyLayout(
   settings: BookSettings,
   onlyPage: 'left' | 'right' | null = null,
 ): { unplaced: string[] } {
+  if (layout.scope === 'spread' && onlyPage !== null) {
+    throw new Error(`The layout "${layout.name}" spans a spread and cannot be applied to a single-page spread`);
+  }
   const target: Side = layout.scope === 'spread' ? 'spread' : side;
   const box = layoutBox(target, layout, settings, onlyPage);
 
   const leaving = spread.frames.filter((f) => onSide(f.rect, target));
-  const photos = leaving
-    .filter((f) => f.photoId !== null)
-    .sort(readingOrder)
-    .map((f) => ({ photoId: f.photoId as string, caption: f.caption }));
+  const photos = inReadingOrder(leaving.filter((f) => f.photoId !== null)).map((f) => ({
+    photoId: f.photoId as string,
+    caption: f.caption,
+    border: f.border,
+  }));
   const captionSpace = layout.captions ? settings.captionStyle.size * LINE : 0;
 
-  const frames: Frame[] = layout.frames.map((cell, i) => ({
-    id: crypto.randomUUID(),
-    rect: frameRect(cell, box, settings.gap, captionSpace),
-    photoId: photos[i]?.photoId ?? null,
-    crop: null,
-    caption: photos[i]?.caption ?? '',
-    border: null,
-    captionSpace,
-  }));
+  const frames: Frame[] = layout.frames.map((fraction, i) => {
+    const placed = placeCell(fraction, layout, box, settings);
+    return {
+      id: crypto.randomUUID(),
+      rect: frameRect(placed.cell, placed.box, settings.gap, captionSpace, footerScale(layout, placed.box, settings)),
+      photoId: photos[i]?.photoId ?? null,
+      crop: null,
+      caption: photos[i]?.caption ?? '',
+      border: photos[i]?.border ?? null,
+      captionSpace,
+    };
+  });
   const unplaced = photos.slice(layout.frames.length).map((p) => p.photoId);
 
   const oldTexts = spread.texts.filter((t) => t.role !== 'free' && textOnSide(t.rect, target));
@@ -233,14 +290,18 @@ export function applyLayout(
     const nth = used.get(place.role) ?? 0;
     used.set(place.role, nth + 1);
     const before = oldTexts.filter((t) => t.role === place.role)[nth];
+    const strip = place.role === 'footer' && nth === 0 && layout.footerLines !== undefined;
+    const rect = strip
+      ? { x: box.x, y: box.y + box.h - footerHeight(layout, settings), w: box.w, h: footerHeight(layout, settings) }
+      : {
+          x: box.x + place.rect.x * box.w,
+          y: box.y + place.rect.y * box.h,
+          w: place.rect.w * box.w,
+          h: place.rect.h * box.h,
+        };
     return {
       id: crypto.randomUUID(),
-      rect: {
-        x: box.x + place.rect.x * box.w,
-        y: box.y + place.rect.y * box.h,
-        w: place.rect.w * box.w,
-        h: place.rect.h * box.h,
-      },
+      rect,
       text: before?.text ?? '',
       style: textStyleFor(place.role, settings),
       role: place.role,
@@ -258,7 +319,13 @@ export function applyLayout(
 // ------------------------------------------------------------------ choosing
 
 /** The layouts with exactly `count` frames, in the order given. */
-export function layoutsFor(count: number, scope: 'page' | 'spread', all: LayoutDef[]): LayoutDef[] {
+export function layoutsFor(
+  count: number,
+  scope: 'page' | 'spread',
+  all: LayoutDef[],
+  onlyPage: 'left' | 'right' | null = null,
+): LayoutDef[] {
+  if (scope === 'spread' && onlyPage !== null) return [];
   return all.filter((d) => d.scope === scope && d.frames.length === count);
 }
 
@@ -266,10 +333,17 @@ export function layoutsFor(count: number, scope: 'page' | 'spread', all: LayoutD
  * The next layout with the same number of frames as the side has now,
  * cycling; null when there is no other. It does not change the spread.
  */
-export function shuffleLayout(spread: Spread, side: Side, all: LayoutDef[], settings: BookSettings): LayoutDef | null {
+export function shuffleLayout(
+  spread: Spread,
+  side: Side,
+  all: LayoutDef[],
+  settings: BookSettings,
+  onlyPage: 'left' | 'right' | null = null,
+): LayoutDef | null {
   void settings;
+  if (side === 'spread' && onlyPage !== null) return null;
   const count = spread.frames.filter((f) => onSide(f.rect, side)).length;
-  const candidates = layoutsFor(count, side === 'spread' ? 'spread' : 'page', all);
+  const candidates = layoutsFor(count, side === 'spread' ? 'spread' : 'page', all, onlyPage);
   const at = candidates.findIndex((d) => d.id === spread.layoutId);
   const next = candidates[(at + 1) % candidates.length];
   if (next === undefined || next.id === spread.layoutId) return null;
@@ -286,6 +360,9 @@ export function layoutFromPage(
   settings: BookSettings,
   onlyPage: 'left' | 'right' | null = null,
 ): LayoutDef {
+  if (side === 'spread' && onlyPage !== null) {
+    throw new Error('A layout cannot be saved from the single page of a first or last spread as a spread layout');
+  }
   const frames = spread.frames.filter((f) => onSide(f.rect, side));
   const texts = spread.texts.filter((t) => t.role !== 'free' && textOnSide(t.rect, side));
   const bleed = frames.some(
@@ -302,10 +379,39 @@ export function layoutFromPage(
     texts: [],
     builtIn: false,
   };
-  const box = layoutBox(side, draft, settings, onlyPage);
-  draft.frames = frames.map((f) => cellOf(f, box, settings.gap));
-  draft.texts = texts.flatMap((t) =>
-    t.role === 'free' ? [] : [{ rect: fracRect(t.rect, box), role: t.role }],
-  );
+  const whole = layoutBox(side, draft, settings, null);
+  // Two grids that never cross the fold are each taken of their own page.
+  const entirelyOnAPage = (f: Frame) => f.rect.x + f.rect.w <= FOLD + EDGE || f.rect.x >= FOLD - EDGE;
+  const halves =
+    side === 'spread' &&
+    frames.length > 0 &&
+    frames.every(entirelyOnAPage) &&
+    frames.some((f) => f.rect.x < FOLD) &&
+    frames.some((f) => f.rect.x >= FOLD);
+  if (halves) draft.pageHalves = true;
+
+  // A footer text that fills the foot of the box is a strip the frames stop above.
+  const strip = footerHeight({ footerLines: 1 }, settings);
+  const footer = texts.find((t) => t.role === 'footer');
+  const hasStrip =
+    !halves &&
+    footer !== undefined &&
+    Math.abs(footer.rect.h - strip) < 1e-4 &&
+    Math.abs(footer.rect.y + footer.rect.h - (whole.y + whole.h)) < 1e-4 &&
+    Math.abs(footer.rect.x - whole.x) < 1e-4 &&
+    Math.abs(footer.rect.w - whole.w) < 1e-4;
+  if (hasStrip) draft.footerLines = 1;
+
+  draft.frames = frames.map((f) => {
+    if (!halves) return cellOf(f, whole, settings.gap, footerScale(draft, whole, settings));
+    const rightHalf = f.rect.x + f.rect.w / 2 >= FOLD;
+    const page = layoutBox(rightHalf ? 'right' : 'left', draft, settings, null);
+    const local = cellOf(f, page, settings.gap, 1);
+    return { x: local.x / 2 + (rightHalf ? 0.5 : 0), y: local.y, w: local.w / 2, h: local.h };
+  });
+  draft.texts = texts.map((t) => ({
+    rect: hasStrip && t === footer ? FOOTER_NOMINAL : fracRect(t.rect, whole),
+    role: t.role as LayoutText['role'],
+  }));
   return draft;
 }
