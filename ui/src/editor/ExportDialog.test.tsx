@@ -168,6 +168,49 @@ describe("ExportDialog, Blurb", () => {
     await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledOnce());
   });
 
+  it("drops the replace question when the folder changes, so another folder's file is never replaced unasked", async () => {
+    openBook();
+    await remember();
+    fake.control.putFile("C:\\Books\\Japan 2026 pages.pdf");
+    fake.control.putFile("C:\\out\\Japan 2026 pages.pdf");
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    await screen.findByRole("button", { name: "Replace it" });
+    await userEvent.click(screen.getByRole("button", { name: "Choose folder…" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Replace it" })).not.toBeInTheDocument());
+    expect(fake.exportPdf).not.toHaveBeenCalled();
+    await userEvent.click(exportButton());
+    expect(
+      await screen.findByText("There is already a file named Japan 2026 pages.pdf in that folder. Replace it?"),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Replace it" }));
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledOnce());
+    expect(exported().out).toBe("C:\\out\\Japan 2026 pages.pdf");
+  });
+
+  it("starts one export for a double click", async () => {
+    openBook();
+    await remember();
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.dblClick(exportButton());
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalled());
+    await act(async () => {});
+    expect(fake.exportPdf).toHaveBeenCalledOnce();
+  });
+
+  it("says so when the folder cannot be shown", async () => {
+    openBook();
+    await remember();
+    vi.mocked(fake.showInFolder).mockRejectedValueOnce({ kind: "Other", detail: JSON.stringify({ reason: "Explorer did not start" }) });
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    await userEvent.click(await screen.findByRole("button", { name: "Show in folder" }));
+    expect(await screen.findByText(/Couldn't show the folder: Explorer did not start/)).toBeInTheDocument();
+  });
+
   it("shows a problem as its sentence, naming the page", async () => {
     openBook();
     await remember();

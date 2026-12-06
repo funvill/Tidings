@@ -91,7 +91,8 @@ export const exportDialogText = {
   showInFolder: "Show in folder",
   openUploader: "Open Blurb's uploader",
   cancelled: "Export cancelled",
-  couldNotOpen: (reason: string) => `Couldn't open it: ${reason}`,
+  couldNotOpen: (reason: string) => `Couldn't open Blurb's page: ${reason}`,
+  couldNotShow: (reason: string) => `Couldn't show the folder: ${reason}`,
 };
 
 /** The fields of a problem's detail, which is a JSON object in a string. */

@@ -230,20 +230,28 @@ pub async fn settings_set_blurb_profile(path: Option<String>) -> Result<(), Expo
 
 /// Shows a PDF the export wrote in its folder. Any other path is refused.
 #[tauri::command]
-pub fn show_in_folder(state: State<'_, AppState>, path: String) -> Result<(), String> {
+pub async fn show_in_folder(app: AppHandle, path: String) -> Result<(), String> {
     let path = PathBuf::from(path);
-    if !state.written.wrote(&path) {
+    if !app.state::<AppState>().written.wrote(&path) {
         return Err("Tidings shows only the files it has just written.".into());
     }
-    tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Opens one of Blurb's own pages in the browser. Any other address is
 /// refused (`outside::blurb_url`).
 #[tauri::command]
-pub fn open_url(url: String) -> Result<(), String> {
+pub async fn open_url(url: String) -> Result<(), String> {
     let url = crate::outside::blurb_url(&url).ok_or("Tidings opens only Blurb's own pages.")?;
-    tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        tauri_plugin_opener::open_url(url, None::<&str>).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Clears an earlier cancel. The page calls it once at the start of a run,

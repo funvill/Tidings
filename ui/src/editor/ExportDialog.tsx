@@ -11,7 +11,7 @@ import { blurbPagesJob, plainJob, type PrintContext } from "../book/printList";
 import { flushAutosave, useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
 import { Banner, Button, Checkbox, Dialog, ProgressBar, Segmented, showToast } from "../controls";
-import { fileName, folderOf, paperLabels } from "../text/book";
+import { fileName, folderOf, paperLabels, problemReason } from "../text/book";
 import {
   BLURB_PROFILE_DOWNLOAD,
   BLURB_UPLOADER,
@@ -22,7 +22,7 @@ import { useBookFonts } from "./bookFonts";
 import "./ExportDialog.css";
 
 type Kind = "blurb" | "pdf";
-type Stage = "idle" | "asking" | "writing";
+type Stage = "idle" | "checking" | "asking" | "writing";
 
 interface ExportDialogProps {
   open: boolean;
@@ -80,6 +80,8 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const cancelled = useRef(false);
+  /** A check or an export is under way. */
+  const running = useRef(false);
 
   // On opening: the remembered profile, if its file is still there, and a
   // fresh look at which photos are missing.
@@ -133,13 +135,16 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
 
   const chooseFolder = async () => {
     const picked = await api.pickFolder(text.folderDialogTitle).catch(() => null);
-    if (picked !== null) setFolder(picked);
+    if (picked === null) return;
+    setFolder(picked);
+    // A question about a file in the old folder does not hold for the new one.
+    setReplacing(null);
+    setStage((s) => (s === "asking" ? "idle" : s));
   };
 
   const openPage = (url: string) => {
     api.openUrl(url).catch((error: unknown) => {
-      const reason = isProblem(error) ? exportProblemSentence(error) : String(error);
-      showToast({ kind: "error", message: text.couldNotOpen(reason) });
+      showToast({ kind: "error", message: text.couldNotOpen(problemReason(error)) });
     });
   };
 
@@ -175,30 +180,43 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
     return inFolder(folder ?? "", exportFileName(title, kind === "blurb" ? "pages" : "plain"));
   };
 
-  /** Asks first when a file of that name is there; a failed check counts as there. */
+  /**
+   * Asks first when a file of that name is there; a failed check counts as
+   * there. One run at a time: a second click while it checks does nothing.
+   */
   const start = async () => {
-    if (blocked !== undefined || folder === null) return;
+    if (blocked !== undefined || folder === null || running.current) return;
+    running.current = true;
     setProblem(null);
+    setStage("checking");
     const out = target();
     const there = await api.filesExist([out]).then(
       ([found]) => found === true,
       () => null,
     );
+    if (there === false) {
+      await write(out);
+      return;
+    }
+    running.current = false;
     if (there === null) {
       setProblem(text.couldNotCheck(fileName(out)));
+      setStage("idle");
       return;
     }
-    if (there) {
-      setReplacing(out);
-      setStage("asking");
-      return;
-    }
-    await write();
+    setReplacing(out);
+    setStage("asking");
   };
 
-  const write = async () => {
+  /** Writes exactly `out`, the path checked (or agreed to be replaced). */
+  const write = async (out: string) => {
     const measure = fonts.measure;
-    if (measure === null || folder === null) return;
+    if (measure === null || folder === null) {
+      running.current = false;
+      setStage("idle");
+      return;
+    }
+    running.current = true;
     setReplacing(null);
     setStage("writing");
     setProgress(null);
@@ -211,9 +229,14 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
       const job = await buildJob(measure);
       if (job === null) throw { kind: "Other", detail: JSON.stringify({ reason: "no book is open" }) } satisfies ExportProblem;
       if (cancelled.current) throw { kind: "Cancelled", detail: "{}" } satisfies ExportProblem;
-      const out = target();
       await api.exportPdf(job, out, blurb ? profile : null);
-      const show = { label: text.showInFolder, onAction: () => void api.showInFolder(out).catch(() => {}) };
+      const show = {
+        label: text.showInFolder,
+        onAction: () =>
+          void api.showInFolder(out).catch((error: unknown) => {
+            showToast({ kind: "error", message: text.couldNotShow(problemReason(error)) });
+          }),
+      };
       showToast({
         kind: "success",
         message: text.wrote(folder),
@@ -231,6 +254,7 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
       }
     } finally {
       stopListening();
+      running.current = false;
     }
   };
 
@@ -259,7 +283,14 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
             <Button onClick={onClose}>{text.close}</Button>
             <Button
               kind="primary"
-              disabledReason={blocked ?? (stage === "asking" ? text.replaceAsk(fileName(replacing ?? "")) : undefined)}
+              disabledReason={
+                blocked ??
+                (stage === "asking"
+                  ? text.replaceAsk(fileName(replacing ?? ""))
+                  : stage === "checking"
+                    ? text.progressName
+                    : undefined)
+              }
               onClick={() => void start()}
             >
               {kind === "blurb" ? text.exportBlurb : text.exportPdf}
@@ -347,12 +378,13 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
             tone="warn"
             actions={
               <>
-                <Button size="sm" onClick={() => void write()}>
+                <Button size="sm" onClick={() => void write(replacing)}>
                   {text.replace}
                 </Button>
                 <Button
                   size="sm"
                   onClick={() => {
+                    running.current = false;
                     setReplacing(null);
                     setStage("idle");
                   }}
