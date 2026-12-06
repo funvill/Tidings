@@ -13,6 +13,7 @@ import {
 } from "../controls";
 import { Icon } from "../icons";
 import { PageStrip } from "../editor/PageStrip";
+import { SidePanel } from "../editor/SidePanel";
 import { Stage } from "../editor/Stage";
 import { Library } from "../library/Library";
 import { pastePhotos } from "../library/adding";
@@ -21,7 +22,7 @@ import { watchMissingOnFocus } from "../library/missing";
 import { appText } from "../text/app";
 import { editorText } from "../text/editor";
 import { bookText, problemReason } from "../text/book";
-import { overlayOpen, typing } from "./overlay";
+import { editsText, overlayOpen, typing } from "./overlay";
 import { closeBook, saveCopy } from "./session";
 import { applyTheme, currentThemeSetting, type ThemeSetting } from "./theme";
 import "./BookWindow.css";
@@ -151,14 +152,16 @@ export function BookWindow() {
         target.focus();
         return;
       }
-      if (typing(e.target)) return;
+      // Ctrl+Z belongs to a text field, which undoes its own typing; a slider, checkbox or button has none.
+      const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+      if (typing(e.target) && !(mod && !editsText(e.target))) return;
       if ((e.key === "g" || e.key === "G") && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
         e.preventDefault();
         const state = useBook.getState();
         state.setGuides(!state.view.guides);
         return;
       }
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (!mod) return;
       const key = e.key.toLowerCase();
       if (key === "z" && !e.shiftKey) useBook.getState().undo();
       else if (key === "y" || (key === "z" && e.shiftKey)) useBook.getState().redo();
@@ -322,7 +325,7 @@ export function BookWindow() {
             onSave={(side) => columns.save({ side })}
           />
           <div className="td-book__column" style={{ width: columns.side }}>
-            <p className="td-book__side-empty">{bookText.sideSoon}</p>
+            <SidePanel />
           </div>
         </aside>
       </div>

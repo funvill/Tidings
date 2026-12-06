@@ -6,6 +6,7 @@ import type { FakeApi } from "../api/fake";
 import { resetSession } from "../app/session";
 import { resetCoverage } from "../editor/coverage";
 import { useDrag } from "../editor/dragStore";
+import { resetSavedLayouts } from "../editor/savedLayouts";
 import { useBook } from "../book/store";
 import { useToasts } from "../controls/toastQueue";
 import { forgetFailedThumbnails } from "../library/thumbnails";
@@ -23,6 +24,7 @@ afterEach(() => {
   useBook.getState().close();
   resetSession();
   resetCoverage();
+  resetSavedLayouts();
   useDrag.getState().end();
   resetLibraryView();
   forgetFailedThumbnails();

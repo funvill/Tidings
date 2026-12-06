@@ -64,6 +64,20 @@ function drag(from: [number, number], to: [number, number], over: Partial<{ altK
 const selected = () => useBook.getState().selection.items;
 
 describe("selecting", () => {
+  it("selects the page under a click on paper, and Escape goes back to nothing", () => {
+    openWith([frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]);
+    render(<Stage measure={five} />);
+    click(1200, 400);
+    expect(useBook.getState().page).toBe("right");
+    click(150, 150);
+    expect(useBook.getState().page).toBeNull();
+    click(500, 600);
+    expect(useBook.getState().page).toBe("left");
+    fireEvent.keyDown(spreadEl(), { key: "Escape" });
+    expect(useBook.getState().page).toBeNull();
+    expect(selected()).toEqual([]);
+  });
+
   it("selects a frame with a click, adds a second with Shift, and clears on empty paper", () => {
     openWith([frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a"), frame("f2", { x: 400, y: 100, w: 200, h: 200 })]);
     render(<Stage measure={five} />);

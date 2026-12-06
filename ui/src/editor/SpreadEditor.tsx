@@ -31,6 +31,7 @@ import { dropPhotos, movePhotoToPaper } from "./drop";
 import { setStageDrop, useDrag } from "./dragStore";
 import { clientToSpread, dropTargetAt, hitTest, itemsIn, sideAt, spreadToClient, type DropTarget, type Point } from "./geometry";
 import { DragGhost, DropHighlight, Handles, Marquee, SnapLines } from "./Handles";
+import { onCropRequest } from "./requests";
 import { cancel, current, IDLE, move, moveDrag, press, release, resizeDrag, SNAP_PX, type Outcome, type Pointer, type Press } from "./pointer";
 import { trimBox } from "./space";
 import { SpreadView } from "./SpreadView";
@@ -91,7 +92,7 @@ function photoInfo(id: string): PhotoInfo | null {
  * touched until release.
  *
  * Pointer: click selects, Shift-click adds or removes, a click on paper
- * clears, a drag from paper draws a box, a drag moves the selection (snapped
+ * selects that page, a drag from paper draws a box, a drag moves the selection (snapped
  * unless Alt), a handle resizes, the photo handle swaps or moves a photo,
  * double-click crops a photo or edits text, right-click opens the menu.
  * Keys (with the focus on the spread or what holds it, never while typing or
@@ -107,6 +108,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const gesture = useRef<Pointer>(IDLE);
   const endGesture = useRef<() => void>(() => {});
   const lastPt = useRef<Point | null>(null);
+  // The page under the last press on paper, which a click on it selects.
+  const pressSide = useRef<"left" | "right" | null>(null);
   const [preview, setPreview] = useState<{ book: Book; lines: SnapLine[] } | null>(null);
   const [marquee, setMarquee] = useState<Rect | null>(null);
   const [photoDrag, setPhotoDrag] = useState<{ at: Point; frameId: string; target: DropTarget | null } | null>(null);
@@ -295,7 +298,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     } else if (p.kind === "photo") {
       st.selectItems([p.frameId]);
     } else if (p.kind === "paper" && !p.shift) {
-      st.selectItems([]);
+      if (pressSide.current !== null) st.selectPage(pressSide.current);
+      else st.selectItems([]);
     }
   };
 
@@ -356,6 +360,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     const grip = el?.closest("[data-photo-handle]");
     let p: Press;
     let ids: string[] = [];
+    pressSide.current = null;
     if (handle != null && st.selection.items.length === 1) {
       p = { kind: "handle", id: st.selection.items[0]!, handle };
     } else if (grip != null) {
@@ -372,6 +377,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
         ids = sel.includes(hit.id) ? sel : [...sel, hit.id];
       } else {
         p = { kind: "paper", shift: e.shiftKey };
+        if (hit.kind === "paper") pressSide.current = hit.side;
       }
     }
     // No text selection or focus change by the browser: the spread takes the focus.
@@ -397,6 +403,12 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     useBook.getState().selectItems([frameId]);
     setCropping(frameId);
   };
+  // The side panel's Crop button.
+  const cropAsked = useRef<(frameId: string) => void>(() => {});
+  useLayoutEffect(() => {
+    cropAsked.current = startCrop;
+  });
+  useEffect(() => onCropRequest((id) => cropAsked.current(id)), []);
 
   const addTextAt = (pt: Point | null) => {
     const st = useBook.getState();
@@ -514,7 +526,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       } else if (mod || e.altKey) {
         return;
       } else if (key === "Escape") {
-        if (sel.length === 0) return;
+        if (sel.length === 0 && st.page === null) return;
         st.selectItems([]);
       } else if (key.startsWith("Arrow")) {
         if (sel.length === 0) return;

@@ -10,6 +10,12 @@ interface SliderProps {
   step?: number;
   onChange: (value: number) => void;
   /**
+   * The value once the person lets go: at the pointer's release, a key's
+   * release, or when the slider loses focus. `onChange` still follows every
+   * move, for a live preview.
+   */
+  onCommit?: (value: number) => void;
+  /**
    * A neutral middle (straighten, light and colour): the fill runs from it
    * outwards, and a double-click returns to it.
    */
@@ -28,6 +34,7 @@ export function Slider({
   max,
   step = 1,
   onChange,
+  onCommit,
   neutral,
   format = String,
   disabled,
@@ -57,6 +64,9 @@ export function Slider({
         style={fill}
         onChange={(e) => onChange(Number(e.target.value))}
         onDoubleClick={neutral === undefined ? undefined : () => onChange(neutral)}
+        onPointerUp={onCommit === undefined ? undefined : (e) => onCommit(Number(e.currentTarget.value))}
+        onKeyUp={onCommit === undefined ? undefined : (e) => onCommit(Number(e.currentTarget.value))}
+        onBlur={onCommit === undefined ? undefined : (e) => onCommit(Number(e.currentTarget.value))}
       />
       <output htmlFor={id} className="td-slider__value td-num">
         {format(value)}

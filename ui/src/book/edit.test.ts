@@ -6,8 +6,9 @@ import {
   insertPhoto, keepOnSpread, moveItems, moveSpread, panZoomCrop, placePhoto, removePhotoEverywhere,
   bringToFront, resizeItem, sendToBack, setCaption, setCrop, setFrameBorder, setLocked, setPagePaper, setText, setTextStyle,
   swapPhotos, tidyPage,
+  chooseLayout, fillFrame, layoutOn, setEdgeToEdge, setSpacing, shufflePage,
 } from './edit';
-import { BUILT_IN_LAYOUTS } from './layouts';
+import { applyLayout, BUILT_IN_LAYOUTS, layoutBox, type LayoutDef } from './layouts';
 import { newBook, type Book } from './model';
 
 const photo = (id: string, width = 4000, height = 3000) => ({ id, width, height });
@@ -609,5 +610,146 @@ describe('bringToFront and sendToBack', () => {
     fourUp(b);
     bringToFront(b, ['nothing']);
     expect(b.spreads[3]!.editedByHand).toBe(false);
+  });
+});
+
+// ------------------------------------------------------- the side panel's ops
+
+const def = (id: string) => BUILT_IN_LAYOUTS.find((d) => d.id === id) as LayoutDef;
+
+/** Spread 3 with grid-2x2 on the left page holding a b c d, as the draft leaves it (not edited by hand). */
+function laidOut(b: Book, i = 3, side: 'left' | 'right' = 'left', id = 'grid-2x2', photos = ['a', 'b', 'c', 'd']): void {
+  const s = b.spreads[i]!;
+  const x = side === 'right' ? 846 + 300 : 300;
+  s.frames.push(...photos.map((p, n) => ({ id: `${p}-${n}`, rect: R(x + n, 300), photoId: p, crop: null, caption: '', border: null })));
+  applyLayout(s, side, def(id), b.settings);
+  s.editedByHand = false;
+}
+
+describe('layoutOn', () => {
+  it('names the layout a side has now, and none once a frame is moved', () => {
+    const b = bookOf12();
+    laidOut(b);
+    const s = b.spreads[3]!;
+    expect(layoutOn(s, 'left', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('grid-2x2');
+    expect(layoutOn(s, 'right', b.settings, BUILT_IN_LAYOUTS, null)).toBeNull();
+    s.frames[0]!.rect.x += 5;
+    expect(layoutOn(s, 'left', b.settings, BUILT_IN_LAYOUTS, null)).toBeNull();
+  });
+
+  it('finds each page its own layout, whatever the spread\'s layoutId says', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'left', 'grid-2x2');
+    laidOut(b, 3, 'right', 'side-by-side', ['e', 'f']);
+    const s = b.spreads[3]!;
+    expect(s.layoutId).toBe('side-by-side');
+    expect(layoutOn(s, 'left', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('grid-2x2');
+    expect(layoutOn(s, 'right', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('side-by-side');
+  });
+});
+
+describe('setSpacing', () => {
+  it('lays out again the pages that follow a layout, and leaves pages edited by hand or locked alone', () => {
+    const b = bookOf12();
+    laidOut(b, 3);
+    laidOut(b, 4);
+    laidOut(b, 5);
+    b.spreads[4]!.editedByHand = true;
+    b.spreads[5]!.locked = true;
+    const handRects = b.spreads[4]!.frames.map((f) => ({ ...f.rect }));
+    const lockedRects = b.spreads[5]!.frames.map((f) => ({ ...f.rect }));
+    setSpacing(b, { margin: 54 }, BUILT_IN_LAYOUTS);
+    expect(b.settings.margin).toBe(54);
+    const first = b.spreads[3]!.frames.map((f) => f.rect).sort((p, q) => p.y - q.y || p.x - q.x)[0]!;
+    expect(first.x).toBeCloseTo(54);
+    expect(first.y).toBeCloseTo(54);
+    expect(first.w).toBeCloseTo((846 - 108 - 9) / 2);
+    expect(b.spreads[3]!.frames.map((f) => f.photoId).sort()).toEqual(['a', 'b', 'c', 'd']);
+    expect(b.spreads[3]!.editedByHand).toBe(false);
+    expect(b.spreads[4]!.frames.map((f) => f.rect)).toEqual(handRects);
+    expect(b.spreads[5]!.frames.map((f) => f.rect)).toEqual(lockedRects);
+  });
+
+  it('changes the gap the same way, and keeps a page whose frames no layout made', () => {
+    const b = bookOf12();
+    laidOut(b, 3);
+    const s4 = b.spreads[4]!;
+    s4.frames.push({ id: 'odd', rect: R(100, 100, 300, 300), photoId: 'q', crop: null, caption: '', border: null });
+    s4.layoutId = 'large';
+    s4.editedByHand = false;
+    setSpacing(b, { gap: 18 }, BUILT_IN_LAYOUTS);
+    const left = b.spreads[3]!.frames.map((f) => f.rect).sort((p, q) => p.y - q.y || p.x - q.x);
+    expect(left[1]!.x - (left[0]!.x + left[0]!.w)).toBeCloseTo(18);
+    expect(s4.frames[0]!.rect).toEqual(R(100, 100, 300, 300));
+  });
+});
+
+describe('chooseLayout and shufflePage', () => {
+  it('applies a layout, marks the page edited by hand and returns the photos still in the book it could not place', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'left', 'grid-2x3', ['a', 'b', 'c', 'd', 'e', 'f']);
+    b.removed.push('f');
+    const out = chooseLayout(b, spreadId(b), 'left', def('grid-2x2'));
+    expect(out).toEqual(['e']);
+    expect(b.spreads[3]!.frames.map((f) => f.photoId)).toEqual(['a', 'b', 'c', 'd']);
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  it('applies a spread layout across both pages', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'left', 'large', ['a']);
+    chooseLayout(b, spreadId(b), 'left', def('spread-full'));
+    expect(b.spreads[3]!.frames).toHaveLength(1);
+    expect(b.spreads[3]!.frames[0]!.rect.w).toBeCloseTo(1710);
+  });
+
+  it('shuffles to the next layout with as many frames, or says there is none', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'left', 'grid-2x3', ['a', 'b', 'c', 'd', 'e', 'f']);
+    expect(shufflePage(b, spreadId(b), 'left', BUILT_IN_LAYOUTS)).toBe(true);
+    expect(layoutOn(b.spreads[3]!, 'left', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('grid-3x2-text');
+    const c = bookOf12();
+    laidOut(c, 3, 'left', 'three', ['a', 'b', 'c']);
+    expect(shufflePage(c, spreadId(c), 'left', BUILT_IN_LAYOUTS)).toBe(false);
+    expect(c.spreads[3]!.editedByHand).toBe(false);
+  });
+});
+
+describe('setEdgeToEdge', () => {
+  it('lays the page out with no margin, and back with the book\'s', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'right', 'side-by-side', ['a', 'b']);
+    setEdgeToEdge(b, spreadId(b), 'right', true, BUILT_IN_LAYOUTS);
+    const rects = b.spreads[3]!.frames.map((f) => f.rect).sort((p, q) => p.x - q.x);
+    const box = layoutBox('right', def('side-by-side'), { ...b.settings, margin: 0 }, null);
+    expect(rects[0]!.x).toBeCloseTo(box.x);
+    expect(rects[0]!.y).toBeCloseTo(0);
+    expect(rects[1]!.x + rects[1]!.w).toBeCloseTo(1692);
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+    expect(layoutOn(b.spreads[3]!, 'right', { ...b.settings, margin: 0 }, BUILT_IN_LAYOUTS, null)?.id).toBe('side-by-side');
+    setEdgeToEdge(b, spreadId(b), 'right', false, BUILT_IN_LAYOUTS);
+    expect(layoutOn(b.spreads[3]!, 'right', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('side-by-side');
+  });
+
+  it('picks a layout for the frames there when the page follows none', () => {
+    const b = bookOf12();
+    addFrame(b, spreadId(b), R(100, 100), photo('a'));
+    setEdgeToEdge(b, spreadId(b), 'left', true, BUILT_IN_LAYOUTS);
+    expect(b.spreads[3]!.frames[0]!.rect).toEqual({ x: 0, y: 0, w: 846, h: 846 });
+  });
+});
+
+describe('fillFrame', () => {
+  it('zooms the crop out to fill the frame about its centre, in one edit', () => {
+    const b = bookOf12();
+    const [f] = fourUp(b);
+    setCrop(b, f!, { x: 0.3, y: 0.3, w: 0.2, h: 0.2 }, 4 / 3);
+    b.spreads[3]!.editedByHand = false;
+    fillFrame(b, f!, 4 / 3);
+    const c = frameOf(b, f!).crop!;
+    expect(c.w).toBeCloseTo(0.75);
+    expect(c.h).toBeCloseTo(1);
+    expect(c.x + c.w / 2).toBeCloseTo(0.4);
+    expect(b.spreads[3]!.editedByHand).toBe(true);
   });
 });

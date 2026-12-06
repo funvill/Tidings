@@ -163,6 +163,8 @@ interface TextAreaProps {
   placeholder?: string;
   disabled?: boolean;
   error?: string;
+  onFocus?: () => void;
+  onBlur?: () => void;
 }
 
 const minRows = 3;
@@ -191,7 +193,7 @@ function measureLines(el: HTMLTextAreaElement): number {
 }
 
 /** A multi-line field (notes). It grows with its text from 3 to 12 lines, then scrolls. */
-export function TextArea({ label, hideLabel, value, onChange, placeholder, disabled, error }: TextAreaProps) {
+export function TextArea({ label, hideLabel, value, onChange, placeholder, disabled, error, onFocus, onBlur }: TextAreaProps) {
   const id = useId();
   const errorId = `${id}-error`;
   const ref = useRef<HTMLTextAreaElement>(null);
@@ -215,6 +217,8 @@ export function TextArea({ label, hideLabel, value, onChange, placeholder, disab
         aria-invalid={error !== undefined || undefined}
         aria-describedby={error !== undefined ? errorId : undefined}
         onChange={(e) => onChange(e.target.value)}
+        onFocus={onFocus}
+        onBlur={onBlur}
       />
     </FieldShell>
   );

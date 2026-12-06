@@ -1,0 +1,73 @@
+import { useEffect, useId, type ReactNode } from "react";
+import { spreadPages } from "../book/model";
+import { useBook } from "../book/store";
+import type { Measure } from "../book/textLayout";
+import { editorText } from "../text/editor";
+import { useBookFonts } from "./bookFonts";
+import { BookPanel } from "./BookPanel";
+import { PagePanel } from "./PagePanel";
+import { PhotoPanel } from "./PhotoPanel";
+import { loadSavedLayouts } from "./savedLayouts";
+import { TextPanel } from "./TextPanel";
+import "./SidePanel.css";
+
+interface SidePanelProps {
+  /** The text measure, for tests; the page loads the book fonts and measures in them. */
+  measure?: Measure | null;
+}
+
+/**
+ * The controls for what is selected, under a heading that names it: one
+ * frame (Photo), one text box (Text), a page (after a click on its paper), or
+ * the Book when nothing is.
+ */
+export function SidePanel({ measure: given }: SidePanelProps) {
+  const measure = useBookFonts(given).measure;
+  const book = useBook((s) => s.book);
+  const index = useBook((s) => s.view.spreadIndex);
+  const items = useBook((s) => s.selection.items);
+  const page = useBook((s) => s.page);
+  const library = useBook((s) => s.library);
+  const missing = useBook((s) => s.missing);
+  const headingId = useId();
+
+  useEffect(() => void loadSavedLayouts(), []);
+
+  if (book === null) return null;
+  const spread = book.spreads[index];
+  const one = items.length === 1 ? items[0] : undefined;
+  const frame = one === undefined ? undefined : spread?.frames.find((f) => f.id === one);
+  const text = one === undefined ? undefined : spread?.texts.find((t) => t.id === one);
+  const pages = spreadPages(book, index);
+  const pageNumber = page === null ? null : pages[page];
+
+  let heading: string;
+  let body: ReactNode;
+  if (frame !== undefined) {
+    const known = frame.photoId !== null && !book.removed.includes(frame.photoId) ? library.find((p) => p.id === frame.photoId) : undefined;
+    const isMissing = known !== undefined && missing.includes(known.id);
+    heading = known === undefined && !isMissing ? editorText.panelEmptyFrame : editorText.panelPhoto;
+    body = <PhotoPanel key={frame.id} book={book} index={index} frame={frame} photo={isMissing ? undefined : known} missing={isMissing} />;
+  } else if (text !== undefined) {
+    heading = editorText.panelText;
+    body = <TextPanel key={text.id} text={text} measure={measure} />;
+  } else if (items.length > 1) {
+    heading = editorText.panelSeveral(items.length);
+    body = <p className="td-panel__hint">{editorText.severalHint}</p>;
+  } else if (page !== null && spread !== undefined && pageNumber !== null) {
+    heading = editorText.panelPage(pageNumber);
+    body = <PagePanel key={`${spread.id}-${page}`} book={book} index={index} side={page} />;
+  } else {
+    heading = editorText.panelBook;
+    body = <BookPanel book={book} />;
+  }
+
+  return (
+    <div className="td-panel" role="region" aria-labelledby={headingId}>
+      <h2 id={headingId} className="td-panel__heading">
+        {heading}
+      </h2>
+      <div className="td-panel__body">{body}</div>
+    </div>
+  );
+}

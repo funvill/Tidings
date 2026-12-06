@@ -116,7 +116,3 @@
   min-width: 0;
 }
 
-.td-book__side-empty {
-  padding: var(--space-5);
-  color: var(--muted);
-}

@@ -10,8 +10,8 @@
 
 import { current, isDraft } from 'immer';
 import { BLURB_12, coverSize, maxPages, spinePt } from './blurb';
-import { applyLayout, layoutsFor, type LayoutDef } from './layouts';
-import { pageCount, usedPhotoIds, type Book, type Color, type Crop, type Frame, type Rect, type Spread, type TextBox, type TextStyle } from './model';
+import { applyLayout, layoutsFor, shuffleLayout, type LayoutDef } from './layouts';
+import { pageCount, usedPhotoIds, type Book, type BookSettings, type Color, type Crop, type Frame, type Rect, type Spread, type TextBox, type TextStyle } from './model';
 import type { Handle } from './snap';
 
 type Side = 'left' | 'right' | 'spread';
@@ -567,8 +567,7 @@ export function moveSpread(book: Book, from: number, to: number): void {
  */
 export function tidyPage(book: Book, spreadId: string, side: Side, all: LayoutDef[]): void {
   const spread = findSpread(book, spreadId);
-  const index = book.spreads.findIndex((s) => s.id === spread.id);
-  const only = index === 0 ? 'right' : index === book.spreads.length - 1 ? 'left' : null;
+  const only = onlyPageOf(book, spread);
   const frames = framesOn(spread, side);
   const count = frames.filter((f) => holds(book, f)).length;
   if (count === 0) return;
@@ -577,5 +576,162 @@ export function tidyPage(book: Book, spreadId: string, side: Side, all: LayoutDe
   if (layout === undefined) return;
   for (const frame of frames) if (frame.photoId !== null && !holds(book, frame)) empty(frame);
   applyLayout(spread, side, layout, book.settings, only);
+  touch(spread);
+}
+
+// ------------------------------------------------------------ layouts by page
+
+/** The one page of the first or last spread; null for a spread with both. */
+export function onlyPageOf(book: Book, spread: Spread): 'left' | 'right' | null {
+  const index = book.spreads.findIndex((s) => s.id === spread.id);
+  return index === 0 ? 'right' : index === book.spreads.length - 1 ? 'left' : null;
+}
+
+/** How near a frame must be to where a layout puts it to count as that layout's, in points. */
+const SAME = 0.01;
+
+/** The frames on a side as a layout would count them: a spread layout's on both pages. */
+function layoutFrames(spread: Spread, side: Side): Frame[] {
+  return spread.frames.filter((f) => side === 'spread' || onPageForLayout(f.rect, side));
+}
+
+/** The same test applyLayout uses for which frames a side holds (a frame across the fold is on both). */
+function onPageForLayout(rect: Rect, side: 'left' | 'right'): boolean {
+  const fold = BLURB_12.trim;
+  const centre = rect.x + rect.w / 2;
+  if (side === 'left' ? centre < fold : centre >= fold) return true;
+  return rect.x < fold - 1 && rect.x + rect.w > fold + 1;
+}
+
+/** Whether the side's frames are where `def` would put them with these settings. */
+function follows(spread: Spread, side: Side, def: LayoutDef, settings: BookSettings, onlyPage: 'left' | 'right' | null): boolean {
+  const target: Side = def.scope === 'spread' ? 'spread' : side;
+  if (def.scope === 'spread' && onlyPage !== null) return false;
+  if (def.scope === 'page' && side === 'spread') return false;
+  const have = layoutFrames(spread, target);
+  if (have.length !== def.frames.length || have.length === 0) return false;
+  const trial: Spread = { ...spread, frames: have.map((f) => ({ ...f, rect: { ...f.rect } })), texts: [] };
+  applyLayout(trial, target, def, settings, onlyPage);
+  const want = trial.frames.map((f) => f.rect);
+  return have.every((f) => {
+    const i = want.findIndex((r) => Math.abs(r.x - f.rect.x) < SAME && Math.abs(r.y - f.rect.y) < SAME && Math.abs(r.w - f.rect.w) < SAME && Math.abs(r.h - f.rect.h) < SAME);
+    if (i < 0) return false;
+    want.splice(i, 1);
+    return true;
+  });
+}
+
+/**
+ * The layout a page side follows now: the one whose frames, with these
+ * settings, are where the side's frames are. The spread's `layoutId` is tried
+ * first, then a spread layout, then every layout with as many frames. A spread
+ * holds one `layoutId` for both pages, so each page is matched on its own.
+ * null when the frames were placed by hand or by a layout no longer known.
+ */
+export function layoutOn(
+  spread: Spread,
+  side: 'left' | 'right',
+  settings: BookSettings,
+  all: LayoutDef[],
+  onlyPage: 'left' | 'right' | null,
+): LayoutDef | null {
+  const first = all.filter((d) => d.id === spread.layoutId);
+  const spreadWide = all.filter((d) => d.scope === 'spread' && d.id !== spread.layoutId);
+  const pages = all.filter((d) => d.scope === 'page' && d.id !== spread.layoutId);
+  for (const def of [...first, ...spreadWide, ...pages]) {
+    if (follows(spread, side, def, settings, onlyPage)) return def;
+  }
+  return null;
+}
+
+/** The sides of a spread that exist: the first spread has only its right page and the last only its left. */
+function sidesOf(onlyPage: 'left' | 'right' | null): Array<'left' | 'right'> {
+  return onlyPage === null ? ['left', 'right'] : [onlyPage];
+}
+
+/**
+ * Sets the book's margin or gap and lays out again, with the new spacing, each
+ * page that still follows a layout on every spread that has a `layoutId`, is
+ * not edited by hand and is not locked. The photos stay in their frames' order;
+ * no page is marked edited by hand. A page whose frames no layout made is left.
+ */
+export function setSpacing(book: Book, patch: { margin?: number; gap?: number }, all: LayoutDef[]): void {
+  const plans: Array<{ spread: Spread; side: 'left' | 'right'; def: LayoutDef; only: 'left' | 'right' | null }> = [];
+  for (const spread of book.spreads) {
+    if (spread.layoutId === null || spread.editedByHand || spread.locked) continue;
+    const only = onlyPageOf(book, spread);
+    const done = new Set<string>();
+    for (const side of sidesOf(only)) {
+      const def = layoutOn(spread, side, book.settings, all, only);
+      if (def === null) continue;
+      // A spread layout is one plan for both pages.
+      const key = def.scope === 'spread' ? 'spread' : side;
+      if (done.has(key)) continue;
+      done.add(key);
+      plans.push({ spread, side, def, only });
+    }
+  }
+  if (patch.margin !== undefined && Number.isFinite(patch.margin)) book.settings.margin = Math.max(0, patch.margin);
+  if (patch.gap !== undefined && Number.isFinite(patch.gap)) book.settings.gap = Math.max(0, patch.gap);
+  for (const { spread, side, def, only } of plans) {
+    const layoutId = spread.layoutId;
+    applyLayout(spread, side, def, book.settings, only);
+    spread.layoutId = layoutId;
+  }
+}
+
+/**
+ * Applies a layout to a page side (a spread layout to both pages) as the
+ * person's own choice. Returns the photos the book still has that found no
+ * frame, which go to Not placed.
+ */
+export function chooseLayout(book: Book, spreadId: string, side: 'left' | 'right', def: LayoutDef): string[] {
+  const spread = findSpread(book, spreadId);
+  const { unplaced } = applyLayout(spread, side, def, book.settings, onlyPageOf(book, spread));
+  touch(spread);
+  return unplaced.filter((id) => !book.removed.includes(id));
+}
+
+/** The layout Shuffle would put on a side next: another with as many frames, cycling; null when there is none. Changes nothing. */
+export function shuffleTarget(book: Book, spread: Spread, side: 'left' | 'right', all: LayoutDef[]): LayoutDef | null {
+  const only = onlyPageOf(book, spread);
+  const now = layoutOn(spread, side, book.settings, all, only) ?? layoutOn(spread, side, { ...book.settings, margin: 0 }, all, only);
+  const probe = { ...spread, layoutId: now?.id ?? spread.layoutId };
+  return shuffleLayout(probe, now?.scope === 'spread' ? 'spread' : side, all, book.settings, only);
+}
+
+/** The next layout with as many frames as the side has; false, and nothing changed, when there is no other. */
+export function shufflePage(book: Book, spreadId: string, side: 'left' | 'right', all: LayoutDef[]): boolean {
+  const spread = findSpread(book, spreadId);
+  const next = shuffleTarget(book, spread, side, all);
+  if (next === null) return false;
+  applyLayout(spread, side, next, book.settings, onlyPageOf(book, spread));
+  touch(spread);
+  return true;
+}
+
+/**
+ * Lays a page out edge to edge (no margin, so frames at the trim bleed when
+ * printed) or back inside the book's margin, with the layout it follows, or
+ * else the first with as many frames as it has.
+ */
+export function setEdgeToEdge(book: Book, spreadId: string, side: 'left' | 'right', on: boolean, all: LayoutDef[]): void {
+  const spread = findSpread(book, spreadId);
+  const only = onlyPageOf(book, spread);
+  const flush = { ...book.settings, margin: 0 };
+  const def =
+    layoutOn(spread, side, book.settings, all, only) ??
+    layoutOn(spread, side, flush, all, only) ??
+    layoutsFor(spread.frames.filter((f) => onPageForLayout(f.rect, side)).length, 'page', all, only)[0];
+  if (def === undefined) return;
+  applyLayout(spread, side, def, on ? flush : book.settings, only);
+  touch(spread);
+}
+
+/** Zooms a frame's crop out to the cover fit about its centre. A null crop already fills it. */
+export function fillFrame(book: Book, frameId: string, photoAspect: number): void {
+  const { spread, frame } = findFrame(book, frameId);
+  if (frame.crop === null || !finite(photoAspect) || photoAspect <= 0 || frame.rect.h <= 0) return;
+  frame.crop = fitCrop(frame.crop, photoAspect, frame.rect.w / frame.rect.h, 1);
   touch(spread);
 }

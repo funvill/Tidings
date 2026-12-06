@@ -15,6 +15,21 @@ export function pagesShort(left: number | null, right: number | null): string {
   return String(left ?? right ?? "");
 }
 
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/**
+ * "14 April 2026": the day a photo was taken, read from its ISO date (no
+ * zone) without the machine's locale or time zone; null when there is none.
+ */
+export function longDate(taken: string | null): string | null {
+  const m = taken === null ? null : /^(\d{4})-(\d{2})-(\d{2})/.exec(taken);
+  if (m === null) return null;
+  const month = MONTHS[Number(m[2]) - 1];
+  const day = Number(m[3]);
+  if (month === undefined || day < 1 || day > 31) return null;
+  return `${day} ${month} ${m[1]}`;
+}
+
 export const editorText = {
   // The stage
   spreadCaption: (pages: string, total: number) => `${pages} of ${total}`,
@@ -119,4 +134,106 @@ export const editorText = {
   cantPrint: (chars: string[]) => `Can't print: ${chars.join(" ")}`,
   cantPrintTip: (chars: string[]) => `The font can't print ${chars.join(" ")}. Change the text or the font before export.`,
   dragging: (n: number) => photos(n),
+
+  // The side panel
+  panelBook: "Book",
+  panelPage: (page: number | null) => (page === null ? "Page" : `Page ${page}`),
+  panelPhoto: "Photo",
+  panelEmptyFrame: "Empty frame",
+  panelText: "Text",
+  panelSeveral: (n: number) => `${n} items selected`,
+  severalHint: "Move them together with the arrow keys, or press Delete. Select one to change it here.",
+  inches: (text: string) => `${text} in`,
+  points: (pt: number) => `${Number.isInteger(pt) ? pt : pt.toFixed(1)} pt`,
+
+  // The Book panel
+  title: "Title",
+  subtitle: "Subtitle",
+  needsTitle: "Give the book a name first.",
+  paper: "Paper",
+  paperLimit: (min: number, max: number) => `A book on this paper has ${min} to ${max} pages.`,
+  paperTooSmall: (pages: number, paper: string, max: number) =>
+    `This book has ${pages} pages, and ${paper} takes at most ${max}. Delete pages first.`,
+  changePaper: "Change paper",
+  paperColour: "Paper colour",
+  white: "White",
+  black: "Black",
+  custom: "Custom",
+  customColour: (what: string) => `${what}, custom colour`,
+  margin: "Margin",
+  gap: "Space between photos",
+  spacingStep: "Change spacing",
+  border: "Photo border",
+  borderOnLabel: "Border round photos",
+  borderWidth: "Border width",
+  borderColour: "Border colour",
+  changeBorder: "Change border",
+  captions: "Captions",
+  texts: "Text boxes",
+  textsHint: "For new text boxes.",
+  font: "Font",
+  size: "Size",
+  bold: "Bold",
+  colour: "Colour",
+  alignment: "Alignment",
+  alignLeft: "Left",
+  alignCentre: "Centre",
+  alignRight: "Right",
+  changeStyle: "Change text style",
+  changeBook: "Change book",
+
+  // The Page panel
+  layouts: "Layouts",
+  layoutCount: (n: number) => (n === 0 ? "No photos" : photos(n)),
+  savedLayout: "Saved",
+  layoutMenu: (name: string) => `Layout menu for ${name}`,
+  deleteLayout: "Delete layout",
+  chooseLayout: "Layout",
+  shuffleLayout: "Shuffle layout",
+  noShuffle: "No other layout has this many photos.",
+  tidyPage: "Tidy page",
+  nothingToTidy: "This page has no photos to tidy.",
+  pagePaper: "Paper colour for this page",
+  sameAsBook: "Same as the book",
+  edgeToEdge: "Edge to edge",
+  edgeToEdgeHint: "No margin: photos at the edge run off the page.",
+  noLayoutForEdge: "Edge to edge needs a page with photo frames.",
+  noMargin: "The book's margin is 0, so every page is edge to edge.",
+  lockHint: "Kept as it is when the draft is made again.",
+  saveAsLayout: "Save as layout…",
+  saveLayoutTitle: "Save as layout",
+  layoutName: "Layout name",
+  saveLayout: "Save layout",
+  needsLayoutName: "Give the layout a name first.",
+  noFramesToSave: "This page has no photo frames to save.",
+  layoutSaved: (name: string) => `Saved the layout ${name}`,
+  couldNotSaveLayout: (reason: string) => `Couldn't save the layout: ${reason}`,
+  couldNotDeleteLayout: (reason: string) => `Couldn't delete the layout: ${reason}`,
+  layoutDeleted: (name: string) => `Deleted the layout ${name}`,
+
+  // The Photo panel
+  fillFrame: "Fill frame",
+  alreadyFills: "The photo already fills its frame.",
+  printedAt: (dpi: number) => `Prints at ${dpi} DPI.`,
+  lowDpi: (dpi: number) => `Low resolution: ${dpi} DPI. It may print blurry.`,
+  suggestions: "Suggestions",
+  chipTitle: (v: string) => `Title: ${v}`,
+  chipNotes: (v: string) => `Notes: ${v}`,
+  chipDate: (v: string) => `Date: ${v}`,
+  chipPlace: (v: string) => `Place: ${v}`,
+  photoBorder: "Border for this photo",
+  on: "On",
+  off: "Off",
+  placeAndSize: "Position and size, in inches",
+  fromLeft: "From the left",
+  fromTop: "From the top",
+  width: "Width",
+  height: "Height",
+  notANumber: "Type a number of inches.",
+  emptyFrameHint: "Drag a photo here from the library.",
+  missingHint: "This photo's file can't be found. Use Find photos… in the library.",
+
+  // The Text panel
+  cantPrintList: (chars: string[]) => `The font can't print these characters: ${chars.join(" ")}`,
+  overflows: "Text doesn't fit its box",
 };

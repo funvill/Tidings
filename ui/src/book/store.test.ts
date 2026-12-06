@@ -388,3 +388,56 @@ describe('autosave', () => {
     expect(JSON.parse(save.mock.calls[1]![1] as string).title).toBe('B');
   });
 });
+
+describe('book store page selection and run-on changes', () => {
+  beforeEach(openFresh);
+
+  it('selects a page apart from items, and forgets it for items, another spread, open and close', () => {
+    useBook.getState().goToSpread(2);
+    useBook.getState().selectPage('left');
+    expect(useBook.getState().page).toBe('left');
+    expect(useBook.getState().selection.items).toEqual([]);
+    useBook.getState().selectItems(['f1']);
+    expect(useBook.getState().page).toBeNull();
+    useBook.getState().selectPage('right');
+    expect(useBook.getState().selection.items).toEqual([]);
+    useBook.getState().selectItems([]);
+    expect(useBook.getState().page).toBeNull();
+    useBook.getState().selectPage('right');
+    useBook.getState().goToSpread(3);
+    expect(useBook.getState().page).toBeNull();
+    useBook.getState().selectPage('left');
+    useBook.getState().open('C:/books/b.tidings', newBook('B', 'premium-matte'), []);
+    expect(useBook.getState().page).toBeNull();
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it('makes one undo step of changes with the same key until settled', () => {
+    for (const t of ['K', 'Ky', 'Kyo']) useBook.getState().change('Title', (d) => void (d.title = t), 'title');
+    expect(title()).toBe('Kyo');
+    useBook.getState().settle();
+    useBook.getState().change('Title', (d) => void (d.title = 'Kyoto'), 'title');
+    useBook.getState().undo();
+    expect(title()).toBe('Kyo');
+    useBook.getState().undo();
+    expect(title()).toBe('Start');
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it('starts a new step for another key, a plain change, or after an undo', () => {
+    useBook.getState().change('Title', (d) => void (d.title = 'A'), 'title');
+    useBook.getState().change('Subtitle', (d) => void (d.subtitle = 'S'), 'subtitle');
+    useBook.getState().change('Title', (d) => void (d.title = 'B'), 'title');
+    rename('C');
+    useBook.getState().change('Title', (d) => void (d.title = 'D'), 'title');
+    useBook.getState().undo();
+    expect(title()).toBe('C');
+    useBook.getState().change('Title', (d) => void (d.title = 'E'), 'title');
+    useBook.getState().undo();
+    expect(title()).toBe('C');
+    useBook.getState().undo();
+    expect(title()).toBe('B');
+    useBook.getState().undo();
+    expect(useBook.getState().book?.subtitle).toBe('S');
+  });
+});

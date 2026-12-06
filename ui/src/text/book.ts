@@ -76,7 +76,6 @@ export const bookText = {
   library: "Library",
   stage: "Pages",
   sidePanel: "Side panel",
-  sideSoon: "Nothing selected",
   resizeLibrary: "Resize the library",
   resizeSide: "Resize the side panel",
   renameTitle: "Rename the book",

@@ -32,6 +32,11 @@ export interface BookState {
   missing: string[];
   /** Library photos, and frames and text boxes on the spread on screen, by id; a change, undo or redo drops items no longer there. */
   selection: { photos: string[]; items: string[] };
+  /**
+   * The page of the spread on screen picked by a click on its paper, when no
+   * item is selected; null is the book. Never an undo step.
+   */
+  page: 'left' | 'right' | null;
   /** Not part of the book: never an undo step, never saved. */
   view: BookView;
   canUndo: boolean;
@@ -43,8 +48,14 @@ export interface BookState {
   revision: number;
   open(path: string, book: Book, library: LibraryPhoto[], missing?: string[]): void;
   close(): void;
-  /** One undo step. */
-  change(label: string, fn: (draft: Book) => void): void;
+  /**
+   * One undo step. Changes given the same `runOn` key, one after another,
+   * share one step until `settle()` (a slider dragged, a field typed in): each
+   * shows at once, and one undo takes them all back.
+   */
+  change(label: string, fn: (draft: Book) => void, runOn?: string): void;
+  /** Ends a run of changes sharing a key: the next change is a step of its own. */
+  settle(): void;
   undo(): void;
   redo(): void;
   setLibrary(photos: LibraryPhoto[]): void;
@@ -53,6 +64,8 @@ export interface BookState {
   select(ids: string[]): void;
   /** Selects these frames and text boxes, in this order. */
   selectItems(ids: string[]): void;
+  /** Selects a page of the spread on screen, with no item. */
+  selectPage(side: 'left' | 'right'): void;
   /** Shows the spread at `index`, kept inside the book; the selected items are forgotten. */
   goToSpread(index: number): void;
   setZoom(zoom: 'fit' | number): void;
@@ -69,6 +82,8 @@ let undoStack: Step[] = [];
 let redoStack: Step[] = [];
 // Bumped by open and close; a save that finishes under another generation is stale.
 let generation = 0;
+// The key of the run of changes the last undo step holds; null when it is closed.
+let runKey: string | null = null;
 // Set by startAutosave: saves the current book now, if it has unsaved edits.
 let flushHook: (() => Promise<void>) | null = null;
 // Set by startAutosave: saves the current book now, edited or not.
@@ -101,6 +116,7 @@ export const useBook = create<BookState>()((set, get) => {
     library: [],
     missing: [],
     selection: { photos: [], items: [] },
+    page: null,
     view: FIRST_VIEW,
     canUndo: false,
     canRedo: false,
@@ -113,12 +129,14 @@ export const useBook = create<BookState>()((set, get) => {
       generation++;
       undoStack = [];
       redoStack = [];
+      runKey = null;
       set({
         path,
         book,
         library,
         missing,
         selection: { photos: [], items: [] },
+        page: null,
         view: freshView(),
         ...flags(),
         saveState: 'saved',
@@ -130,30 +148,40 @@ export const useBook = create<BookState>()((set, get) => {
       generation++;
       undoStack = [];
       redoStack = [];
+      runKey = null;
       set({
         path: null,
         book: null,
         library: [],
         missing: [],
         selection: { photos: [], items: [] },
+        page: null,
         view: freshView(),
         ...flags(),
         saveState: 'saved',
         saveError: null,
       });
     },
-    change(label, fn) {
+    change(label, fn, runOn) {
       const { book, revision } = get();
       if (!book) return;
       const next = produce(book, fn);
       if (next === book) return;
-      undoStack.push({ label, book });
-      if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+      // A change in an open run keeps the step that holds the book from before the run.
+      if (runOn === undefined || runOn !== runKey || undoStack.length === 0) {
+        undoStack.push({ label, book });
+        if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+      }
+      runKey = runOn ?? null;
       redoStack = [];
       const view = clampView(get().view, next.spreads.length);
       set({ book: next, view, selection: keepOnScreen(get().selection, next, view), ...flags(), revision: revision + 1 });
     },
+    settle() {
+      runKey = null;
+    },
     undo() {
+      runKey = null;
       const { book, revision } = get();
       const step = undoStack.pop();
       if (!book || !step) return;
@@ -162,6 +190,7 @@ export const useBook = create<BookState>()((set, get) => {
       set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), ...flags(), revision: revision + 1 });
     },
     redo() {
+      runKey = null;
       const { book, revision } = get();
       const step = redoStack.pop();
       if (!book || !step) return;
@@ -179,14 +208,17 @@ export const useBook = create<BookState>()((set, get) => {
       set({ selection: { ...get().selection, photos: ids } });
     },
     selectItems(ids) {
-      set({ selection: { ...get().selection, items: ids } });
+      set({ selection: { ...get().selection, items: ids }, page: null });
+    },
+    selectPage(side) {
+      set({ selection: { ...get().selection, items: [] }, page: side });
     },
     goToSpread(index) {
       const { book, view, selection } = get();
       const spreads = book?.spreads.length ?? 1;
       const next = clampView({ ...view, spreadIndex: Math.trunc(index) || 0 }, spreads);
       if (next.spreadIndex === view.spreadIndex) return;
-      set({ view: next, selection: { ...selection, items: [] } });
+      set({ view: next, selection: { ...selection, items: [] }, page: null });
     },
     setZoom(zoom) {
       set({ view: { ...get().view, zoom } });
