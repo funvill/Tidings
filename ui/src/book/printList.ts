@@ -18,11 +18,21 @@
 //    has room on the other side, or else zoomed in, uniformly and just
 //    enough, so the crop stays inside the photo (the writer would stretch it
 //    otherwise). Never stretched.
+//    A stored crop whose shape no longer matches the frame (the photo was
+//    relinked to a file of another size) is first refitted about its centre
+//    to the frame's shape, inside the photo (edit.ts fitCrop).
 //  - A frame edge on or past the top, bottom or outside trim edge is pushed
-//    out to the bleed edge; one already past it stays where it is. The fold is
-//    never extended.
-//  - A frame that reaches a trim edge (top, bottom, outside) has no border,
-//    with or without bleed, so a Blurb page and a plain page agree.
+//    out to the bleed edge; one already past it stays where it is. On a Blurb
+//    page the fold is never extended. On a plain page with bleed each page is
+//    its own sheet, so a borderless frame edge on the fold is extended into
+//    the fold-side bleed as well.
+//  - The border: see hasBorder. One rule, the same with or without bleed.
+//  - Black: the Blurb job prints black text and lines as black ink and black
+//    paper as rich black; the plain PDF (an sRGB profile) prints both as sRGB
+//    black.
+//  - A frame's caption prints whether or not the frame holds a photo.
+//  - printedFrame gives the editor the same geometry, so the screen draws
+//    exactly what prints.
 //  - A frame that crosses the fold goes on both pages with its whole rect;
 //    the writer keeps the part on each page.
 
@@ -33,8 +43,8 @@ import type { PrintJob } from '../api/bindings/PrintJob';
 import type { PrintPage } from '../api/bindings/PrintPage';
 import type { RectPt } from '../api/bindings/RectPt';
 import { BLURB_12, coverPanels, pageSide, pageTrimBox } from './blurb';
-import { boundsFor, coverCrop } from './edit';
-import { pageCount, type Book, type Color, type Crop, type Frame, type Rect, type Spread, type TextStyle } from './model';
+import { boundsFor, coverCrop, fitCrop } from './edit';
+import { pageCount, type Book, type BookSettings, type Color, type Crop, type Frame, type Rect, type Spread, type TextStyle } from './model';
 import { ASCENT, cleanText, layoutText, LINE_HEIGHT, type Measure } from './textLayout';
 
 export interface PrintContext {
@@ -49,7 +59,14 @@ export interface PageShape {
   height: number;
   /** Bleed on the top, bottom and outside edges; frames reaching them are extended by this much. */
   bleed: number;
+  /** The page is its own sheet with bleed at the fold too (the plain PDF). Absent is false. */
+  foldBleed?: boolean;
+  /** How black prints: as ink (Blurb, a CMYK profile) or as sRGB (the plain PDF). Absent is 'blurb'. */
+  inks?: Inks;
 }
+
+/** How black prints. */
+export type Inks = 'blurb' | 'srgb';
 
 /** A Blurb page: 855 × 864, 9 pt of bleed on all but the binding edge. */
 export const BLURB_PAGE: PageShape = { width: BLURB_12.pageW, height: BLURB_12.pageH, bleed: BLURB_12.bleed };
@@ -79,17 +96,18 @@ function srgb(c: Extract<Color, { kind: 'srgb' }>): PrintColor {
 }
 
 const WHITE: PrintColor = { Srgb: { r: 255, g: 255, b: 255 } };
+const SRGB_BLACK: PrintColor = { Srgb: { r: 0, g: 0, b: 0 } };
 
-/** Text and lines: black is black ink only. */
-function inkColor(c: Color): PrintColor {
-  if (c.kind === 'black') return 'BlackInk';
+/** Text and lines: black is black ink only on Blurb's pages, sRGB black on plain ones. */
+function inkColor(c: Color, inks: Inks): PrintColor {
+  if (c.kind === 'black') return inks === 'blurb' ? 'BlackInk' : SRGB_BLACK;
   if (c.kind === 'white') return WHITE;
   return srgb(c);
 }
 
-/** Paper: black is Blurb's rich black. */
-function paperColor(c: Color): PrintColor {
-  if (c.kind === 'black') return 'RichBlack';
+/** Paper: black is Blurb's rich black on Blurb's pages, sRGB black on plain ones. */
+function paperColor(c: Color, inks: Inks): PrintColor {
+  if (c.kind === 'black') return inks === 'blurb' ? 'RichBlack' : SRGB_BLACK;
   if (c.kind === 'white') return WHITE;
   return srgb(c);
 }
@@ -164,8 +182,35 @@ function cropFor(frame: Rect, crop: Crop, shown: Rect): CropFrac {
   return { x, y, w, h };
 }
 
+/** A frame edge on the fold pushed out `bleed` past it, on the page `side` (a plain page's own sheet). */
+function extendFold(r: Rect, side: 'left' | 'right', bleed: number): Rect {
+  if (bleed <= 0) return r;
+  if (side === 'left' && Math.abs(r.x + r.w - FOLD) <= EDGE) return { ...r, w: FOLD + bleed - r.x };
+  if (side === 'right' && Math.abs(r.x - FOLD) <= EDGE) return { x: FOLD - bleed, y: r.y, w: r.x + r.w - (FOLD - bleed), h: r.h };
+  return r;
+}
+
 function soundCrop(c: Crop | null): c is Crop {
   return c !== null && finite(c.x, c.y, c.w, c.h) && c.w > 0 && c.h > 0;
+}
+
+/** Relative difference allowed between a crop's pixel shape and its frame's. */
+const SHAPE_TOLERANCE = 1e-6;
+
+/**
+ * The crop that places the picture in the frame `r`: the stored one, or the
+ * centred cover fit when there is none. A stored crop whose pixel shape is not
+ * the frame's (the photo was relinked to a file of another size) is refitted
+ * about its centre to the frame's shape, inside the photo.
+ */
+function placingCrop(stored: Crop | null, photo: { width: number; height: number }, r: Rect): Crop {
+  const { width, height } = photo;
+  if (!(finite(width, height) && width > 0 && height > 0)) return soundCrop(stored) ? stored : { x: 0, y: 0, w: 1, h: 1 };
+  if (!soundCrop(stored)) return coverCrop(width, height, r.w, r.h);
+  const want = r.w / r.h;
+  const shape = (stored.w * width) / (stored.h * height);
+  if (Math.abs(shape / want - 1) <= SHAPE_TOLERANCE) return stored;
+  return fitCrop(stored, width / height, want);
 }
 
 // ----------------------------------------------------------------- captions
@@ -206,38 +251,69 @@ interface Region {
   offset: { x: number; y: number };
   width: number;
   height: number;
-  outer: OuterTrim;
-  /** How far frames at the outer trim are pushed out. */
-  bleed: number;
+  space: FrameSpace;
+  inks: Inks;
   /** Whether a rect (in spread space) is not wholly on the other side of the fold. */
   onPage: (x0: number, x1: number) => boolean;
+}
+
+/** Where frames may bleed and how far, in a spread's or the cover's own space. */
+interface FrameSpace {
+  outer: OuterTrim;
+  bleed: number;
+  /** The page whose fold edge is extended too (a plain page with bleed), or null. */
+  fold: 'left' | 'right' | null;
+}
+
+/** The one border rule; `bleeds` is whether an edge reaches the top, bottom or outside trim. */
+function borderRule(frame: Frame, settings: BookSettings, bleeds: boolean): boolean {
+  const { on, width } = settings.border;
+  return (frame.border ?? on) && Number.isFinite(width) && width > 0 && !bleeds;
+}
+
+/** What a frame prints, in its own (spread or cover) space. */
+export interface PrintedFrame {
+  /** The border fill, drawn under the photo; null when there is none. */
+  border: { rect: Rect; width: number; color: Color } | null;
+  /** The photo's rect (bleed extension included, border inset taken off) and its final crop; null when nothing prints. */
+  photo: { rect: Rect; crop: Crop } | null;
+  /** The caption strip (see frameParts), printed whether or not there is a photo; null with no caption. */
+  caption: Rect | null;
+}
+
+function frameGeometry(settings: BookSettings, frame: Frame, photo: { width: number; height: number } | undefined, space: FrameSpace): PrintedFrame {
+  const r = frame.rect;
+  if (!usable(r)) return { border: null, photo: null, caption: null };
+  const parts = frameParts(frame, settings.captionStyle);
+  if (photo === undefined || !usable(parts.photo)) return { border: null, photo: null, caption: parts.caption };
+  const border = borderRule(frame, settings, touches(r, space.outer));
+  let box = extend(parts.photo, space.outer, space.bleed);
+  // A border sits on the trim line; only a borderless edge runs on into the fold-side bleed.
+  if (!border && space.fold !== null) box = extendFold(box, space.fold, space.bleed);
+  const crop = placingCrop(frame.crop, photo, r);
+  const b = settings.border.width;
+  const shown = border ? { x: box.x + b, y: box.y + b, w: box.w - 2 * b, h: box.h - 2 * b } : box;
+  return {
+    border: border ? { rect: box, width: b, color: settings.border.color } : null,
+    photo: usable(shown) ? { rect: shown, crop: cropFor(r, crop, shown) } : null,
+    caption: parts.caption,
+  };
 }
 
 function frameItems(book: Book, frame: Frame, region: Region, ctx: PrintContext, removed: ReadonlySet<string>): PrintItem[] {
   if (!holdsPhoto(frame, ctx, removed)) return [];
   const id = frame.photoId as string;
-  const info = ctx.photos.get(id) as { width: number; height: number };
   const r = frame.rect;
   if (!region.onPage(r.x, r.x + r.w)) return [];
-
-  const { photo: area } = frameParts(frame, book.settings.captionStyle);
-  if (!usable(area)) return [];
-  const crop = soundCrop(frame.crop) ? frame.crop : coverCrop(info.width, info.height, r.w, r.h);
-  const bleeds = touches(r, region.outer);
-  const box = extend(area, region.outer, region.bleed);
-
+  const got = frameGeometry(book.settings, frame, ctx.photos.get(id), region.space);
   const items: PrintItem[] = [];
-  let shown = box;
-  const border = book.settings.border;
-  if ((frame.border ?? border.on) && !bleeds && Number.isFinite(border.width) && border.width > 0) {
-    if (overlaps(shift(box, region.offset), region.width, region.height)) {
-      items.push({ Fill: { rect: shift(box, region.offset), color: inkColor(border.color) } });
-    }
-    const b = border.width;
-    shown = { x: box.x + b, y: box.y + b, w: box.w - 2 * b, h: box.h - 2 * b };
+  if (got.border !== null) {
+    const rect = shift(got.border.rect, region.offset);
+    if (overlaps(rect, region.width, region.height)) items.push({ Fill: { rect, color: inkColor(got.border.color, region.inks) } });
   }
-  if (usable(shown) && overlaps(shift(shown, region.offset), region.width, region.height)) {
-    items.push({ Photo: { path: `${PHOTO_PATH_PREFIX}${id}`, crop: cropFor(r, crop, shown), rect: shift(shown, region.offset) } });
+  if (got.photo !== null) {
+    const rect = shift(got.photo.rect, region.offset);
+    if (overlaps(rect, region.width, region.height)) items.push({ Photo: { path: `${PHOTO_PATH_PREFIX}${id}`, crop: { ...got.photo.crop }, rect } });
   }
   return items;
 }
@@ -247,7 +323,7 @@ const ALIGN = { left: 'Left', centre: 'Centre', right: 'Right' } as const;
 function textItems(rect: Rect, text: string, style: TextStyle, region: Region, ctx: PrintContext): PrintItem[] {
   if (!usable(rect) || !finite(style.size) || style.size <= 0) return [];
   const ascent = ASCENT[style.family] ?? 1;
-  const color = inkColor(style.color);
+  const color = inkColor(style.color, region.inks);
   const font = { family: style.family, bold: style.bold };
   const items: PrintItem[] = [];
   for (const line of layoutText(rect, text, style, ctx.measure).lines) {
@@ -275,12 +351,14 @@ function textItems(rect: Rect, text: string, style: TextStyle, region: Region, c
 
 /** Paper, then each frame's border and photo, then captions, then text boxes. */
 function regionItems(book: Book, region: Region, ctx: PrintContext, removed: ReadonlySet<string>): PrintItem[] {
-  const items: PrintItem[] = [{ Fill: { rect: { x: 0, y: 0, w: region.width, h: region.height }, color: paperColor(region.paper) } }];
+  const items: PrintItem[] = [
+    { Fill: { rect: { x: 0, y: 0, w: region.width, h: region.height }, color: paperColor(region.paper, region.inks) } },
+  ];
   const { spread } = region;
   for (const frame of spread.frames) items.push(...frameItems(book, frame, region, ctx, removed));
   for (const frame of spread.frames) {
-    // A frame that holds no photo (empty, removed, unknown) prints no caption either.
-    if (!holdsPhoto(frame, ctx, removed)) continue;
+    // The caption strip is the frame's whether or not it holds a photo.
+    if (!usable(frame.rect)) continue;
     const { caption } = frameParts(frame, book.settings.captionStyle);
     if (caption !== null) items.push(...textItems(caption, frame.caption, book.settings.captionStyle, region, ctx));
   }
@@ -303,6 +381,51 @@ function pagesOf(book: Book, spreadIndex: number): { left: boolean; right: boole
   return { left: spreadIndex > 0, right: spreadIndex < book.spreads.length - 1 };
 }
 
+function spreadOuter(book: Book, spreadIndex: number): OuterTrim {
+  const has = pagesOf(book, spreadIndex);
+  return { top: 0, bottom: TRIM, left: has.left ? 0 : null, right: has.right ? 2 * TRIM : null };
+}
+
+/** The cover's trim inside its wrap, in cover space. */
+function coverOuter(book: Book): OuterTrim {
+  const { coverWrap, coverTrimH } = BLURB_12;
+  const panels = coverPanels(spineOf(book));
+  return { top: coverWrap, bottom: coverWrap + coverTrimH, left: coverWrap, right: panels.front.x + panels.front.w };
+}
+
+const isSpread = (book: Book, spreadIndex: number) => Number.isInteger(spreadIndex) && spreadIndex >= 0 && spreadIndex < book.spreads.length;
+
+/**
+ * Whether a frame holding a photo draws its border. One rule: the frame asks
+ * for one (`frame.border`, or the book's setting when that is null), the
+ * book's border width is above 0, and no edge of the frame is on or past the
+ * top, bottom or outside trim edge of its spread (the fold does not count). A
+ * frame that reaches the trim has no border, whichever asked, with or without
+ * bleed. `spreadIndex` outside the spreads (-1) is the cover, whose trim is
+ * the one inside its wrap.
+ */
+export function hasBorder(book: Book, spreadIndex: number, frame: Frame): boolean {
+  if (!usable(frame.rect)) return false;
+  const outer = isSpread(book, spreadIndex) ? spreadOuter(book, spreadIndex) : coverOuter(book);
+  return borderRule(frame, book.settings, touches(frame.rect, outer));
+}
+
+/**
+ * What a frame prints on Blurb's pages, in spread space (or cover space for
+ * `spreadIndex` -1), for the editor to draw exactly that: the border fill,
+ * the photo rect after the bleed extension and the border inset with its
+ * final crop (after any refit of a crop of the wrong shape, and the slide or
+ * zoom the bleed may need), and the caption strip. `photo` is the photo's
+ * upright pixel size, or undefined when the frame shows no photo (empty,
+ * removed, not in the library): then only the caption strip is given.
+ */
+export function printedFrame(book: Book, spreadIndex: number, frame: Frame, photo: { width: number; height: number } | undefined): PrintedFrame {
+  const space: FrameSpace = isSpread(book, spreadIndex)
+    ? { outer: spreadOuter(book, spreadIndex), bleed: BLEED, fold: null }
+    : { outer: coverOuter(book), bleed: 0, fold: null };
+  return frameGeometry(book.settings, frame, photo, space);
+}
+
 function pageRegion(book: Book, spreadIndex: number, side: 'left' | 'right', origin: { x: number; y: number }, shape: PageShape): Region {
   const spread = book.spreads[spreadIndex];
   const has = pagesOf(book, spreadIndex);
@@ -316,8 +439,8 @@ function pageRegion(book: Book, spreadIndex: number, side: 'left' | 'right', ori
     offset: { x: origin.x - trimX, y: origin.y },
     width: shape.width,
     height: shape.height,
-    outer: { top: 0, bottom: TRIM, left: has.left ? 0 : null, right: has.right ? 2 * TRIM : null },
-    bleed: shape.bleed,
+    space: { outer: spreadOuter(book, spreadIndex), bleed: shape.bleed, fold: shape.foldBleed ? side : null },
+    inks: shape.inks ?? 'blurb',
     onPage: side === 'left' ? (x0) => x0 < FOLD - EDGE : (_x0, x1) => x1 > FOLD + EDGE,
   };
 }
@@ -355,7 +478,7 @@ export function blurbPagesJob(book: Book, ctx: PrintContext): PrintJob {
   return { title: book.title, pages };
 }
 
-/** Thin black-ink lines along the trim edges, in the bleed margin at each corner. */
+/** Thin black lines along the trim edges, in the bleed margin at each corner (sRGB black: the plain PDF). */
 function trimMarks(page: { width: number; height: number; trim: Rect }): PrintItem[] {
   const t = page.trim;
   const half = MARK_WIDTH / 2;
@@ -371,7 +494,7 @@ function trimMarks(page: { width: number; height: number; trim: Rect }): PrintIt
       marks.push({ x: x - half, y: top, w: MARK_WIDTH, h: len });
     }
   }
-  return marks.filter(usable).map((rect) => ({ Fill: { rect, color: 'BlackInk' } }));
+  return marks.filter(usable).map((rect) => ({ Fill: { rect, color: SRGB_BLACK } }));
 }
 
 /** The cover's spine: the override, else the table's, else none for a page count the table refuses. */
@@ -386,8 +509,6 @@ function coverRegion(book: Book, panel: 'front' | 'back', b: number): { region: 
   const p = panels[panel];
   const cover = book.cover;
   const paper = (panel === 'front' ? cover.paper.right : cover.paper.left) ?? book.settings.paperColor;
-  const { coverWrap, coverTrimH } = BLURB_12;
-  const coverTrimW = panels.back.w + panels.spine.w + panels.front.w;
   const region: Region = {
     spread: cover,
     paper,
@@ -395,8 +516,8 @@ function coverRegion(book: Book, panel: 'front' | 'back', b: number): { region: 
     width: p.w + 2 * b,
     height: p.h + 2 * b,
     // The cover's own trim decides a frame's border; cover frames are not extended (the cover has its wrap).
-    outer: { top: coverWrap, bottom: coverWrap + coverTrimH, left: coverWrap, right: coverWrap + coverTrimW },
-    bleed: 0,
+    space: { outer: coverOuter(book), bleed: 0, fold: null },
+    inks: 'srgb',
     onPage: () => true,
   };
   return { region, trim: { x: b, y: b, w: p.w, h: p.h } };
@@ -404,13 +525,16 @@ function coverRegion(book: Book, panel: 'front' | 'back', b: number): { region: 
 
 /**
  * The book without Blurb's rules: one page per book page at the trim size,
- * or with 9 pt of bleed on all four sides; trim marks in the bleed when asked
- * (only with bleed); the front cover panel first and the back last when asked.
+ * or with 9 pt of bleed on all four sides (a borderless frame on the fold runs
+ * into the fold-side bleed too); trim marks in the bleed when asked (only with
+ * bleed); the front cover panel first and the back last when asked. Black is
+ * sRGB black throughout, for the plain PDF's sRGB profile.
  */
 export function plainJob(book: Book, ctx: PrintContext, opts: { bleed: boolean; marks: boolean; covers: boolean }): PrintJob {
   const removed = removedSet(book);
   const b = opts.bleed ? BLEED : 0;
-  const shape: PageShape = { width: TRIM + 2 * b, height: TRIM + 2 * b, bleed: b };
+  // Each page is its own sheet: bleed at the fold too, and black as sRGB (the plain PDF's profile is sRGB).
+  const shape: PageShape = { width: TRIM + 2 * b, height: TRIM + 2 * b, bleed: b, foldBleed: true, inks: 'srgb' };
   const trim: RectPt = { x: b, y: b, w: TRIM, h: TRIM };
   const pages: PrintPage[] = [];
   const add = (page: PrintPage) => {

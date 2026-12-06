@@ -125,7 +125,7 @@ export function coverCrop(photoW: number, photoH: number, frameW: number, frameH
  * its own centre. Its width decides its size (or `zoom`, the share of the
  * cover fit it shows), up to the cover fit and down to a twentieth of that.
  */
-function fitCrop(crop: Crop, photoAspect: number, frameAspect: number, zoom?: number): Crop {
+export function fitCrop(crop: Crop, photoAspect: number, frameAspect: number, zoom?: number): Crop {
   const max = maxCrop(photoAspect, frameAspect);
   const wanted = zoom === undefined ? crop.w : zoom * max.w;
   const w = Math.min(max.w, Math.max(max.w / MAX_ZOOM, wanted));

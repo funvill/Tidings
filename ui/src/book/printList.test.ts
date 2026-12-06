@@ -4,7 +4,7 @@ import type { PrintJob } from '../api/bindings/PrintJob';
 import { coverPanels, spinePt } from './blurb';
 import { applyLayout, BUILT_IN_LAYOUTS, type LayoutDef } from './layouts';
 import { newBook, type Book, type Frame, type Rect, type TextBox } from './model';
-import { blurbPagesJob, CAPTION_LINE, frameParts, pageItems, plainJob, type PrintContext } from './printList';
+import { blurbPagesJob, CAPTION_LINE, frameParts, hasBorder, pageItems, plainJob, printedFrame, type PrintContext } from './printList';
 import type { Measure } from './textLayout';
 
 // ------------------------------------------------------------------ helpers
@@ -19,6 +19,8 @@ const fillOf = (it: PrintItem): Fill | undefined => ('Fill' in it ? it.Fill : un
 const photos = (items: PrintItem[]) => items.map(photoOf).filter((p) => p !== undefined);
 const texts = (items: PrintItem[]) => items.map(textOf).filter((t) => t !== undefined);
 const fills = (items: PrintItem[]) => items.map(fillOf).filter((f) => f !== undefined);
+
+const SRGB_BLACK = { Srgb: { r: 0, g: 0, b: 0 } };
 
 /** Half the size in points per character: easy to reason about. */
 const measure: Measure = (text, style) => text.length * style.size * 0.5;
@@ -285,11 +287,12 @@ describe('plainJob', () => {
     expect(job.pages[2]!.items).toHaveLength(1);
   });
 
-  it('adds thin black-ink trim marks in the bleed corners only with bleed', () => {
+  it('adds thin black trim marks in the bleed corners only with bleed', () => {
     const b = book();
+    const isBlack = (c: unknown) => JSON.stringify(c) === JSON.stringify(SRGB_BLACK);
     const marked = plainJob(b, ctx, { bleed: true, marks: true, covers: false });
     for (const p of marked.pages) {
-      const marks = fills(p.items).filter((f) => f.color === 'BlackInk');
+      const marks = fills(p.items).filter((f) => isBlack(f.color));
       expect(marks).toHaveLength(8);
       for (const m of marks) {
         expect(Math.min(m.rect.w, m.rect.h)).toBeLessThanOrEqual(0.5);
@@ -300,10 +303,60 @@ describe('plainJob', () => {
         expect(m.rect.x >= 0 && m.rect.y >= 0 && m.rect.x + m.rect.w <= p.width && m.rect.y + m.rect.h <= p.height).toBe(true);
       }
       // drawn last, over everything
-      expect(p.items.slice(-8).every((it) => fillOf(it)?.color === 'BlackInk')).toBe(true);
+      expect(p.items.slice(-8).every((it) => isBlack(fillOf(it)?.color))).toBe(true);
     }
     const unbled = plainJob(b, ctx, { bleed: false, marks: true, covers: false });
-    for (const p of unbled.pages) expect(fills(p.items).filter((f) => f.color === 'BlackInk')).toHaveLength(0);
+    for (const p of unbled.pages) expect(fills(p.items).filter((f) => isBlack(f.color))).toHaveLength(0);
+  });
+
+  it('writes black as sRGB black (the plain PDF has an sRGB profile, so no ink black)', () => {
+    const b = book();
+    b.spreads[1]!.paper.left = { kind: 'black' };
+    b.settings.border.color = { kind: 'black' };
+    b.spreads[1]!.frames.push(frame({ x: 100, y: 100, w: 200, h: 150 }, 'p1', { caption: 'Kyoto' }));
+    b.spreads[1]!.texts.push(textBox({ x: 100, y: 400, w: 300, h: 40 }, 'Text', b));
+    const job = plainJob(b, ctx, { bleed: true, marks: true, covers: true });
+    const colours = job.pages.flatMap((p) => p.items).map((it) => fillOf(it)?.color ?? textOf(it)?.color);
+    expect(colours).not.toContain('BlackInk');
+    expect(colours).not.toContain('RichBlack');
+    const page = job.pages[2]!.items; // book page 2, after the front cover
+    expect(fillOf(page[0]!)?.color).toEqual(SRGB_BLACK);
+    expect(fillOf(page[1]!)?.color).toEqual(SRGB_BLACK);
+    expect(texts(page).map((t) => t.color)).toEqual([SRGB_BLACK, SRGB_BLACK]);
+    // the Blurb job keeps ink black
+    const blurb = blurbPage(b, 2);
+    expect(fillOf(blurb[0]!)?.color).toBe('RichBlack');
+    expect(fillOf(blurb[1]!)?.color).toBe('BlackInk');
+    expect(texts(blurb).map((t) => t.color)).toEqual(['BlackInk', 'BlackInk']);
+  });
+
+  it('with bleed, a frame at the fold is extended into the fold-side bleed (each page is its own sheet)', () => {
+    const b = book();
+    applyLayout(b.spreads[1]!, 'right', def('full-page'), b.settings);
+    b.spreads[1]!.frames[0]!.photoId = 'p1';
+    b.spreads[1]!.frames.push(frame({ x: 446, y: 100, w: 400, h: 300 }, 'p1', { border: false, crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } }));
+    const job = plainJob(b, ctx, { bleed: true, marks: false, covers: false });
+    const [full] = photos(job.pages[2]!.items);
+    expectRect(full!.rect, { x: 0, y: 0, w: 864, h: 864 });
+    expectUnstretched(full!);
+    const [left] = photos(job.pages[1]!.items);
+    expectRect(left!.rect, { x: 455, y: 109, w: 409, h: 300 });
+    // the picture stays put: P spans 500 pt from x = 396; 9 pt more is 0.018
+    expectRect(left!.crop, { x: 0.1, y: 0.1, w: 0.818, h: 0.8 });
+    // not into the other page
+    expect(photos(job.pages[2]!.items)).toHaveLength(1);
+    // without bleed, and on Blurb pages, nothing is extended at the fold
+    const plain = plainJob(b, ctx, { bleed: false, marks: false, covers: false });
+    expectRect(photos(plain.pages[1]!.items)[0]!.rect, { x: 446, y: 100, w: 400, h: 300 });
+    expectRect(photos(blurbPage(b, 2))[0]!.rect, { x: 455, y: 109, w: 400, h: 300 });
+    expectRect(photos(blurbPage(b, 3))[0]!.rect, { x: 0, y: 0, w: 855, h: 864 });
+  });
+
+  it('with bleed, a bordered frame at the fold keeps its border on the trim line and is not extended', () => {
+    const b = book();
+    b.spreads[1]!.frames.push(frame({ x: 446, y: 100, w: 400, h: 300 }, 'p1'));
+    const job = plainJob(b, ctx, { bleed: true, marks: false, covers: false });
+    expectRect(fills(job.pages[1]!.items)[1]!.rect, { x: 455, y: 109, w: 400, h: 300 });
   });
 
   it('with covers puts the front panel first and the back panel last', () => {
@@ -617,5 +670,130 @@ describe('a whole book', () => {
     const job = plainJob(bigBook(), ctx, { bleed: true, marks: true, covers: true });
     expect(job.pages).toHaveLength(242);
     expectSound(job);
+  });
+});
+
+// ------------------------------------------------------------ fix round 1
+
+describe('a stored crop of the wrong shape', () => {
+  it('is refitted about its centre to the frame shape, inside the photo, never stretched', () => {
+    const b = book();
+    // a 4:3 photo's whole picture in a square frame: the shapes disagree
+    b.spreads[1]!.frames.push(frame({ x: 100, y: 100, w: 300, h: 300 }, 'p1', { border: false, crop: { x: 0, y: 0, w: 1, h: 1 } }));
+    const [p] = photos(blurbPage(b, 2));
+    expectRect(p!.crop, { x: 0.125, y: 0, w: 0.75, h: 1 });
+    expectUnstretched(p!);
+  });
+
+  it('a photo relinked to a file of another shape keeps its crop centre and is not stretched', () => {
+    const c = ctxWith([{ id: 'r1', width: 1000, height: 1500 }]);
+    const b = book();
+    // the crop was made for a 1500 × 1000 file: {1/6, 0, 2/3, 1} is square there
+    b.spreads[1]!.frames.push(frame({ x: 100, y: 100, w: 300, h: 300 }, 'r1', { border: false, crop: { x: 1 / 6, y: 0, w: 2 / 3, h: 1 } }));
+    const [p] = photos(blurbPage(b, 2, c));
+    expectUnstretched(p!, c);
+    expectRect(p!.crop, { x: 1 / 6, y: 0.5 - 2 / 9, w: 2 / 3, h: 4 / 9 });
+    const shape = (p!.crop.w * 1000) / (p!.crop.h * 1500);
+    expect(close(shape, p!.rect.w / p!.rect.h)).toBe(true);
+  });
+
+  it('a crop of the right shape is used as it is', () => {
+    const b = book();
+    b.spreads[1]!.frames.push(frame({ x: 100, y: 100, w: 400, h: 300 }, 'p1', { border: false, crop: { x: 0.05, y: 0.15, w: 0.8, h: 0.8 } }));
+    expect(photos(blurbPage(b, 2))[0]!.crop).toEqual({ x: 0.05, y: 0.15, w: 0.8, h: 0.8 });
+  });
+});
+
+describe('hasBorder', () => {
+  const style = (b: Book) => b.settings;
+  it('one rule: the frame or the book asks for a border, and no edge of the frame reaches the top, bottom or outside trim', () => {
+    const b = book();
+    const inside = frame({ x: 100, y: 100, w: 200, h: 150 });
+    const top = frame({ x: 100, y: 0, w: 200, h: 150 });
+    const outside = frame({ x: 1500, y: 100, w: 192, h: 150 });
+    const fold = frame({ x: 646, y: 100, w: 200, h: 150 });
+    expect(hasBorder(b, 1, inside)).toBe(true);
+    expect(hasBorder(b, 1, fold)).toBe(true);
+    // touching one trim edge: no border, whether the book or the frame asked
+    expect(hasBorder(b, 1, top)).toBe(false);
+    expect(hasBorder(b, 1, { ...top, border: true })).toBe(false);
+    expect(hasBorder(b, 1, outside)).toBe(false);
+    expect(hasBorder(b, 1, { ...outside, border: true })).toBe(false);
+    // asked off
+    expect(hasBorder(b, 1, { ...inside, border: false })).toBe(false);
+    style(b).border.on = false;
+    expect(hasBorder(b, 1, inside)).toBe(false);
+    expect(hasBorder(b, 1, { ...inside, border: true })).toBe(true);
+    style(b).border.width = 0;
+    expect(hasBorder(b, 1, { ...inside, border: true })).toBe(false);
+  });
+
+  it('agrees with the print: a frame touching one trim edge prints no border fill, with or without border: true', () => {
+    for (const border of [null, true]) {
+      const b = book();
+      b.spreads[1]!.frames.push(frame({ x: 100, y: 0, w: 200, h: 150 }, 'p1', { border }));
+      const items = blurbPage(b, 2);
+      expect(fills(items)).toHaveLength(1);
+      expect(photos(items)[0]!.rect).toEqual({ x: 109, y: 0, w: 200, h: 159 });
+    }
+  });
+});
+
+describe('printedFrame', () => {
+  const P1 = { width: 1000, height: 750 };
+
+  it('gives the screen the border, the photo rect and crop and the caption strip the print uses, in spread space', () => {
+    const b = book();
+    const f = frame({ x: 900, y: 100, w: 200, h: 150 }, 'p1', { caption: 'Kyoto' });
+    b.spreads[1]!.frames.push(f);
+    const got = printedFrame(b, 1, f, P1);
+    const line = 9 * CAPTION_LINE;
+    expect(got.border).toEqual({ rect: { x: 900, y: 100, w: 200, h: 150 - line }, width: 1, color: { kind: 'white' } });
+    const items = blurbPage(b, 3);
+    const p = photos(items)[0]!;
+    expectRect(got.photo!.rect, { x: p.rect.x + 846, y: p.rect.y - 9, w: p.rect.w, h: p.rect.h });
+    expect(got.photo!.crop).toEqual(p.crop);
+    expect(got.caption).toEqual({ x: 900, y: 250 - line, w: 200, h: line });
+  });
+
+  it('includes the bleed extension and the crop after it', () => {
+    const b = book();
+    const f = frame({ x: 0, y: 0, w: 400, h: 300 }, 'p1', { crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } });
+    const got = printedFrame(b, 1, f, P1);
+    expect(got.border).toBeNull();
+    expectRect(got.photo!.rect, { x: -9, y: -9, w: 409, h: 309 });
+    expectRect(got.photo!.crop, { x: 0.082, y: 0.076, w: 0.818, h: 0.824 });
+  });
+
+  it('includes the refit of a crop of the wrong shape', () => {
+    const b = book();
+    const f = frame({ x: 100, y: 100, w: 300, h: 300 }, 'r1', { border: false, crop: { x: 1 / 6, y: 0, w: 2 / 3, h: 1 } });
+    expectRect(printedFrame(b, 1, f, { width: 1000, height: 1500 }).photo!.crop, { x: 1 / 6, y: 0.5 - 2 / 9, w: 2 / 3, h: 4 / 9 });
+  });
+
+  it('an empty frame has no photo and no border but keeps its caption strip', () => {
+    const b = book();
+    const f = frame({ x: 100, y: 100, w: 200, h: 150 }, null, { caption: 'Here', captionSpace: 14.4 });
+    expect(printedFrame(b, 1, f, undefined)).toEqual({ border: null, photo: null, caption: { x: 100, y: 250, w: 200, h: 14.4 } });
+  });
+
+  it('on the cover, nothing is extended', () => {
+    const b = book();
+    const f = frame({ x: 0, y: 0, w: 300, h: 200 }, 'p2', { border: false });
+    expect(printedFrame(b, -1, f, { width: 1500, height: 1000 }).photo!.rect).toEqual({ x: 0, y: 0, w: 300, h: 200 });
+  });
+});
+
+describe('captions on frames without a photo', () => {
+  it('an empty frame and a frame whose photo was removed still print their captions', () => {
+    const b = book();
+    b.removed = ['p1'];
+    b.spreads[1]!.frames.push(frame({ x: 100, y: 100, w: 200, h: 150 }, null, { caption: 'Empty here', captionSpace: 14.4 }));
+    b.spreads[1]!.frames.push(frame({ x: 400, y: 100, w: 200, h: 150 }, 'p1', { caption: 'Removed here' }));
+    b.spreads[1]!.frames.push(frame({ x: 100, y: 400, w: 200, h: 150 }, 'nope', { caption: 'Unknown here' }));
+    const items = blurbPage(b, 2);
+    expect(photos(items)).toHaveLength(0);
+    expect(fills(items)).toHaveLength(1);
+    expect(texts(items).map((t) => t.text)).toEqual(['Empty here', 'Removed here', 'Unknown here']);
   });
 });
