@@ -1,7 +1,5 @@
+import { StartScreen } from "./StartScreen";
+
 export function App() {
-  return (
-    <main>
-      <h1>Tidings</h1>
-    </main>
-  );
+  return <StartScreen />;
 }

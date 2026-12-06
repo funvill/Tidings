@@ -1,0 +1,53 @@
+/* docs/09-visual-design.md, "Banners". Text is --text, never --muted. */
+
+.td-banner {
+  position: relative;
+  z-index: var(--z-bar);
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--size-bar);
+  padding: var(--space-2) var(--space-4);
+  color: var(--text);
+}
+
+.td-banner__text {
+  flex: 1;
+}
+
+.td-banner__actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.td-banner--info {
+  background: var(--info-soft);
+}
+
+.td-banner--info .td-banner__icon {
+  color: var(--select);
+}
+
+.td-banner--ok {
+  background: var(--ok-soft);
+}
+
+.td-banner--ok .td-banner__icon {
+  color: var(--ok);
+}
+
+.td-banner--warn {
+  background: var(--warn-soft);
+}
+
+.td-banner--warn .td-banner__icon {
+  color: var(--warn);
+}
+
+.td-banner--error {
+  background: var(--error-soft);
+}
+
+.td-banner--error .td-banner__icon {
+  color: var(--error);
+}

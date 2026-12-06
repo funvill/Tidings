@@ -1,0 +1,28 @@
+.td-start {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+}
+
+.td-start__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  height: var(--size-bar);
+  padding: 0 var(--space-5);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.td-start__name {
+  font: var(--text-lg);
+}
+
+.td-start__body {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
