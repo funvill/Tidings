@@ -1,14 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Rect } from "../book/blurb";
 import type { TextStyle } from "../book/model";
+import { LINE_HEIGHT } from "../book/textLayout";
 import { Tooltip } from "../controls";
 import { Icon } from "../icons";
 import { editorText } from "../text/editor";
 import { cssColor, type TextDrawing, type TextLineDrawing } from "./drawing";
 import { CSS_FAMILY } from "./fonts";
-import { placeAt, px } from "./space";
+import { BLEED, placeAt, px, TRIM } from "./space";
 
 const ANCHOR = { left: "start", centre: "middle", right: "end" } as const;
+/** The room a mark under a box needs, in CSS pixels. */
+const MARK_ROOM = 32;
+
+/** Whether a mark under the box would be cut off at the foot of the page: then it goes inside the box. */
+const markInside = (box: Rect, zoom: number) => (TRIM + BLEED - (box.y + box.h)) * zoom < MARK_ROOM;
 
 interface TextLinesProps {
   /** The box the lines belong to, in points; the lines may run outside it. */
@@ -66,10 +72,10 @@ interface TextViewProps {
 }
 
 /** A mark naming the characters the font can't print: a warning icon and words, the full reason in a tooltip. */
-export function CantPrint({ chars, className }: { chars: string[]; className: string }) {
+export function CantPrint({ chars, className, inside = false }: { chars: string[]; className: string; inside?: boolean }) {
   return (
     <Tooltip text={editorText.cantPrintTip(chars)}>
-      <span className={`td-badge ${className}`} tabIndex={-1}>
+      <span className={`td-badge ${className}${inside ? " td-badge--inside" : ""}`} tabIndex={-1}>
         <Icon name="warning" size="sm" />
         <span>{editorText.cantPrint(chars)}</span>
       </span>
@@ -89,7 +95,7 @@ export function TextView({ drawing, text, zoom, hidden = false, selected = false
       style={placeAt(drawing.rect, zoom)}
     >
       {!editing && <TextLines box={drawing.rect} lines={drawing.lines} zoom={zoom} className="td-text__lines" at={drawing.rect} />}
-      {!editing && unsupported.length > 0 && <CantPrint chars={unsupported} className="td-text__warning" />}
+      {!editing && unsupported.length > 0 && <CantPrint chars={unsupported} className="td-text__warning" inside={markInside(drawing.rect, zoom)} />}
     </div>
   );
 }
@@ -103,24 +109,39 @@ interface TextEditorProps {
   label: string;
   /** Characters of the text the font can't draw. */
   unsupportedIn: (text: string) => string[];
-  /** Escape or clicking away: the text is kept. */
+  /** Escape, clicking away, or the editor going (another spread shown): the text is kept. */
   onDone: (text: string) => void;
 }
 
 /**
  * Text edited in place: a textarea over the box in the box's font, size,
- * colour and alignment. Escape or clicking away keeps what was typed;
- * characters the font lacks are named as they are typed.
+ * colour, alignment and line pitch, so the lines sit where print puts them.
+ * Escape (not while an input method is composing), clicking away, or the
+ * editor going keeps what was typed; characters the font lacks are named as
+ * they are typed.
  */
 export function TextEditor({ box, style, value, zoom, label, unsupportedIn, onDone }: TextEditorProps) {
   const [draft, setDraft] = useState(value);
   const area = useRef<HTMLTextAreaElement>(null);
   const done = useRef(false);
+  const latest = useRef({ draft: value, onDone });
+  useLayoutEffect(() => {
+    latest.current = { draft, onDone };
+  });
   const finish = (text: string) => {
     if (done.current) return;
     done.current = true;
     onDone(text);
   };
+  // Gone without Escape or a blur (another spread shown): what was typed is kept.
+  useEffect(
+    () => () => {
+      if (done.current) return;
+      done.current = true;
+      latest.current.onDone(latest.current.draft);
+    },
+    [],
+  );
   useEffect(() => {
     const el = area.current;
     if (el === null) return;
@@ -142,18 +163,19 @@ export function TextEditor({ box, style, value, zoom, label, unsupportedIn, onDo
           fontSize: px(style.size, zoom),
           color: cssColor(style.color),
           textAlign: style.align === "centre" ? "center" : style.align,
+          lineHeight: LINE_HEIGHT,
         }}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={(e) => finish(e.currentTarget.value)}
         onKeyDown={(e) => {
-          if (e.key !== "Escape") return;
+          if (e.key !== "Escape" || e.nativeEvent.isComposing) return;
           e.preventDefault();
           e.stopPropagation();
           finish(e.currentTarget.value);
         }}
         onPointerDown={(e) => e.stopPropagation()}
       />
-      {lacking.length > 0 && <CantPrint chars={lacking} className="td-text-editor__warning" />}
+      {lacking.length > 0 && <CantPrint chars={lacking} className="td-text-editor__warning" inside={markInside(box, zoom)} />}
     </div>
   );
 }

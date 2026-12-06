@@ -18,7 +18,7 @@ import {
 } from "../book/store";
 import { showToast } from "../controls/toastQueue";
 import { stageDropAt } from "../editor/dragStore";
-import { addPhotos } from "../library/adding";
+import { addPhotos, addPhotosToPlace } from "../library/adding";
 import { forgetFailedThumbnails } from "../library/thumbnails";
 import { resetLibraryView } from "../library/view";
 import { bookText, problemReason } from "../text/book";
@@ -246,7 +246,9 @@ export async function handleDrop(paths: string[], at?: { x: number; y: number })
     await handleOpenRequest({ books, photos });
     return;
   }
-  place(await addPhotos(photos));
+  // A photo the book had removed comes back in the placing's undo step.
+  const taken = await addPhotosToPlace(photos);
+  place(taken.ids, taken.back);
 }
 
 /**

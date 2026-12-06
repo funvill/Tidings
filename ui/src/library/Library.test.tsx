@@ -465,3 +465,77 @@ describe("the library", () => {
     expect(grid).toThrow();
   });
 });
+
+describe("placing from the library and the stage", () => {
+  // Gives the stage a size: jsdom lays nothing out, so the spread is drawn from 0, 0.
+  const sizeStage = () => {
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    return vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("td-stage__view") ? DOMRect.fromRect({ x: 0, y: 0, width: 3000, height: 2000 }) : real.call(this);
+    });
+  };
+  const atSpread2 = () =>
+    act(() => {
+      useBook.getState().goToSpread(2);
+      useBook.getState().setZoom(1);
+    });
+  const empty = (x = 100) => ({ ...placed("none", x), photoId: null });
+
+  it("brings back a removed photo dropped on the spread and places it, in one undo step", async () => {
+    const ids = await makeBook({ photos: photoPaths(2), arrange: (book) => book.spreads[2]!.frames.push(empty()) });
+    await openInApp();
+    atSpread2();
+    const spy = sizeStage();
+    const two = ids.get("IMG_0002.jpg")!;
+    act(() => useBook.getState().change("Remove", (d) => void d.removed.push(two)));
+    act(() => fake.control.emitFilesDropped({ paths: photoPaths(1, 2), x: 159, y: 159 }));
+    await waitFor(() => expect(useBook.getState().book!.spreads[2]!.frames[0]!.photoId).toBe(two));
+    expect(useBook.getState().book!.removed).toEqual([]);
+    act(() => useBook.getState().undo());
+    expect(useBook.getState().book!.spreads[2]!.frames[0]!.photoId).toBeNull();
+    expect(useBook.getState().book!.removed).toEqual([two]);
+    spy.mockRestore();
+  });
+
+  it("pastes and places at the pointer with Ctrl+V on the spread, and only adds with it elsewhere", async () => {
+    await makeBook({ photos: photoPaths(1) });
+    await openInApp();
+    atSpread2();
+    const spy = sizeStage();
+    const spread = document.querySelector(".td-spread") as HTMLElement;
+    fireEvent.pointerMove(spread, { clientX: 1209, clientY: 409 });
+    spread.focus();
+    fake.control.queuePaste({ added: [photoRecord("C:\\Photos\\A.jpg")], already: [], refused: [] });
+    await userEvent.keyboard("{Control>}v{/Control}");
+    await waitFor(() => expect(useBook.getState().book!.spreads[2]!.frames).toHaveLength(1));
+    const r = useBook.getState().book!.spreads[2]!.frames[0]!.rect;
+    expect(r.x + r.w / 2).toBeCloseTo(1200, 6);
+    expect(r.y + r.h / 2).toBeCloseTo(400, 6);
+    // From the library, a paste only adds.
+    grid().focus();
+    fake.control.queuePaste({ added: [photoRecord("C:\\Photos\\B.jpg")], already: [], refused: [] });
+    await userEvent.keyboard("{Control>}v{/Control}");
+    expect(await screen.findByText("Added 1 photo", {}, { timeout: 2000 })).toBeInTheDocument();
+    await waitFor(() => expect(tiles()).toHaveLength(3));
+    expect(useBook.getState().book!.spreads[2]!.frames).toHaveLength(1);
+    spy.mockRestore();
+  });
+
+  it("places the selected photos on the page's first empty frames with Enter, and says what found none", async () => {
+    await makeBook({ photos: photoPaths(3), arrange: (book) => book.spreads[2]!.frames.push(empty(100), empty(400)) });
+    await openInApp();
+    atSpread2();
+    await userEvent.click(tile("IMG_0001.jpg"));
+    await userEvent.keyboard("{Shift>}{ArrowRight}{ArrowRight}{/Shift}");
+    expect(useBook.getState().selection.photos).toHaveLength(3);
+    await userEvent.keyboard("{Enter}");
+    const lib = useBook.getState().library;
+    expect(useBook.getState().book!.spreads[2]!.frames.map((f) => f.photoId)).toEqual([lib[0]!.id, lib[1]!.id]);
+    expect(await screen.findByText("1 photo not placed: no empty frame")).toBeInTheDocument();
+    // The same as a button, for the pointer.
+    act(() => useBook.getState().undo());
+    await userEvent.click(tile("IMG_0003.jpg"));
+    await userEvent.click(screen.getByRole("button", { name: "Place on this page" }));
+    expect(useBook.getState().book!.spreads[2]!.frames.map((f) => f.photoId)).toEqual([lib[2]!.id, null]);
+  });
+});

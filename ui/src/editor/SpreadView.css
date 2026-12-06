@@ -7,6 +7,11 @@
   margin: auto;
 }
 
+/* The editor's spread takes every touch and pen drag itself: none scrolls or zooms the page. */
+.td-spread--editing {
+  touch-action: none;
+}
+
 /* The left page's trim corner: every child is placed from here. */
 .td-spread__origin {
   position: absolute;
@@ -372,7 +377,6 @@
   border: none;
   outline: var(--size-select) solid var(--select);
   background: transparent;
-  line-height: 1.2;
   resize: none;
 }
 
@@ -383,6 +387,15 @@
   left: 0;
   margin-top: var(--space-2);
   pointer-events: auto;
+}
+
+/* A box at the foot of the page has its mark inside, where the page does not cut it off. */
+.td-text__warning.td-badge--inside,
+.td-text-editor__warning.td-badge--inside {
+  top: auto;
+  bottom: var(--space-2);
+  left: var(--space-2);
+  margin-top: 0;
 }
 
 .td-text__warning .td-icon,

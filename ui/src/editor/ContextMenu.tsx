@@ -1,4 +1,4 @@
-import { bringToFront, clearFrame, deleteItems, sendToBack, setFrameBorder } from "../book/edit";
+import { bringToFront, clearFrame, deleteItems, sendToBack, setFrameBorder, swapPhotos } from "../book/edit";
 import type { Book, Frame, TextBox } from "../book/model";
 import { hasBorder } from "../book/printList";
 import { useBook } from "../book/store";
@@ -6,6 +6,7 @@ import { Menu, type MenuEntry } from "../controls";
 import type { Point } from "../controls/place";
 import { editorText } from "../text/editor";
 import type { FrameDrawing } from "./drawing";
+import { readingOrder } from "./geometry";
 
 /** What the menu asks of the editor: the commands that open something on the stage. */
 export interface MenuActions {
@@ -19,28 +20,71 @@ export interface MenuActions {
 
 const change = (label: string, fn: (d: Book) => void) => useBook.getState().change(label, fn);
 
-/** The commands for a frame: crop, remove its photo, delete it, its caption, its border, its stacking. */
-export function frameMenu(book: Book, index: number, frame: Frame, state: FrameDrawing["state"], actions: MenuActions): MenuEntry[] {
+const holds = (book: Book, f: Frame) => f.photoId !== null && !book.removed.includes(f.photoId);
+
+/** The frames before and after this one that hold a photo, in reading order on the spread (left page, then right). */
+function neighbours(book: Book, index: number, frame: Frame): { previous: Frame | undefined; next: Frame | undefined } {
+  const spread = book.spreads[index];
+  if (spread === undefined) return { previous: undefined, next: undefined };
+  const order = [...readingOrder(spread, "left"), ...readingOrder(spread, "right")];
+  const at = order.findIndex((f) => f.id === frame.id);
+  const full = (f: Frame) => f.id !== frame.id && holds(book, f);
+  return { previous: order.slice(0, Math.max(0, at)).reverse().find(full), next: order.slice(at + 1).find(full) };
+}
+
+/**
+ * The commands for a frame: crop, swap its photo with the one before or
+ * after, remove its photo, delete it, its caption, its border, its
+ * stacking. Removing, deleting, the border and the stacking act on `ids`:
+ * the whole selection when the frame is in it.
+ */
+export function frameMenu(
+  book: Book,
+  index: number,
+  frame: Frame,
+  state: FrameDrawing["state"],
+  actions: MenuActions,
+  ids: readonly string[] = [frame.id],
+): MenuEntry[] {
   const why = state === "empty" ? editorText.noPhoto : state === "missing" ? editorText.photoMissing : undefined;
+  const spread = book.spreads[index];
+  const many = ids.includes(frame.id) ? [...ids] : [frame.id];
+  const frames = spread?.frames.filter((f) => many.includes(f.id)) ?? [frame];
+  const full = frames.filter((f) => holds(book, f));
   const on = hasBorder(book, index, frame);
   const couldBe = hasBorder(book, index, { ...frame, border: true });
   const borderReason = on || couldBe ? undefined : book.settings.border.width > 0 ? editorText.borderAtEdge : editorText.borderNoWidth;
+  const frameIds = frames.map((f) => f.id);
+  const { previous, next } = neighbours(book, index, frame);
+  const swapWhy = (other: Frame | undefined, none: string) => (state === "empty" ? editorText.noPhoto : other === undefined ? none : undefined);
   return [
     { id: "crop", label: editorText.crop, icon: "crop", disabledReason: why, onSelect: () => actions.crop(frame.id) },
+    {
+      id: "swap-previous",
+      label: editorText.swapPrevious,
+      disabledReason: swapWhy(previous, editorText.noPreviousPhoto),
+      onSelect: () => previous !== undefined && change(editorText.swapPhotos, (d) => swapPhotos(d, frame.id, previous.id)),
+    },
+    {
+      id: "swap-next",
+      label: editorText.swapNext,
+      disabledReason: swapWhy(next, editorText.noNextPhoto),
+      onSelect: () => next !== undefined && change(editorText.swapPhotos, (d) => swapPhotos(d, frame.id, next.id)),
+    },
     {
       id: "remove",
       label: editorText.removePhoto,
       icon: "x",
-      disabledReason: state === "empty" ? editorText.noPhoto : undefined,
-      onSelect: () => change(editorText.removePhoto, (d) => clearFrame(d, frame.id)),
+      disabledReason: full.length === 0 ? editorText.noPhoto : undefined,
+      onSelect: () => change(editorText.removePhoto, (d) => full.forEach((f) => clearFrame(d, f.id))),
     },
     {
       id: "delete",
       label: editorText.deleteFrame,
       icon: "trash",
       danger: true,
-      shortcut: state === "empty" ? "Delete" : undefined,
-      onSelect: () => change(editorText.deleteFrame, (d) => deleteItems(d, [frame.id])),
+      shortcut: full.length === 0 ? "Delete" : undefined,
+      onSelect: () => change(editorText.deleteFrame, (d) => deleteItems(d, many)),
     },
     "separator",
     {
@@ -53,16 +97,17 @@ export function frameMenu(book: Book, index: number, frame: Frame, state: FrameD
       id: "border",
       label: on ? editorText.borderOff : editorText.borderOn,
       disabledReason: borderReason,
-      onSelect: () => change(on ? editorText.borderOff : editorText.borderOn, (d) => setFrameBorder(d, frame.id, !on)),
+      onSelect: () => change(on ? editorText.borderOff : editorText.borderOn, (d) => frameIds.forEach((id) => setFrameBorder(d, id, !on))),
     },
     "separator",
-    { id: "front", label: editorText.bringToFront, icon: "arrow-up", onSelect: () => change(editorText.bringToFront, (d) => bringToFront(d, [frame.id])) },
-    { id: "back", label: editorText.sendToBack, icon: "arrow-down", onSelect: () => change(editorText.sendToBack, (d) => sendToBack(d, [frame.id])) },
+    { id: "front", label: editorText.bringToFront, icon: "arrow-up", onSelect: () => change(editorText.bringToFront, (d) => bringToFront(d, many)) },
+    { id: "back", label: editorText.sendToBack, icon: "arrow-down", onSelect: () => change(editorText.sendToBack, (d) => sendToBack(d, many)) },
   ];
 }
 
-/** The commands for a text box. */
-export function textMenu(text: TextBox, actions: MenuActions): MenuEntry[] {
+/** The commands for a text box; Delete acts on `ids`, the whole selection when the box is in it. */
+export function textMenu(text: TextBox, actions: MenuActions, ids: readonly string[] = [text.id]): MenuEntry[] {
+  const many = ids.includes(text.id) ? [...ids] : [text.id];
   return [
     { id: "edit", label: editorText.editText, icon: "pencil", shortcut: "Enter", onSelect: () => actions.editText(text.id) },
     {
@@ -71,7 +116,7 @@ export function textMenu(text: TextBox, actions: MenuActions): MenuEntry[] {
       icon: "trash",
       danger: true,
       shortcut: "Delete",
-      onSelect: () => change(editorText.deleteText, (d) => deleteItems(d, [text.id])),
+      onSelect: () => change(editorText.deleteText, (d) => deleteItems(d, many)),
     },
   ];
 }

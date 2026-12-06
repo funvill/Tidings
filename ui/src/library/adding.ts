@@ -4,6 +4,7 @@
 
 import { api, type AddResult } from "../api";
 import { shellHasShownBook } from "../app/shellBook";
+import type { Book } from "../book/model";
 import { useBook } from "../book/store";
 import { showToast } from "../controls/toastQueue";
 import { problemReason } from "../text/book";
@@ -22,13 +23,37 @@ function isProblemOf(error: unknown, kind: string): boolean {
  * of the photos the add named (new or already there), in order.
  */
 export function takeAddResult(path: string, result: AddResult): string[] {
+  return takeAdd(path, result, true).ids;
+}
+
+/**
+ * Photos an add named, for the stage to place, and those of them the book
+ * had removed. The removed ones are not yet brought back: the placing
+ * change brings them back, so the restore and the placing are one undo step.
+ */
+export interface ToPlace {
+  ids: string[];
+  back: string[];
+}
+
+/** Takes the book's removed photos in `back` off its removed list, on a draft. */
+export function bringBack(draft: Book, back: readonly string[]): void {
+  if (back.length === 0) return;
+  const gone = new Set(back);
+  draft.removed = draft.removed.filter((id) => !gone.has(id));
+}
+
+/** Brings back removed photos as their own undo step, when nothing placed them. */
+export function bringBackAlone(back: readonly string[]): void {
+  if (back.length > 0) useBook.getState().change(libraryText.addBack, (draft) => bringBack(draft, back));
+}
+
+function takeAdd(path: string, result: AddResult, restore: boolean): ToPlace {
   const state = useBook.getState();
-  if (state.path !== path || state.book === null) return [];
+  if (state.path !== path || state.book === null) return { ids: [], back: [] };
   const removed = new Set(state.book.removed);
   const back = new Set(result.already.filter((id) => removed.has(id)));
-  if (back.size > 0) {
-    state.change(libraryText.addBack, (draft) => void (draft.removed = draft.removed.filter((id) => !back.has(id))));
-  }
+  if (back.size > 0 && restore) bringBackAlone([...back]);
   const addedCount = result.added.length + back.size;
   const alreadyCount = result.already.length - back.size;
   const known = new Set(state.library.map((p) => p.id));
@@ -55,19 +80,24 @@ export function takeAddResult(path: string, result: AddResult): string[] {
       action: { label: libraryText.show, onAction: () => useLibraryView.getState().showRefused(refused) },
     });
   }
-  return named;
+  return { ids: named, back: [...back] };
 }
 
 /** Adds photos by path (files or folders) to the open book; resolves to the ids of the photos named. */
 export async function addPhotos(paths: string[]): Promise<string[]> {
+  return (await addPhotosToPlace(paths, true)).ids;
+}
+
+/** Adds photos by path for the stage to place; removed ones come back with the placing (see ToPlace) unless `restore`. */
+export async function addPhotosToPlace(paths: string[], restore = false): Promise<ToPlace> {
   const path = useBook.getState().path;
   // While another book is opening, the shell's photo commands would reach it.
-  if (path === null || paths.length === 0 || !shellHasShownBook()) return [];
+  if (path === null || paths.length === 0 || !shellHasShownBook()) return { ids: [], back: [] };
   try {
-    return takeAddResult(path, await api.photosAdd(paths));
+    return takeAdd(path, await api.photosAdd(paths), restore);
   } catch (error) {
     showToast({ kind: "error", message: libraryText.couldNotAdd(problemReason(error)) });
-    return [];
+    return { ids: [], back: [] };
   }
 }
 
@@ -79,13 +109,18 @@ export async function pickAndAddPhotos(): Promise<void> {
 
 /** Adds what the clipboard holds; resolves to the ids of the photos named. */
 export async function pastePhotos(): Promise<string[]> {
+  return (await pastePhotosToPlace(true)).ids;
+}
+
+/** Adds what the clipboard holds for the stage to place; removed ones come back with the placing (see ToPlace) unless `restore`. */
+export async function pastePhotosToPlace(restore = false): Promise<ToPlace> {
   const path = useBook.getState().path;
-  if (path === null || !shellHasShownBook()) return [];
+  if (path === null || !shellHasShownBook()) return { ids: [], back: [] };
   try {
-    return takeAddResult(path, await api.photosPaste());
+    return takeAdd(path, await api.photosPaste(), restore);
   } catch (error) {
     if (isProblemOf(error, "NothingToPaste")) showToast({ kind: "info", message: libraryText.nothingToPaste });
     else showToast({ kind: "error", message: libraryText.couldNotPaste(problemReason(error)) });
-    return [];
+    return { ids: [], back: [] };
   }
 }

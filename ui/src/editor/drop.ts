@@ -17,33 +17,46 @@ const isEmpty = (book: Book, f: Frame) => f.photoId === null || book.removed.inc
  * the rest fill the following empty frames (left page, then right, in
  * reading order). In a gap: each is inserted and the photos after it move
  * along. On paper: each gets a new frame there. Returns the photos pushed
- * off a full page, which go to Not placed.
+ * off a full page, which go to Not placed, and how many of the dropped
+ * photos found a place (on a frame, those past the last empty frame do not).
  */
-export function dropPhotos(book: Book, index: number, target: DropTarget, photos: PhotoInfo[], pt: Point): { pushedOut: string[] } {
+export function dropPhotos(book: Book, index: number, target: DropTarget, photos: PhotoInfo[], pt: Point): { pushedOut: string[]; placed: number } {
   const spread = book.spreads[index];
   const pushedOut: string[] = [];
-  if (spread === undefined || photos.length === 0) return { pushedOut };
+  if (spread === undefined || photos.length === 0) return { pushedOut, placed: 0 };
   if (target.kind === "frame") {
     const order = [...readingOrder(spread, "left"), ...readingOrder(spread, "right")];
     const start = order.findIndex((f) => f.id === target.id);
-    if (start < 0) return { pushedOut };
+    if (start < 0) return { pushedOut, placed: 0 };
     placePhoto(book, target.id, photos[0] as PhotoInfo);
     const rest = order.slice(start + 1).filter((f) => isEmpty(book, f));
+    let placed = 1;
     photos.slice(1).forEach((p, i) => {
       const f = rest[i];
-      if (f !== undefined) placePhoto(book, f.id, p);
+      if (f === undefined) return;
+      placePhoto(book, f.id, p);
+      placed++;
     });
+    return { pushedOut, placed };
   } else if (target.kind === "gap") {
     photos.forEach((p, i) => {
       const out = insertPhoto(book, spread.id, target.side, target.index + i, p).pushedOut;
       if (out !== null) pushedOut.push(out);
     });
   } else {
+    const at = target.at ?? pt;
     photos.forEach((p, i) => {
-      addFrame(book, spread.id, newFrameRect(p, { x: pt.x + i * CASCADE, y: pt.y + i * CASCADE }), p);
+      addFrame(book, spread.id, newFrameRect(p, { x: at.x + i * CASCADE, y: at.y + i * CASCADE }), p);
     });
   }
-  return { pushedOut };
+  return { pushedOut, placed: photos.length };
+}
+
+/** The first empty frame on the spread, left page then right, in reading order; null when every frame holds a photo. */
+export function firstEmptyFrame(book: Book, index: number): string | null {
+  const spread = book.spreads[index];
+  if (spread === undefined) return null;
+  return [...readingOrder(spread, "left"), ...readingOrder(spread, "right")].find((f) => isEmpty(book, f))?.id ?? null;
 }
 
 /** A frame's photo dragged to empty paper: a new frame there takes the photo and its caption; the old frame stays, empty. */

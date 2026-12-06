@@ -25,7 +25,7 @@ export interface SpreadViewProps {
   measure: Measure | null;
   /** The selected frames and text boxes, drawn with an even ring inside. */
   selected?: ReadonlySet<string>;
-  /** The text box being edited, whose lines are hidden. */
+  /** The text box, or the frame whose caption, is being edited: its lines are hidden under the editor. */
   editing?: string | null;
   /** Characters each text box's font can't draw, by id. */
   unsupported?: ReadonlyMap<string, string[]>;
@@ -95,7 +95,7 @@ export function SpreadView({
       ref={rootRef}
       {...handlers}
       tabIndex={focusable ? 0 : undefined}
-      className="td-spread"
+      className={focusable ? "td-spread td-spread--editing" : "td-spread"}
       data-spread-id={spread.id}
       role="group"
       aria-label={editorText.spread(pagesName(left, right))}
@@ -121,7 +121,7 @@ export function SpreadView({
               <FramePicture key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={zoom} />
             ))}
             {drawing.frames.map(
-              (f) => f.captions.length > 0 && <TextLines key={`caption-${f.id}`} box={f.rect} lines={f.captions} zoom={zoom} />,
+              (f) => f.captions.length > 0 && editing !== f.id && <TextLines key={`caption-${f.id}`} box={f.rect} lines={f.captions} zoom={zoom} />,
             )}
             {drawing.frames.map((f) => (
               <FrameView

@@ -93,7 +93,7 @@ function centreSide(rect: Rect): 'left' | 'right' {
 }
 
 /** The frames on a side, in reading order. A frame is on the side its centre is on. */
-function framesOn(spread: Spread, side: Side): Frame[] {
+export function framesOn(spread: Spread, side: Side): Frame[] {
   return spread.frames
     .filter((f) => side === 'spread' || centreSide(f.rect) === side)
     .sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);

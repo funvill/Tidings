@@ -14,6 +14,8 @@ export interface GridKeys {
   onClear(): void;
   onToggleFavourite(): void;
   onRemove(): void;
+  /** Enter: the selected photos go on the page on the stage. */
+  onPlace(): void;
 }
 
 interface PhotoGridProps {
@@ -112,6 +114,11 @@ export function PhotoGrid({
     }
     if (e.key === "Escape") {
       keys.onClear();
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      keys.onPlace();
       return;
     }
     if (photos.length === 0) return;

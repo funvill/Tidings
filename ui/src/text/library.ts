@@ -36,6 +36,10 @@ export const libraryText = {
   couldNotAdd: (reason: string) => `Couldn't add the photos: ${reason}`,
   couldNotPaste: (reason: string) => `Couldn't paste: ${reason}`,
 
+  // Placing
+  /** Puts the selected photos on the first empty frames of the spread on the stage. */
+  placeOnPage: "Place on this page",
+
   // Removing
   removeTitle: (n: number) => `Remove ${photos(n)} from the book?`,
   removePlaced: (n: number) =>

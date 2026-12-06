@@ -72,6 +72,32 @@ describe("gapAt and dropTargetAt", () => {
     const { book } = spreadWith([R(36, 36), R(300, 36)]);
     expect(gapAt(book, 2, { x: 260, y: 100 }, 12)).toBeNull();
   });
+
+  it("takes a narrow gap from a band at least as wide as asked, about its middle", () => {
+    // A 9 pt gap from 236 to 245; asked for 24 pt, the band is 228.5 to 252.5.
+    const { book, ids } = spreadWith([R(36, 36), R(245, 36), R(36, 245)]);
+    expect(dropTargetAt(book, 2, { x: 230, y: 100 }, 12, 24)).toMatchObject({ kind: "gap", index: 1 });
+    expect(dropTargetAt(book, 2, { x: 251, y: 100 }, 12, 24)).toMatchObject({ kind: "gap", index: 1 });
+    expect(dropTargetAt(book, 2, { x: 226, y: 100 }, 12, 24)).toEqual({ kind: "frame", id: ids[0] });
+    // With no band asked for, only the gap itself.
+    expect(dropTargetAt(book, 2, { x: 230, y: 100 }, 12)).toEqual({ kind: "frame", id: ids[0] });
+  });
+
+  it("drops on the frame under a text box, or on the paper beside the box, never on the box", () => {
+    const { book, ids } = spreadWith([R(100, 100)]);
+    const spread = book.spreads[2]!;
+    addTextBox(book, spread.id, R(150, 150, 100, 40));
+    addTextBox(book, spread.id, R(300, 400, 200, 60));
+    expect(dropTargetAt(book, 2, { x: 160, y: 160 }, 12)).toEqual({ kind: "frame", id: ids[0] });
+    const beside = dropTargetAt(book, 2, { x: 400, y: 430 }, 12);
+    expect(beside).toMatchObject({ kind: "paper", side: "left" });
+    // A new frame there, a third of a page on its long side, keeps off the box.
+    const at = (beside as { at: { x: number; y: number } }).at;
+    const made = newFrameRect(null, at);
+    const box = R(300, 400, 200, 60);
+    const apart = made.x + made.w <= box.x || made.x >= box.x + box.w || made.y + made.h <= box.y || made.y >= box.y + box.h;
+    expect(apart).toBe(true);
+  });
 });
 
 describe("itemsIn and newFrameRect", () => {

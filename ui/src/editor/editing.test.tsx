@@ -50,15 +50,15 @@ const rectOf = (id: string) => useBook.getState().book!.spreads[2]!.frames.find(
 
 function click(x: number, y: number, shift = false) {
   const target = document.elementFromPoint?.(x, y) ?? spreadEl();
-  fireEvent.pointerDown(target, { button: 0, pointerId: 1, shiftKey: shift, ...client(x, y) });
-  fireEvent.pointerUp(window, { button: 0, pointerId: 1, shiftKey: shift, ...client(x, y) });
+  fireEvent.pointerDown(target, { button: 0, pointerId: 1, isPrimary: true, buttons: 1, shiftKey: shift, ...client(x, y) });
+  fireEvent.pointerUp(window, { button: 0, pointerId: 1, isPrimary: true, shiftKey: shift, ...client(x, y) });
 }
 
 function drag(from: [number, number], to: [number, number], over: Partial<{ altKey: boolean }> = {}) {
-  fireEvent.pointerDown(spreadEl(), { button: 0, pointerId: 1, ...client(...from) });
-  fireEvent.pointerMove(window, { pointerId: 1, ...client(from[0] + 10, from[1] + 10), ...over });
-  fireEvent.pointerMove(window, { pointerId: 1, ...client(...to), ...over });
-  fireEvent.pointerUp(window, { pointerId: 1, ...client(...to), ...over });
+  fireEvent.pointerDown(spreadEl(), { button: 0, pointerId: 1, isPrimary: true, buttons: 1, ...client(...from) });
+  fireEvent.pointerMove(window, { pointerId: 1, isPrimary: true, buttons: 1, ...client(from[0] + 10, from[1] + 10), ...over });
+  fireEvent.pointerMove(window, { pointerId: 1, isPrimary: true, buttons: 1, ...client(...to), ...over });
+  fireEvent.pointerUp(window, { pointerId: 1, isPrimary: true, ...client(...to), ...over });
 }
 
 const selected = () => useBook.getState().selection.items;
@@ -127,11 +127,12 @@ describe("moving, resizing and deleting", () => {
     expect(useBook.getState().canUndo).toBe(false);
   });
 
-  it("shows the move live without touching the book until release", () => {
+  it("shows the move live, once a frame, without touching the book until release", async () => {
     openWith([frame("f1", { x: 100, y: 100, w: 200, h: 200 })]);
     render(<Stage measure={five} />);
-    fireEvent.pointerDown(spreadEl(), { button: 0, pointerId: 1, ...client(150, 150) });
-    fireEvent.pointerMove(window, { pointerId: 1, altKey: true, ...client(250, 150) });
+    fireEvent.pointerDown(spreadEl(), { button: 0, pointerId: 1, isPrimary: true, buttons: 1, ...client(150, 150) });
+    fireEvent.pointerMove(window, { pointerId: 1, isPrimary: true, buttons: 1, altKey: true, ...client(250, 150) });
+    await act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
     expect(frameEl("f1").style.left).toBe("200px");
     expect(rectOf("f1").x).toBe(100);
     fireEvent.keyDown(window, { key: "Escape" });
@@ -153,9 +154,9 @@ describe("moving, resizing and deleting", () => {
     click(150, 150);
     const handle = document.querySelector("[data-handle='se']") as HTMLElement;
     expect(document.querySelectorAll("[data-handle]")).toHaveLength(8);
-    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, ...client(300, 300) });
-    fireEvent.pointerMove(window, { pointerId: 1, altKey: true, ...client(320, 310) });
-    fireEvent.pointerUp(window, { pointerId: 1, altKey: true, ...client(350, 330) });
+    fireEvent.pointerDown(handle, { button: 0, pointerId: 1, isPrimary: true, buttons: 1, ...client(300, 300) });
+    fireEvent.pointerMove(window, { pointerId: 1, isPrimary: true, buttons: 1, altKey: true, ...client(320, 310) });
+    fireEvent.pointerUp(window, { pointerId: 1, isPrimary: true, altKey: true, ...client(350, 330) });
     expect(rectOf("f1")).toEqual({ x: 100, y: 100, w: 250, h: 230 });
   });
 
@@ -174,9 +175,9 @@ describe("moving, resizing and deleting", () => {
     openWith([frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a"), frame("f2", { x: 400, y: 100, w: 200, h: 200 }, "b")]);
     render(<Stage measure={five} />);
     const grip = frameEl("f1").querySelector("[data-photo-handle]") as HTMLElement;
-    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, ...client(110, 110) });
-    fireEvent.pointerMove(window, { pointerId: 1, ...client(300, 120) });
-    fireEvent.pointerUp(window, { pointerId: 1, ...client(450, 150) });
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, isPrimary: true, buttons: 1, ...client(110, 110) });
+    fireEvent.pointerMove(window, { pointerId: 1, isPrimary: true, buttons: 1, ...client(300, 120) });
+    fireEvent.pointerUp(window, { pointerId: 1, isPrimary: true, ...client(450, 150) });
     const frames = useBook.getState().book!.spreads[2]!.frames;
     expect(frames.map((f) => f.photoId)).toEqual(["b", "a"]);
   });
@@ -277,16 +278,16 @@ describe("modes whose item goes", () => {
     openWith([]);
     render(<Stage measure={five} />);
     act(() => useBook.getState().change("Add", (d) => void d.spreads[2]!.frames.push(frame("f9", { x: 100, y: 100, w: 200, h: 200 }))));
-    fireEvent.pointerDown(spreadEl(), { button: 0, pointerId: 1, ...client(150, 150) });
-    fireEvent.pointerMove(window, { pointerId: 1, ...client(200, 150) });
+    fireEvent.pointerDown(spreadEl(), { button: 0, pointerId: 1, isPrimary: true, buttons: 1, ...client(150, 150) });
+    fireEvent.pointerMove(window, { pointerId: 1, isPrimary: true, buttons: 1, ...client(200, 150) });
     // Ctrl+Z during a drag is kept from the window's undo.
     const key = new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true });
     window.dispatchEvent(key);
     expect(key.defaultPrevented).toBe(true);
     // The top bar's Undo still can: the drag carries on without the item, and commits nothing.
     act(() => useBook.getState().undo());
-    expect(() => fireEvent.pointerMove(window, { pointerId: 1, ...client(260, 150) })).not.toThrow();
-    expect(() => fireEvent.pointerUp(window, { pointerId: 1, ...client(260, 150) })).not.toThrow();
+    expect(() => fireEvent.pointerMove(window, { pointerId: 1, isPrimary: true, buttons: 1, ...client(260, 150) })).not.toThrow();
+    expect(() => fireEvent.pointerUp(window, { pointerId: 1, isPrimary: true, ...client(260, 150) })).not.toThrow();
     expect(useBook.getState().book!.spreads[2]!.frames).toHaveLength(0);
     expect(useBook.getState().canRedo).toBe(true);
   });
@@ -329,8 +330,10 @@ describe("text", () => {
     render(<Stage measure={five} />);
     spreadEl().focus();
     await userEvent.keyboard("t");
-    expect(useBook.getState().book!.spreads[2]!.texts).toHaveLength(1);
+    // The box joins the book once text is typed in it.
+    await userEvent.keyboard("Hi");
     await userEvent.keyboard("{Escape}");
+    expect(useBook.getState().book!.spreads[2]!.texts.map((t) => t.text)).toEqual(["Hi"]);
     spreadEl().focus();
     await userEvent.keyboard("l");
     expect(useBook.getState().book!.spreads[2]!.locked).toBe(true);
@@ -343,7 +346,17 @@ describe("the context menu", () => {
     render(<Stage measure={five} />);
     fireEvent.contextMenu(spreadEl(), client(150, 150));
     const names = within(screen.getByRole("menu")).getAllByRole("menuitem").map((m) => m.querySelector(".td-menu__label")!.textContent);
-    expect(names).toEqual(["Crop", "Remove photo", "Delete frame", "Add caption", "Turn border off", "Bring to front", "Send to back"]);
+    expect(names).toEqual([
+      "Crop",
+      "Swap with previous photo",
+      "Swap with next photo",
+      "Remove photo",
+      "Delete frame",
+      "Add caption",
+      "Turn border off",
+      "Bring to front",
+      "Send to back",
+    ]);
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(spreadEl());
@@ -363,7 +376,7 @@ describe("the context menu", () => {
     const names = within(screen.getByRole("menu")).getAllByRole("menuitem").map((m) => m.querySelector(".td-menu__label")!.textContent);
     expect(names).toEqual(["Add text", "Paste"]);
     await userEvent.click(screen.getByRole("menuitem", { name: "Add text" }));
-    await waitFor(() => expect(useBook.getState().book!.spreads[2]!.texts).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Text" })).toBeInTheDocument());
   });
 });
 

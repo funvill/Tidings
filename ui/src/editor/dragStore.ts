@@ -19,9 +19,11 @@ export interface PhotoDrag {
 /**
  * The stage's answer to "what would photos dropped at this client position
  * do?": a function that places them, with the target fixed now, or null
- * when the position is not over the spread.
+ * when the position is not over the spread. `back` are those of the photos
+ * the book had removed, brought back in the same undo step as the placing.
  */
-export type StageDrop = (client: Point) => ((ids: string[]) => void) | null;
+export type Placer = (ids: string[], back?: readonly string[]) => void;
+export type StageDrop = (client: Point) => Placer | null;
 
 let stageDrop: StageDrop | null = null;
 
@@ -34,7 +36,7 @@ export function setStageDrop(fn: StageDrop): () => void {
 }
 
 /** Where photos dropped at a client position would go on the stage, fixed now; null when not over it. */
-export function stageDropAt(client: Point): ((ids: string[]) => void) | null {
+export function stageDropAt(client: Point): Placer | null {
   return stageDrop?.(client) ?? null;
 }
 

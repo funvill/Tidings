@@ -8,6 +8,7 @@ import { problemReason } from "../text/book";
 import { libraryText } from "../text/library";
 import { shellHasShownBook } from "../app/shellBook";
 import { useDrag } from "../editor/dragStore";
+import { placeOnThisPage } from "../editor/place";
 import { pickAndAddPhotos } from "./adding";
 import { PhotoDetails } from "./PhotoDetails";
 import { PhotoGrid } from "./PhotoGrid";
@@ -268,6 +269,7 @@ export function Library({ width }: LibraryProps) {
     onClear: () => select([]),
     onToggleFavourite: () => void toggleFavourite(selection),
     onRemove: () => askRemove(selection),
+    onPlace: () => placeOnThisPage(selection),
   };
 
   const one = selection.length === 1 ? library.find((p) => p.id === selection[0]) : undefined;
@@ -278,6 +280,11 @@ export function Library({ width }: LibraryProps) {
         <Button size="sm" icon="plus" onClick={() => void pickAndAddPhotos()}>
           {libraryText.add}
         </Button>
+        {selection.length > 0 && (
+          <Button size="sm" onClick={() => placeOnThisPage(selection)}>
+            {libraryText.placeOnPage}
+          </Button>
+        )}
         <Segmented
           label={libraryText.filterLabel}
           value={filter}

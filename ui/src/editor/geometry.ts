@@ -2,6 +2,7 @@
 // stage passes in the client rect it measured. Spread space is points with
 // the origin at the left page's trim corner (see space.ts).
 
+import { framesOn } from "../book/edit";
 import { spreadPages, type Book, type Frame, type Rect, type Spread } from "../book/model";
 import { BLEED, bleedBox, FOLD, TRIM } from "./space";
 
@@ -57,11 +58,9 @@ export function hitTest(book: Book, index: number, pt: Point): Hit {
   return side === null ? { kind: "outside" } : { kind: "paper", side };
 }
 
-/** The frames on a page in reading order (top to bottom, then left to right), as edit.ts's insertPhoto counts them. */
+/** The frames on a page in reading order (top to bottom, then left to right): edit.ts's own count, which insertPhoto uses. */
 export function readingOrder(spread: Spread, side: "left" | "right"): Frame[] {
-  return spread.frames
-    .filter((f) => (f.rect.x + f.rect.w / 2 < TRIM ? "left" : "right") === side)
-    .sort((a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x);
+  return framesOn(spread, side);
 }
 
 export interface Gap {
@@ -72,16 +71,23 @@ export interface Gap {
   rect: Rect;
 }
 
+/** A span widened about its middle to at least `least` long. */
+function band(lo: number, hi: number, least: number): [number, number] {
+  const grow = Math.max(0, least - (hi - lo)) / 2;
+  return [lo - grow, hi + grow];
+}
+
 /**
  * The gap between two frames on a page that a point is in: no wider than
- * `reach` points, between two frames that face each other across it.
+ * `reach` points, between two frames that face each other across it. A gap
+ * narrower than `hit` points is found from a band that wide about its
+ * middle, over the frames' edges, so a narrow gap is easy to drop in.
  */
-export function gapAt(book: Book, index: number, pt: Point, reach: number): Gap | null {
+export function gapAt(book: Book, index: number, pt: Point, reach: number, hit = 0): Gap | null {
   const spread = book.spreads[index];
   const side = sideAt(book, index, pt);
   if (spread === undefined || side === null) return null;
   const frames = readingOrder(spread, side);
-  if (frames.some((f) => inside(f.rect, pt))) return null;
   let best: Gap | null = null;
   let bestSize = Infinity;
   for (let i = 0; i < frames.length; i++) {
@@ -93,14 +99,16 @@ export function gapAt(book: Book, index: number, pt: Point, reach: number): Gap 
       const across = { x0: a.x + a.w, x1: b.x, y0: Math.max(a.y, b.y), y1: Math.min(a.y + a.h, b.y + b.h) };
       const down = { y0: a.y + a.h, y1: b.y, x0: Math.max(a.x, b.x), x1: Math.min(a.x + a.w, b.x + b.w) };
       const at = Math.max(i, j);
+      const [ax0, ax1] = band(across.x0, across.x1, hit);
+      const [dy0, dy1] = band(down.y0, down.y1, hit);
       if (across.x1 >= across.x0 && across.x1 - across.x0 <= reach && across.y1 > across.y0) {
-        if (pt.x >= across.x0 && pt.x <= across.x1 && pt.y >= across.y0 && pt.y <= across.y1 && across.x1 - across.x0 < bestSize) {
+        if (pt.x >= ax0 && pt.x <= ax1 && pt.y >= across.y0 && pt.y <= across.y1 && across.x1 - across.x0 < bestSize) {
           bestSize = across.x1 - across.x0;
           best = { side, index: at, rect: { x: across.x0, y: across.y0, w: across.x1 - across.x0, h: across.y1 - across.y0 } };
         }
       }
       if (down.y1 >= down.y0 && down.y1 - down.y0 <= reach && down.x1 > down.x0) {
-        if (pt.y >= down.y0 && pt.y <= down.y1 && pt.x >= down.x0 && pt.x <= down.x1 && down.y1 - down.y0 < bestSize) {
+        if (pt.y >= dy0 && pt.y <= dy1 && pt.x >= down.x0 && pt.x <= down.x1 && down.y1 - down.y0 < bestSize) {
           bestSize = down.y1 - down.y0;
           best = { side, index: at, rect: { x: down.x0, y: down.y0, w: down.x1 - down.x0, h: down.y1 - down.y0 } };
         }
@@ -110,16 +118,51 @@ export function gapAt(book: Book, index: number, pt: Point, reach: number): Gap 
   return best;
 }
 
-export type DropTarget = { kind: "frame"; id: string } | ({ kind: "gap" } & Gap) | { kind: "paper"; side: "left" | "right" };
+/**
+ * A paper target's `at`, when given, is where a new frame goes instead of
+ * the drop point: beside the text box the photos were dropped on.
+ */
+export type DropTarget = { kind: "frame"; id: string } | ({ kind: "gap" } & Gap) | { kind: "paper"; side: "left" | "right"; at?: Point };
 
-/** Where photos dropped at a point go: a frame, the gap between two frames, or the paper; null off the pages. */
-export function dropTargetAt(book: Book, index: number, pt: Point, reach: number): DropTarget | null {
-  const hit = hitTest(book, index, pt);
-  if (hit.kind === "frame") return hit;
-  const gap = gapAt(book, index, pt, reach);
+/** The topmost frame under a point, text boxes ignored. */
+function frameAt(spread: Spread, pt: Point): Frame | undefined {
+  for (let i = spread.frames.length - 1; i >= 0; i--) {
+    const f = spread.frames[i] as Frame;
+    if (inside(f.rect, pt)) return f;
+  }
+  return undefined;
+}
+
+/**
+ * Where a new frame's middle goes so the frame keeps off a text box: below
+ * the box, or above it when there is no room below, kept on the page.
+ */
+function besideText(box: Rect, side: "left" | "right", pt: Point): Point {
+  const page = bleedBox(side);
+  const half = NEW_FRAME / 2;
+  const x = Math.min(page.x + page.w - half, Math.max(page.x + half, pt.x));
+  const below = box.y + box.h + half;
+  if (below + half <= page.y + page.h) return { x, y: below };
+  return { x, y: box.y - half };
+}
+
+/**
+ * Where photos dropped at a point go: the gap between two frames (found
+ * from a band `hit` points wide), else a frame, else the paper; null off the
+ * pages. A text box takes no photo: a drop on one goes to the frame under
+ * it, or to the paper beside it.
+ */
+export function dropTargetAt(book: Book, index: number, pt: Point, reach: number, hit = 0): DropTarget | null {
+  const spread = book.spreads[index];
+  if (spread === undefined) return null;
+  const gap = gapAt(book, index, pt, reach, hit);
   if (gap !== null) return { kind: "gap", ...gap };
+  const frame = frameAt(spread, pt);
+  if (frame !== undefined) return { kind: "frame", id: frame.id };
   const side = sideAt(book, index, pt);
-  return side === null ? null : { kind: "paper", side };
+  if (side === null) return null;
+  const text = [...spread.texts].reverse().find((t) => inside(t.rect, pt));
+  return text === undefined ? { kind: "paper", side } : { kind: "paper", side, at: besideText(text.rect, side, pt) };
 }
 
 /** The ids of the frames and text boxes a box touches. */

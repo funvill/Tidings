@@ -16,21 +16,22 @@ import {
   swapPhotos,
   type PhotoInfo,
 } from "../book/edit";
-import { spreadPages, type Book, type Crop, type Rect } from "../book/model";
+import { spreadPages, type Book, type Crop, type Rect, type TextBox } from "../book/model";
 import { frameParts } from "../book/printList";
 import type { Handle, SnapLine } from "../book/snap";
 import { useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
-import { showToast, type MenuEntry } from "../controls";
-import { pastePhotos } from "../library/adding";
+import { type MenuEntry } from "../controls";
+import { pastePhotosToPlace } from "../library/adding";
 import { editorText } from "../text/editor";
 import { frameMenu, paperMenu, SpreadMenu, textMenu, type MenuActions } from "./ContextMenu";
 import { missingChars, useCoverage } from "./coverage";
 import { CropMode } from "./CropMode";
-import { dropPhotos, movePhotoToPaper } from "./drop";
-import { setStageDrop, useDrag } from "./dragStore";
+import { movePhotoToPaper } from "./drop";
+import { setStageDrop, useDrag, type Placer } from "./dragStore";
 import { clientToSpread, dropTargetAt, hitTest, itemsIn, sideAt, spreadToClient, type DropTarget, type Point } from "./geometry";
 import { DragGhost, DropHighlight, Handles, Marquee, SnapLines } from "./Handles";
+import { centreOf, placeOn } from "./place";
 import { onCropRequest } from "./requests";
 import { cancel, current, IDLE, move, moveDrag, press, release, resizeDrag, SNAP_PX, type Outcome, type Pointer, type Press } from "./pointer";
 import { trimBox } from "./space";
@@ -42,6 +43,8 @@ const NUDGE = 1;
 const NUDGE_FAR = 9;
 /** A new text box's size, in points. */
 const NEW_TEXT = { w: 288, h: 72 };
+/** The least width of the band a gap between frames is found from, in CSS pixels. */
+const GAP_HIT_PX = 12;
 
 interface SpreadEditorProps {
   book: Book;
@@ -61,15 +64,17 @@ const rectsEqual = (a: Book["spreads"][number] | undefined, b: Book["spreads"][n
   JSON.stringify([a?.frames, a?.texts]) === JSON.stringify([b?.frames, b?.texts]);
 
 /**
- * Runs an edit of the spread on screen as one undo step, unless it changes
- * no frame or text box there (every edit op marks the spread as edited by
- * hand, so the store alone would keep an empty step).
+ * Runs an edit of a spread (the one with `spreadId`, else the one on
+ * screen) as one undo step, unless it changes no frame or text box there
+ * (every edit op marks the spread as edited by hand, so the store alone
+ * would keep an empty step).
  */
-function commit(label: string, fn: (d: Book) => void): void {
+function commit(label: string, fn: (d: Book) => void, spreadId?: string): void {
   const { book, view, change } = useBook.getState();
   if (book === null) return;
+  const id = spreadId ?? book.spreads[view.spreadIndex]?.id;
   const next = produce(book, fn);
-  if (rectsEqual(book.spreads[view.spreadIndex], next.spreads[view.spreadIndex])) return;
+  if (rectsEqual(book.spreads.find((s) => s.id === id), next.spreads.find((s) => s.id === id))) return;
   change(label, fn);
 }
 
@@ -116,6 +121,10 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const [libTarget, setLibTarget] = useState<DropTarget | null>(null);
   const [cropping, setCropping] = useState<string | null>(null);
   const [editing, setEditing] = useState<Editing | null>(null);
+  // A text box added with T or the menu, not in the book until text is typed in it.
+  const [pending, setPending] = useState<TextBox | null>(null);
+  // The live drag's latest pointer, drawn once a frame.
+  const frame = useRef<number | null>(null);
   const [menu, setMenu] = useState<{ at: Point; entries: MenuEntry[]; from: HTMLElement | null } | null>(null);
   const libDrag = useDrag((s) => s.drag);
   const coverage = useCoverage();
@@ -129,7 +138,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       ? undefined
       : photos.find((p) => p.id === cropFrame.photoId);
   const croppingNow = cropFrame !== undefined && cropPhoto !== undefined ? cropFrame.id : null;
-  const editText = editing?.kind === "text" ? spread?.texts.find((t) => t.id === editing.id) : undefined;
+  const editText =
+    editing?.kind === "text" ? (pending?.id === editing.id ? pending : spread?.texts.find((t) => t.id === editing.id)) : undefined;
   const editFrame = editing?.kind === "caption" ? spread?.frames.find((f) => f.id === editing.id) : undefined;
   const editingNow = editText !== undefined || editFrame !== undefined ? editing : null;
   const modes = useRef({ cropping: croppingNow, editing: editingNow });
@@ -143,8 +153,15 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     return clientToSpread(client, box, zoomNow.current);
   }, []);
 
-  /** How near the gap between two frames a drop must be, in points. */
-  const reach = () => Math.max((useBook.getState().book?.settings.gap ?? 9) * 1.5, 12 / zoomNow.current);
+  /**
+   * Where photos dropped at a spread point go. A gap between frames counts
+   * up to half as wide again as the book's gap; a narrow one is found from a
+   * band at least GAP_HIT_PX wide on screen.
+   */
+  const targetAt = useCallback((b: Book, at: number, pt: Point) => {
+    const reach = Math.max((b.settings.gap ?? 9) * 1.5, 12 / zoomNow.current);
+    return dropTargetAt(b, at, pt, reach, GAP_HIT_PX / zoomNow.current);
+  }, []);
 
   const focusSpread = () => root.current?.focus({ preventScroll: true });
 
@@ -162,24 +179,17 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       const s = st.book?.spreads[at];
       if (st.book === null || s === undefined) return null;
       const pt = toPt(client);
-      const target = dropTargetAt(st.book, at, pt, reach());
+      const target = targetAt(st.book, at, pt);
       if (target === null) return null;
       const path = st.path;
       const spreadId = s.id;
-      return (ids: string[]) => {
-        const now = useBook.getState();
-        if (now.path !== path || now.book === null) return;
-        const i = now.book.spreads.findIndex((x) => x.id === spreadId);
-        if (i < 0) return;
-        if (target.kind === "frame" && !now.book.spreads[i]!.frames.some((f) => f.id === target.id)) return;
-        const infos = ids.map(photoInfo).filter((p): p is PhotoInfo => p !== null);
-        if (infos.length === 0) return;
-        let pushed: string[] = [];
-        now.change(editorText.placePhotos(infos.length), (d) => void (pushed = dropPhotos(d, i, target, infos, pt).pushedOut));
-        if (pushed.length > 0) showToast({ kind: "info", message: editorText.movedToNotPlaced(pushed.length) });
+      const placer: Placer = (ids, back = []) => {
+        if (useBook.getState().path !== path) return;
+        placeOn(spreadId, target, ids, pt, back);
       };
+      return placer;
     },
-    [toPt, view],
+    [toPt, targetAt, view],
   );
   useEffect(() => setStageDrop(stageDrop), [stageDrop]);
 
@@ -192,10 +202,10 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
           setLibTarget(null);
           return;
         }
-        const t = dropTargetAt(st.book, st.view.spreadIndex, toPt(s.drag.at), reach());
+        const t = targetAt(st.book, st.view.spreadIndex, toPt(s.drag.at));
         setLibTarget(t !== null && t.kind !== "paper" ? t : null);
       }),
-    [toPt],
+    [toPt, targetAt],
   );
 
   // ------------------------------------------------------------ gestures
@@ -235,7 +245,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     } else if (out.kind === "box") {
       setMarquee(boxOf(out.start, out.end));
     } else if (out.kind === "photo") {
-      const t = dropTargetAt(b, at, toPt(out.at), reach());
+      const t = targetAt(b, at, toPt(out.at));
       const target = t !== null && t.kind === "frame" && t.id === out.frameId ? null : t !== null && t.kind === "gap" ? null : t;
       setPhotoDrag({ at: out.at, frameId: out.frameId, target });
     }
@@ -275,7 +285,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       }
       case "photo": {
         const pt = toPt(out.at);
-        const t = dropTargetAt(b, at, pt, reach());
+        const t = targetAt(b, at, pt);
         const from = b.spreads[at]?.frames.find((f) => f.id === out.frameId);
         if (t === null || from === undefined || from.photoId === null) break;
         if (t.kind === "frame" && t.id !== out.frameId) {
@@ -303,17 +313,32 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     }
   };
 
-  const startGesture = (p: Pointer) => {
+  const startGesture = (p: Pointer, pointerId: number) => {
     endGesture.current();
     gesture.current = p;
-    const onMove = (e: PointerEvent) => {
-      gesture.current = move(gesture.current, { x: e.clientX, y: e.clientY }, e.altKey);
+    // Drawn at most once a frame: the pointer moves faster than the spread draws.
+    const draw = () => {
+      frame.current = null;
       showLive(gesture.current);
     };
+    const onMove = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
+      // The release was missed (outside the window): end the drag as it stands.
+      if (e.buttons === 0) {
+        onUp(e);
+        return;
+      }
+      gesture.current = move(gesture.current, { x: e.clientX, y: e.clientY }, e.altKey);
+      if (frame.current === null) frame.current = requestAnimationFrame(draw);
+    };
     const onUp = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId) return;
       const { outcome } = release(gesture.current, { x: e.clientX, y: e.clientY }, e.altKey);
       end();
       apply(outcome);
+    };
+    const onCancel = (e: PointerEvent) => {
+      if (e.pointerId === pointerId) end();
     };
     const onKey = (e: KeyboardEvent) => {
       const key = e.key.toLowerCase();
@@ -331,8 +356,10 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     const end = () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("pointercancel", onCancel);
       window.removeEventListener("keydown", onKey, true);
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      frame.current = null;
       gesture.current = IDLE;
       endGesture.current = () => {};
       setPreview(null);
@@ -341,7 +368,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", end);
+    window.addEventListener("pointercancel", onCancel);
     window.addEventListener("keydown", onKey, true);
     endGesture.current = end;
   };
@@ -349,7 +376,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   useEffect(() => () => endGesture.current(), []);
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || modes.current.cropping !== null) return;
+    // A second finger or pen while one is down, or another button, starts nothing.
+    if (e.button !== 0 || !e.isPrimary || gesture.current.mode !== "idle" || modes.current.cropping !== null) return;
     const st = useBook.getState();
     const b = st.book;
     if (b === null) return;
@@ -384,7 +412,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     e.preventDefault();
     focusSpread();
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    startGesture(press(p, client, zoomNow.current, ids));
+    startGesture(press(p, client, zoomNow.current, ids), e.pointerId);
   };
 
   const onDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
@@ -420,11 +448,52 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     if (side === null) return;
     const page = trimBox(side);
     const rect = { x: page.x + (page.w - NEW_TEXT.w) / 2, y: page.y + (page.h - NEW_TEXT.h) / 2, ...NEW_TEXT };
+    // Made on a copy: the box joins the book only when text is typed in it.
     let id = "";
-    st.change(editorText.addText, (d) => void (id = addTextBox(d, s.id, rect)));
-    if (id === "") return;
-    st.selectItems([id]);
-    setEditing({ kind: "text", id });
+    const made = produce(b, (d) => void (id = addTextBox(d, s.id, rect)));
+    const box = made.spreads[st.view.spreadIndex]?.texts.find((t) => t.id === id);
+    if (box === undefined) return;
+    st.selectItems([]);
+    setPending(box);
+    setEditing({ kind: "text", id: box.id });
+  };
+
+  /** Text editing ended: an empty box goes (a new one leaves no step), else the text is kept as one step. */
+  const finishText = (box: TextBox, text: string, spreadId: string) => {
+    setEditing(null);
+    const st = useBook.getState();
+    if (pending?.id === box.id) {
+      setPending(null);
+      if (text.trim() === "") return;
+      let id = "";
+      st.change(editorText.addText, (d) => {
+        id = addTextBox(d, spreadId, box.rect);
+        setText(d, id, text);
+      });
+      if (id !== "" && st.view.spreadIndex === index) st.selectItems([id]);
+      return;
+    }
+    if (text.trim() === "") commit(editorText.deleteText, (d) => deleteItems(d, [box.id]), spreadId);
+    else if (text !== box.text) commit(editorText.editText, (d) => setText(d, box.id, text), spreadId);
+  };
+
+  /** Pastes the clipboard's photos and places them where a drop at `pt` would. */
+  const pasteAt = (pt: Point) => {
+    const st = useBook.getState();
+    const b = st.book;
+    const s = b?.spreads[st.view.spreadIndex];
+    if (b === null || s === undefined) return;
+    const side = sideAt(b, st.view.spreadIndex, pt);
+    const target = targetAt(b, st.view.spreadIndex, pt) ?? (side === null ? null : { kind: "paper" as const, side });
+    const at = target === null ? centreOf(b, st.view.spreadIndex) : pt;
+    const where = target ?? targetAt(b, st.view.spreadIndex, at);
+    if (where === null) return;
+    const path = st.path;
+    const spreadId = s.id;
+    void pastePhotosToPlace().then(({ ids, back }) => {
+      if (useBook.getState().path !== path) return;
+      placeOn(spreadId, where, ids, at, back);
+    });
   };
 
   const actions: MenuActions = {
@@ -432,21 +501,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     editCaption: (id) => setEditing({ kind: "caption", id }),
     editText: (id) => setEditing({ kind: "text", id }),
     addText: (pt) => addTextAt(pt),
-    paste: (pt) => {
-      const st = useBook.getState();
-      const s = st.book?.spreads[st.view.spreadIndex];
-      const side = st.book === null ? null : sideAt(st.book, st.view.spreadIndex, pt);
-      if (s === undefined || side === null) return;
-      const path = st.path;
-      const spreadId = s.id;
-      void pastePhotos().then((ids) => {
-        const now = useBook.getState();
-        const i = now.book?.spreads.findIndex((x) => x.id === spreadId) ?? -1;
-        const infos = ids.map(photoInfo).filter((p): p is PhotoInfo => p !== null);
-        if (now.path !== path || i < 0 || infos.length === 0) return;
-        now.change(editorText.placePhotos(infos.length), (d) => void dropPhotos(d, i, { kind: "paper", side }, infos, pt));
-      });
-    },
+    paste: (pt) => pasteAt(pt),
   };
 
   const menuFor = (pt: Point, hit: ReturnType<typeof hitTest>): MenuEntry[] | null => {
@@ -457,11 +512,11 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       const f = s.frames.find((x) => x.id === hit.id);
       if (f === undefined) return null;
       const state = f.photoId === null || !byId.has(f.photoId) || b.removed.includes(f.photoId) ? "empty" : missingSet.has(f.photoId) ? "missing" : "photo";
-      return frameMenu(b, index, f, state, actions);
+      return frameMenu(b, index, f, state, actions, useBook.getState().selection.items);
     }
     if (hit.kind === "text") {
       const t = s.texts.find((x) => x.id === hit.id);
-      return t === undefined ? null : textMenu(t, actions);
+      return t === undefined ? null : textMenu(t, actions, useBook.getState().selection.items);
     }
     if (hit.kind === "paper") return paperMenu(pt, actions);
     return null;
@@ -470,7 +525,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const onContextMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
     e.preventDefault();
     // The menu key and Shift+F10 opened the menu already; the event Windows sends after them would replace it.
-    if (modes.current.cropping !== null || overlayOpen()) return;
+    // Nor in the middle of a drag (a right-click while the left button is down).
+    if (modes.current.cropping !== null || overlayOpen() || gesture.current.mode !== "idle") return;
     const pt = toPt({ x: e.clientX, y: e.clientY });
     const b = useBook.getState().book;
     if (b === null) return;
@@ -561,6 +617,27 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Ctrl+V with the focus on the spread itself pastes and places at the
+  // pointer (or the page's middle). It is taken before the window's own
+  // Ctrl+V, which elsewhere adds to the library alone.
+  const pasteKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  useLayoutEffect(() => {
+    pasteKey.current = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "v") return;
+      if (e.defaultPrevented || overlayOpen() || root.current === null || !root.current.contains(document.activeElement)) return;
+      if (gesture.current.mode !== "idle" || modes.current.cropping !== null || modes.current.editing !== null) return;
+      const b = useBook.getState().book;
+      if (b === null) return;
+      e.preventDefault();
+      pasteAt(lastPt.current ?? centreOf(b, index));
+    };
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => pasteKey.current(e);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
   // ------------------------------------------------------------ drawing
 
   const unsupported = useMemo(() => {
@@ -573,7 +650,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   }, [spread, coverage]);
 
   if (spread === undefined) return null;
-  const shown = preview?.book ?? book;
+  const withPending = pending === null ? book : produce(book, (d) => void d.spreads[index]?.texts.push(pending));
+  const shown = preview?.book ?? withPending;
   const shownSpread = shown.spreads[index] ?? spread;
   const rectOf = (id: string) => shownSpread.frames.find((f) => f.id === id)?.rect ?? shownSpread.texts.find((t) => t.id === id)?.rect;
 
@@ -608,10 +686,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
           zoom={zoom}
           label={editorText.textArea}
           unsupportedIn={(text) => missingChars(text, editText.style.family, coverage)}
-          onDone={(text) => {
-            setEditing(null);
-            if (text !== editText.text) commit(editorText.editText, (d) => setText(d, editText.id, text));
-          }}
+          onDone={(text) => finishText(editText, text, spread.id)}
         />
       )}
       {editFrame !== undefined && (
@@ -625,7 +700,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
           unsupportedIn={(text) => missingChars(text, book.settings.captionStyle.family, coverage)}
           onDone={(text) => {
             setEditing(null);
-            if (text !== editFrame.caption) commit(editorText.caption, (d) => setCaption(d, editFrame.id, text));
+            if (text !== editFrame.caption) commit(editorText.caption, (d) => setCaption(d, editFrame.id, text), spread.id);
           }}
         />
       )}
@@ -643,7 +718,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
         missing={missing}
         measure={measure}
         selected={selected}
-        editing={editText?.id ?? null}
+        editing={editText?.id ?? editFrame?.id ?? null}
         unsupported={unsupported}
         overlay={overlay}
         rootRef={root}
