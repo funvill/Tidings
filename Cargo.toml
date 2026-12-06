@@ -18,6 +18,19 @@ authors = ["Tidings contributors"]
 tidings-core = { path = "crates/tidings-core" }
 tauri = "2"
 tauri-build = "2"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
+# The print list's TypeScript types. 64-bit integers are plain numbers.
+ts-rs = { version = "12", features = ["serde-json-impl", "no-serde-warnings"] }
+# Photo preparation for print: decode, orient, convert to sRGB, resample
+# down, encode. No RAW reader.
+image = { version = "0.25.10", default-features = false }
+fast_image_resize = { version = "6.2", default-features = false, features = ["std"] }
+# 4:4:4 JPEGs, which `image`'s own encoder cannot write at a chosen quality here.
+jpeg-encoder = { version = "0.7.1", features = ["simd"] }
+# Colour profiles to sRGB. The same version `image` already depends on.
+moxcms = "0.8.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
