@@ -15,6 +15,8 @@ export interface ExportApi {
   makeTestPhotos(count: number): Promise<string[]>;
   /** Writes the job as a PDF. Rejects with an ExportProblem. */
   exportPdf(job: PrintJob, outPath: string, iccPath: string): Promise<void>;
+  /** Clears an earlier cancel; call once at the start of a run. */
+  exportBegin(): Promise<void>;
   /** Asks the running export to stop. */
   exportCancel(): Promise<void>;
   /** Listens for progress; resolves to the function that stops listening. */
@@ -44,6 +46,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export const tauriApi: ExportApi = {
   makeTestPhotos: (count) => call("make_test_photos", { count }),
   exportPdf: (job, outPath, iccPath) => call("export_pdf", { job, outPath, iccPath }),
+  exportBegin: () => call("export_begin"),
   exportCancel: () => call("export_cancel"),
   onExportProgress: (handler) => listen<ExportProgress>("export-progress", (e) => handler(e.payload)),
   pickFolder: (title) => call<string | null>("pick_folder", { title }),

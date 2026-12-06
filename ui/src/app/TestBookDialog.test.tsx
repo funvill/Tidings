@@ -15,6 +15,7 @@ function fakeApi(over: Partial<ExportApi> = {}) {
   const api: ExportApi = {
     makeTestPhotos: vi.fn().mockResolvedValue(photos),
     exportPdf: vi.fn().mockResolvedValue(undefined),
+    exportBegin: vi.fn().mockResolvedValue(undefined),
     exportCancel: vi.fn().mockResolvedValue(undefined),
     onExportProgress: vi.fn(async (handler: (p: ExportProgress) => void) => {
       send = handler;
@@ -133,6 +134,40 @@ describe("TestBookDialog", () => {
     expect(await screen.findByText("Export cancelled")).toBeInTheDocument();
     expect(screen.queryByText(/Wrote 2 files/)).not.toBeInTheDocument();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("starts the next run clean after a cancel during the photo stage", async () => {
+    // The shell's flag: set by a cancel, cleared by exportBegin, and an
+    // export that sees it set stops.
+    let flag = false;
+    let releasePhotos: (p: string[]) => void = () => {};
+    const makeTestPhotos = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise<string[]>((resolve) => (releasePhotos = resolve)))
+      .mockResolvedValue(photos);
+    const { api } = fakeApi({
+      makeTestPhotos,
+      exportBegin: vi.fn(async () => void (flag = false)),
+      exportCancel: vi.fn(async () => void (flag = true)),
+      exportPdf: vi.fn(async () => {
+        if (flag) throw { kind: "Cancelled", detail: "{}" } satisfies ExportProblem;
+      }),
+    });
+    const first = open(api);
+    await choose();
+    await userEvent.click(write());
+    await waitFor(() => expect(makeTestPhotos).toHaveBeenCalledTimes(1));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => releasePhotos(photos));
+    expect(await screen.findByText("Export cancelled")).toBeInTheDocument();
+    expect(api.exportPdf).not.toHaveBeenCalled();
+    first.unmount();
+
+    open(api);
+    await choose();
+    await userEvent.click(write());
+    expect(await screen.findByText("Wrote 2 files to C:\\out")).toBeInTheDocument();
+    expect(api.exportPdf).toHaveBeenCalledTimes(2);
   });
 
   it("shows a problem when listening for progress fails", async () => {

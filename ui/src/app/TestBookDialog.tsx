@@ -68,6 +68,7 @@ function OpenTestBookDialog({ onClose, api = tauriApi }: TestBookDialogProps) {
     setProgress(null);
     let stopListening: () => void = () => {};
     try {
+      await api.exportBegin();
       stopListening = await api.onExportProgress(setProgress);
       setStage("photos");
       const photos = await api.makeTestPhotos(PHOTO_COUNT);

@@ -143,12 +143,19 @@ pub async fn export_pdf(
             },
         )
     })
-    .await
-    .map_err(other_problem)?;
-    // A cancel is spent by the export it stopped. A cancel that arrives
-    // before an export starts is kept, so it stops that one.
+    .await;
+    // A cancel is spent by the export it stopped, whether or not the task
+    // finished. A cancel that arrives before an export starts is kept, so
+    // it stops that one.
     CANCEL.store(false, Ordering::SeqCst);
-    result
+    result.map_err(other_problem)?
+}
+
+/// Clears an earlier cancel. The page calls it once at the start of a run,
+/// before anything that a cancel could be meant for.
+#[tauri::command]
+pub fn export_begin() {
+    CANCEL.store(false, Ordering::SeqCst);
 }
 
 /// Stops the export that is running, if any.
