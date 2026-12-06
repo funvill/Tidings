@@ -79,6 +79,13 @@ export interface Book {
   spreads: Spread[];
   cover: Spread;
   draft: { seed: number; density: number; groupBy: 'day' | 'month' | 'none' } | null;
+  /**
+   * Photos taken out of the book with Remove from book. Their records stay in
+   * the file until the book is next opened, so undo can bring them back; the
+   * library and the pages treat them as absent. A book saved without this
+   * list has none removed.
+   */
+  removed: string[];
 }
 
 /** A new book has 11 spreads, which is 20 pages, the Blurb minimum. */
@@ -120,7 +127,33 @@ export function newBook(title: string, paper: Paper): Book {
     spreads: Array.from({ length: NEW_BOOK_SPREADS }, emptySpread),
     cover: emptySpread(),
     draft: null,
+    removed: [],
   };
+}
+
+/** A book from its parsed JSON, with fields added since it was saved filled in; null if it is not a book. */
+export function readBook(value: unknown): Book | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const book = value as Partial<Book>;
+  if (typeof book.title !== 'string' || !Array.isArray(book.spreads) || typeof book.cover !== 'object' || book.cover === null) {
+    return null;
+  }
+  return { ...(book as Book), removed: Array.isArray(book.removed) ? book.removed : [] };
+}
+
+/**
+ * What a frame shows: its photo, or nothing. A frame whose photo has no
+ * record in the library, or was removed from the book, reads as empty and
+ * missing, so a page never draws a photo the book does not have.
+ */
+export function frameView(
+  frame: Frame,
+  known: ReadonlySet<string>,
+  removed: readonly string[],
+): { photoId: string | null; missing: boolean } {
+  if (frame.photoId === null) return { photoId: null, missing: false };
+  if (!known.has(frame.photoId) || removed.includes(frame.photoId)) return { photoId: null, missing: true };
+  return { photoId: frame.photoId, missing: false };
 }
 
 /** The first spread has only a right page and the last only a left one. */
@@ -136,12 +169,13 @@ export function spreadPages(book: Book, index: number): { left: number | null; r
   };
 }
 
-/** Photo id to the number of times it is placed, cover included. */
+/** Photo id to the number of times it is placed, cover included. Removed photos are not counted. */
 export function usedPhotoIds(book: Book): Map<string, number> {
   const used = new Map<string, number>();
+  const removed = new Set(book.removed ?? []);
   for (const spread of [...book.spreads, book.cover]) {
     for (const frame of spread.frames) {
-      if (frame.photoId !== null) used.set(frame.photoId, (used.get(frame.photoId) ?? 0) + 1);
+      if (frame.photoId !== null && !removed.has(frame.photoId)) used.set(frame.photoId, (used.get(frame.photoId) ?? 0) + 1);
     }
   }
   return used;

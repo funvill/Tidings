@@ -55,6 +55,8 @@ export const bookText = {
   untitled: "New book",
   taken: (name: string) => `There is already a file named ${name} there. Choose another name.`,
   couldNotMake: (path: string, reason: string) => `Couldn't make ${fileName(path)}: ${reason}`,
+  couldNotCheck: (path: string) =>
+    `Couldn't check whether ${fileName(path)} is already there. Choose the place again.`,
 
   // The book window
   appName: "Tidings",

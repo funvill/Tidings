@@ -44,7 +44,8 @@ export interface ExportApi {
 /** The shell's commands for the book file and its photos. Each rejects with a Problem. */
 export interface BookApi {
   /** Makes a book file holding the document, and opens it (closing any open book). */
-  bookNew(path: string, docJson: string): Promise<void>;
+  /** `overwrite` false refuses a file already at `path`; true replaces it (unless it is the open book). */
+  bookNew(path: string, docJson: string, overwrite: boolean): Promise<void>;
   /** Opens a book, closing any open one. `missing` lists photos whose file is gone. */
   bookOpen(path: string): Promise<OpenedBook>;
   bookClose(): Promise<void>;
@@ -59,6 +60,8 @@ export interface BookApi {
   photosPaste(): Promise<AddResult>;
   photosRemove(ids: string[]): Promise<void>;
   photosSetFavourite(id: string, favourite: boolean): Promise<void>;
+  /** Stars or un-stars several photos in one transaction: all of them or none. */
+  photosSetFavouriteMany(ids: string[], favourite: boolean): Promise<void>;
   /** Re-reads the XMP info of photos; resolves to their new records. */
   photosReadInfoAgain(ids: string[]): Promise<PhotoRecord[]>;
   /** Whether each path names a file that is there (for the recent books). */
@@ -73,6 +76,12 @@ export interface BookApi {
   openRequestTake(): Promise<OpenRequest>;
   /** Files dropped on the window; x and y are CSS pixels from its corner. */
   onFilesDropped(handler: (drop: FilesDropped) => void): Promise<() => void>;
+  /** The window was asked to close: save, then call windowCloseNow, or windowCloseKeep if the save failed. */
+  onCloseRequested(handler: () => void): Promise<() => void>;
+  /** Closes the window now; the page has saved. */
+  windowCloseNow(): Promise<void>;
+  /** Keeps the window open after a close request; the next request asks again. */
+  windowCloseKeep(): Promise<void>;
   /** A second launch asking this window to open files. */
   onOpenRequest(handler: (request: OpenRequest) => void): Promise<() => void>;
 }

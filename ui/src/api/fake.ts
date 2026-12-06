@@ -37,6 +37,11 @@ export interface FakeControls {
   setLaunchRequest(request: OpenRequest): void;
   emitFilesDropped(drop: FilesDropped): void;
   emitOpenRequest(request: OpenRequest): void;
+  emitCloseRequested(): void;
+  /** How many handlers listen to each of the shell's events. */
+  listeners(): { filesDropped: number; openRequest: number; closeRequested: number };
+  /** Whether the page asked the window to close (windowCloseNow). */
+  windowClosed(): boolean;
   emitExportProgress(progress: ExportProgress): void;
   /** Takes a photo's file away, so opening its book lists it as missing. */
   deleteFile(path: string): void;
@@ -94,6 +99,8 @@ export function createFakeApi(): FakeApi {
   let launch: OpenRequest = { books: [], photos: [] };
   const dropped: Handlers<FilesDropped> = new Set();
   const opened: Handlers<OpenRequest> = new Set();
+  const closing: Handlers<undefined> = new Set();
+  let closed = false;
   const progress: Handlers<ExportProgress> = new Set();
 
   const listener = <T>(set: Handlers<T>) =>
@@ -150,9 +157,12 @@ export function createFakeApi(): FakeApi {
     pickFolder: vi.fn(async () => "C:\\out"),
     pickProfile: vi.fn(async () => "C:\\profiles\\Blurb_ICC_Profile.icc"),
 
-    bookNew: vi.fn(async (path: string, docJson: string) => {
-      // The dialog has asked "Replace?", so a file that is there is replaced,
+    bookNew: vi.fn(async (path: string, docJson: string, overwrite: boolean) => {
+      // Without overwrite a file that is there is refused; with it, replaced,
       // unless it is the book that is open.
+      if (!overwrite && disk.has(path)) {
+        throw problem("Io", { path, reason: "There is already a file with that name. Choose another name." });
+      }
       if (path === current) {
         throw problem("Io", { path, reason: "That book is open, so it cannot be replaced." });
       }
@@ -224,6 +234,12 @@ export function createFakeApi(): FakeApi {
       if (!photo) throw problem("NoSuchPhoto", { id });
       photo.favourite = favourite;
     }),
+    photosSetFavouriteMany: vi.fn(async (ids: string[], favourite: boolean) => {
+      const book = stored();
+      const photos = ids.map((id) => book.photos.find((p) => p.id === id));
+      if (photos.some((p) => p === undefined)) throw problem("NoSuchPhoto", {});
+      for (const photo of photos) photo!.favourite = favourite;
+    }),
     photosReadInfoAgain: vi.fn(async (ids: string[]) =>
       stored().photos.filter((p) => ids.includes(p.id)),
     ),
@@ -241,6 +257,11 @@ export function createFakeApi(): FakeApi {
     }),
     onFilesDropped: listener(dropped),
     onOpenRequest: listener(opened),
+    onCloseRequested: listener(closing),
+    windowCloseNow: vi.fn(async () => {
+      closed = true;
+    }),
+    windowCloseKeep: vi.fn(async () => {}),
   };
 
   const control: FakeControls = {
@@ -255,6 +276,9 @@ export function createFakeApi(): FakeApi {
     },
     emitFilesDropped: (drop) => dropped.forEach((h) => h(drop)),
     emitOpenRequest: (request) => opened.forEach((h) => h(request)),
+    emitCloseRequested: () => closing.forEach((h) => h(undefined)),
+    listeners: () => ({ filesDropped: dropped.size, openRequest: opened.size, closeRequested: closing.size }),
+    windowClosed: () => closed,
     emitExportProgress: (p) => progress.forEach((h) => h(p)),
     deleteFile: (path) => void gone.add(path),
     readBook: (path) => {
@@ -281,6 +305,8 @@ export function createFakeApi(): FakeApi {
     launch = { books: [], photos: [] };
     dropped.clear();
     opened.clear();
+    closing.clear();
+    closed = false;
     progress.clear();
     // mockReset also drops what a test put in place of a method, and puts
     // back the fake's own.

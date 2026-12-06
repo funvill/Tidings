@@ -3,6 +3,7 @@
 // selected, and toasts say what happened.
 
 import { api, type AddResult } from "../api";
+import { shellHasShownBook } from "../app/shellBook";
 import { useBook } from "../book/store";
 import { showToast } from "../controls/toastQueue";
 import { problemReason } from "../text/book";
@@ -13,10 +14,22 @@ function isProblemOf(error: unknown, kind: string): boolean {
   return typeof error === "object" && error !== null && (error as { kind?: unknown }).kind === kind;
 }
 
-/** Puts an add's result into the library of the book at `path`, if it is still open. */
+/**
+ * Puts an add's result into the library of the book at `path`, if it is
+ * still open. A photo the book removed (it is kept until the book is opened
+ * again, so undo can bring it back) comes back as already there: adding it
+ * restores it, as one undo step, and it counts as added.
+ */
 export function takeAddResult(path: string, result: AddResult): void {
   const state = useBook.getState();
-  if (state.path !== path) return;
+  if (state.path !== path || state.book === null) return;
+  const removed = new Set(state.book.removed);
+  const back = new Set(result.already.filter((id) => removed.has(id)));
+  if (back.size > 0) {
+    state.change(libraryText.addBack, (draft) => void (draft.removed = draft.removed.filter((id) => !back.has(id))));
+  }
+  const addedCount = result.added.length + back.size;
+  const alreadyCount = result.already.length - back.size;
   const known = new Set(state.library.map((p) => p.id));
   const fresh = result.added.filter((p) => !known.has(p.id));
   if (fresh.length > 0) state.setLibrary([...state.library, ...fresh]);
@@ -28,8 +41,8 @@ export function takeAddResult(path: string, result: AddResult): void {
   }
 
   const said = [
-    result.added.length > 0 ? libraryText.added(result.added.length) : null,
-    result.already.length > 0 ? libraryText.already(result.already.length) : null,
+    addedCount > 0 ? libraryText.added(addedCount) : null,
+    alreadyCount > 0 ? libraryText.already(alreadyCount) : null,
   ].filter((s): s is string => s !== null);
   if (said.length > 0) showToast({ kind: "success", message: said.join(". ") });
 
@@ -46,7 +59,8 @@ export function takeAddResult(path: string, result: AddResult): void {
 /** Adds photos by path (files or folders) to the open book. */
 export async function addPhotos(paths: string[]): Promise<void> {
   const path = useBook.getState().path;
-  if (path === null || paths.length === 0) return;
+  // While another book is opening, the shell's photo commands would reach it.
+  if (path === null || paths.length === 0 || !shellHasShownBook()) return;
   try {
     takeAddResult(path, await api.photosAdd(paths));
   } catch (error) {
@@ -63,7 +77,7 @@ export async function pickAndAddPhotos(): Promise<void> {
 /** Adds what the clipboard holds. */
 export async function pastePhotos(): Promise<void> {
   const path = useBook.getState().path;
-  if (path === null) return;
+  if (path === null || !shellHasShownBook()) return;
   try {
     takeAddResult(path, await api.photosPaste());
   } catch (error) {

@@ -1,5 +1,25 @@
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { gridLayout, scrollToShow, tileOrigin, visibleRange } from "./gridLayout";
+import { declarations, firstBlock, read, srcDir, tokenFile } from "../test/sources";
+import { GAP, PAD, TILE_MIN, gridLayout, scrollToShow, tileOrigin, visibleRange } from "./gridLayout";
+
+describe("the library grid's numbers", () => {
+  const tokens = declarations(firstBlock(read(tokenFile)));
+  const px = (name: string) => Number(/^(\d+)px$/.exec(tokens.get(name) ?? "")?.[1]);
+
+  it("match the tokens they stand for", () => {
+    expect(GAP).toBe(px("--space-3"));
+    expect(PAD).toBe(px("--space-3"));
+    expect(TILE_MIN).toBe(px("--size-tile-min"));
+  });
+
+  it("draw the selection ring at the token's width, not a literal size", () => {
+    const css = read(join(srcDir, "library", "Library.css"));
+    const rule = /\.td-tile--selected \.td-tile__outline \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/outline: var\(--size-select\) solid var\(--select\)/);
+    expect(rule).not.toMatch(/\d+px/);
+  });
+});
 
 describe("the library grid's layout", () => {
   it("fits as many tiles of at least 96 px as the width allows, squares filling the row", () => {

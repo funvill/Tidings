@@ -291,10 +291,15 @@ async fn blocking<T: Send + 'static>(
 
 /// Makes a new book at `path` holding `doc_json`, and opens it.
 #[tauri::command]
-pub async fn book_new(app: AppHandle, path: String, doc_json: String) -> Result<(), Problem> {
+pub async fn book_new(
+    app: AppHandle,
+    path: String,
+    doc_json: String,
+    overwrite: bool,
+) -> Result<(), Problem> {
     blocking(app, move |state| {
         let data = tidings_core::appdata::data_dir();
-        books::new_book(state, &data, Path::new(&path), &doc_json)
+        books::new_book(state, &data, Path::new(&path), &doc_json, overwrite)
     })
     .await
 }
@@ -369,6 +374,35 @@ pub async fn photos_set_favourite(
         books::set_favourite(state, &id, favourite)
     })
     .await
+}
+
+/// Stars or un-stars several photos at once, all or none.
+#[tauri::command]
+pub async fn photos_set_favourite_many(
+    app: AppHandle,
+    ids: Vec<String>,
+    favourite: bool,
+) -> Result<(), Problem> {
+    blocking(app, move |state| {
+        books::set_favourite_many(state, &ids, favourite)
+    })
+    .await
+}
+
+/// The page has saved its edits: the window closes now.
+#[tauri::command]
+pub fn window_close_now(app: AppHandle) {
+    app.state::<AppState>().close.page_closes();
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.destroy();
+    }
+}
+
+/// The page could not save its edits: the window stays open, and the next
+/// close request asks the page again.
+#[tauri::command]
+pub fn window_close_keep(state: State<'_, AppState>) {
+    state.close.page_keeps();
 }
 
 /// Reads the XMP info of photos again, for when it was edited elsewhere.

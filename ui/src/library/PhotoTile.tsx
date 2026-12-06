@@ -2,10 +2,7 @@ import { memo, useState, type MouseEvent } from "react";
 import { thumbUrl, type PhotoRecord } from "../api";
 import { Icon } from "../icons";
 import { libraryText } from "../text/library";
-
-/** Thumbnail addresses that failed to load, so a tile drawn again does not ask again. */
-const failed = new Set<string>();
-const FAILED_KEPT = 5000;
+import { noteThumbFailure, THUMB_TRIES, thumbFailures } from "./thumbnails";
 
 /** The element id of a photo's tile, for the grid's active descendant. */
 export function tileId(photoId: string): string {
@@ -45,9 +42,10 @@ export const PhotoTile = memo(function PhotoTile({
   uses,
   onClick,
 }: PhotoTileProps) {
-  const [, redraw] = useState(0);
+  // The address that failed while this tile was drawn; drawn again, it asks once more.
+  const [failedHere, setFailedHere] = useState<string | null>(null);
   const url = thumbUrl(photo.id, photo.modified);
-  const broken = missing || failed.has(url);
+  const broken = missing || failedHere === url || thumbFailures(url) >= THUMB_TRIES;
   const classes = ["td-tile", selected && "td-tile--selected", current && "td-tile--current"].filter(Boolean).join(" ");
 
   return (
@@ -75,9 +73,8 @@ export const PhotoTile = memo(function PhotoTile({
           draggable={false}
           decoding="async"
           onError={() => {
-            if (failed.size >= FAILED_KEPT) failed.clear();
-            failed.add(url);
-            redraw((n) => n + 1);
+            noteThumbFailure(url);
+            setFailedHere(url);
           }}
         />
       )}

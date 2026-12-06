@@ -47,8 +47,9 @@ describe("the New book dialog", () => {
     await userEvent.click(create(dialog));
     expect(await screen.findByRole("heading", { level: 1, name: "Osaka" })).toBeInTheDocument();
     expect(api.bookNew).toHaveBeenCalledTimes(1);
-    const [path, json] = vi.mocked(api.bookNew).mock.calls[0]!;
+    const [path, json, overwrite] = vi.mocked(api.bookNew).mock.calls[0]!;
     expect(path).toBe(NEW_PATH);
+    expect(overwrite).toBe(false);
     expect(JSON.parse(json)).toMatchObject({ title: "Osaka", settings: { paper: "premium-lustre" } });
   });
 
@@ -60,6 +61,19 @@ describe("the New book dialog", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Choose where to save…" }));
     expect(
       await within(dialog).findByText("There is already a file named Japan 2026.tidings there. Choose another name."),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText("No place chosen")).toBeInTheDocument();
+    expect(create(dialog)).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("refuses the place when it cannot check whether the name is taken", async () => {
+    const dialog = await openDialog();
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Name" }), "Osaka");
+    vi.mocked(api.filesExist).mockRejectedValueOnce({ kind: "Io", detail: "{}" });
+    fake.control.queuePickNewBook(NEW_PATH);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Choose where to save…" }));
+    expect(
+      await within(dialog).findByText("Couldn't check whether Osaka.tidings is already there. Choose the place again."),
     ).toBeInTheDocument();
     expect(within(dialog).getByText("No place chosen")).toBeInTheDocument();
     expect(create(dialog)).toHaveAttribute("aria-disabled", "true");

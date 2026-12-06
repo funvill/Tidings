@@ -22,6 +22,8 @@ pub struct AppState {
     /// What the first launch's command line asked to open, until the page
     /// takes it (it may not be listening yet when the program starts).
     pub pending_open: Mutex<OpenRequest>,
+    /// Whether the window may close yet: the page saves first.
+    pub close: crate::closing::CloseGate,
 }
 
 impl AppState {

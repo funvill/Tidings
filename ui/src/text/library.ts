@@ -10,6 +10,8 @@ export const libraryText = {
   favourites: "Favourites",
   withCount: (label: string, count: number) => `${label} ${count}`,
   add: "Add photos…",
+  /** The undo step of adding back a photo that was removed. */
+  addBack: "Add photos",
   grid: "Photos",
   emptyHeading: "No photos yet",
   emptyHint: "Drag photos here from Owlbum or Explorer, paste them with Ctrl+V, or add them from a folder.",

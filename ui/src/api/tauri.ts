@@ -45,7 +45,7 @@ export const tauriApi: Api = {
   pickFolder: (title) => call<string | null>("pick_folder", { title }),
   pickProfile: (title) => call<string | null>("pick_profile", { title }),
 
-  bookNew: (path, docJson) => call("book_new", { path, docJson }),
+  bookNew: (path, docJson, overwrite) => call("book_new", { path, docJson, overwrite }),
   bookOpen: (path) => call("book_open", { path }),
   bookClose: () => call("book_close"),
   bookCurrent: () => call<string | null>("book_current"),
@@ -55,6 +55,7 @@ export const tauriApi: Api = {
   photosPaste: () => call("photos_paste"),
   photosRemove: (ids) => call("photos_remove", { ids }),
   photosSetFavourite: (id, favourite) => call("photos_set_favourite", { id, favourite }),
+  photosSetFavouriteMany: (ids, favourite) => call("photos_set_favourite_many", { ids, favourite }),
   photosReadInfoAgain: (ids) => call("photos_read_info_again", { ids }),
   filesExist: (paths) => call("files_exist", { paths }),
   pickPhotos: () => call("pick_photos"),
@@ -62,5 +63,8 @@ export const tauriApi: Api = {
   pickNewBook: (suggestedName) => call<string | null>("pick_new_book", { suggestedName }),
   openRequestTake: () => call("open_request_take"),
   onFilesDropped: (handler) => listen<FilesDropped>("files-dropped", (e) => handler(e.payload)),
+  onCloseRequested: (handler) => listen("close-requested", () => handler()),
+  windowCloseNow: () => call("window_close_now"),
+  windowCloseKeep: () => call("window_close_keep"),
   onOpenRequest: (handler) => listen<OpenRequest>("open-request", (e) => handler(e.payload)),
 };

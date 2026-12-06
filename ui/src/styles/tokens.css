@@ -115,6 +115,10 @@
   --size-dialog-xl: 860px;
   --size-tooltip-max: 280px;
   --size-focus: 2px;
+  /* The ring round a selected photo. */
+  --size-select: 2px;
+  /* A library tile's smallest side; gridLayout's TILE_MIN matches it. */
+  --size-tile-min: 96px;
 
   /* Radii */
   --radius-sm: 4px;

@@ -6,6 +6,7 @@ import type { FakeApi } from "../api/fake";
 import { resetSession } from "../app/session";
 import { useBook } from "../book/store";
 import { useToasts } from "../controls/toastQueue";
+import { forgetFailedThumbnails } from "../library/thumbnails";
 import { resetLibraryView } from "../library/view";
 
 // Testing Library waits with setTimeout and advances fake timers only when
@@ -20,6 +21,7 @@ afterEach(() => {
   useBook.getState().close();
   resetSession();
   resetLibraryView();
+  forgetFailedThumbnails();
   useToasts.setState({ toasts: [] });
   // The shared fake shell starts every test empty.
   (api as FakeApi).control.reset();

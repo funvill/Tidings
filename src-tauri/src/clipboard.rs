@@ -237,7 +237,14 @@ mod tests {
 
     fn open_book_in(dir: &Path) -> AppState {
         let state = AppState::default();
-        new_book(&state, &dir.join("data"), &dir.join("b.tidings"), "{}").unwrap();
+        new_book(
+            &state,
+            &dir.join("data"),
+            &dir.join("b.tidings"),
+            "{}",
+            false,
+        )
+        .unwrap();
         state
     }
 

@@ -5,67 +5,60 @@ import { useBook } from "../book/store";
 import { Button, Dialog, EmptyState, Segmented, showToast, type SegmentOption } from "../controls";
 import { problemReason } from "../text/book";
 import { libraryText } from "../text/library";
+import { shellHasShownBook } from "../app/shellBook";
 import { pickAndAddPhotos } from "./adding";
 import { PhotoDetails } from "./PhotoDetails";
 import { PhotoGrid } from "./PhotoGrid";
 import { useLibraryView, type LibraryFilter } from "./view";
 import "./Library.css";
 
-/** Empties every frame that holds one of `ids`; one undo step. */
-function emptyFrames(ids: ReadonlySet<string>): void {
-  useBook.getState().change(libraryText.remove, (draft) => {
+/**
+ * Takes photos out of the book, as one undo step: their frames empty and
+ * the book lists them as removed, so the library no longer shows them. The
+ * shell keeps their records until the book is next opened, so undo can
+ * bring them back. The files are never touched.
+ */
+function removePhotos(ids: string[], from: { path: string; bookId: string }): void {
+  const state = useBook.getState();
+  if (state.path !== from.path || state.book?.id !== from.bookId || ids.length === 0) return;
+  const gone = new Set(ids);
+  state.change(libraryText.remove, (draft) => {
     for (const spread of [...draft.spreads, draft.cover]) {
       for (const frame of spread.frames) {
-        if (frame.photoId !== null && ids.has(frame.photoId)) {
+        if (frame.photoId !== null && gone.has(frame.photoId)) {
           frame.photoId = null;
           frame.crop = null;
         }
       }
     }
+    draft.removed = [...draft.removed.filter((id) => !gone.has(id)), ...ids];
   });
-}
-
-/** Takes photos out of the book: the library forgets them and their frames empty. The files stay. */
-async function removePhotos(ids: string[]): Promise<void> {
-  const path = useBook.getState().path;
-  try {
-    await api.photosRemove(ids);
-  } catch (error) {
-    showToast({ kind: "error", message: libraryText.couldNotRemove(problemReason(error)) });
-    return;
-  }
-  const state = useBook.getState();
-  if (state.path !== path || state.book === null) return;
-  const gone = new Set(ids);
-  state.setLibrary(state.library.filter((p) => !gone.has(p.id)));
-  state.setMissing(state.missing.filter((id) => !gone.has(id)));
-  state.select([]);
-  if ([...usedPhotoIds(state.book).keys()].some((id) => gone.has(id))) emptyFrames(gone);
+  state.select(state.selection.photos.filter((id) => !gone.has(id)));
   showToast({ kind: "success", message: libraryText.removed(ids.length) });
 }
 
-/** Stars the photos, or un-stars them when every one is already a favourite. */
+/** Stars the photos, or un-stars them when every one is already a favourite; all in one call. */
 async function toggleFavourite(ids: string[]): Promise<void> {
+  if (!shellHasShownBook()) return;
   const { library, path } = useBook.getState();
   const photos = library.filter((p) => ids.includes(p.id));
   if (photos.length === 0) return;
   const on = !photos.every((p) => p.favourite);
-  const done = new Set<string>();
+  const changing = new Set(photos.map((p) => p.id));
   try {
-    for (const photo of photos) {
-      await api.photosSetFavourite(photo.id, on);
-      done.add(photo.id);
-    }
+    await api.photosSetFavouriteMany([...changing], on);
   } catch (error) {
     showToast({ kind: "error", message: libraryText.couldNotStar(problemReason(error)) });
+    return;
   }
   const state = useBook.getState();
-  if (state.path !== path || done.size === 0) return;
-  state.setLibrary(state.library.map((p) => (done.has(p.id) ? { ...p, favourite: on } : p)));
+  if (state.path !== path) return;
+  state.setLibrary(state.library.map((p) => (changing.has(p.id) ? { ...p, favourite: on } : p)));
 }
 
-/** Reads the photos' XMP info again and keeps what the shell read. */
+/** Reads the photos' XMP info again, keeps what the shell read, and looks for their files. */
 async function readInfoAgain(ids: string[]): Promise<void> {
+  if (!shellHasShownBook()) return;
   const path = useBook.getState().path;
   let fresh: PhotoRecord[];
   try {
@@ -74,11 +67,27 @@ async function readInfoAgain(ids: string[]): Promise<void> {
     showToast({ kind: "error", message: libraryText.couldNotRead(problemReason(error)) });
     return;
   }
+  const files = fresh.flatMap((p) => (p.source.kind === "File" ? [{ id: p.id, path: p.source.path }] : []));
+  // Whether each file is there; a check that fails leaves the marks as they were.
+  const found = await api.filesExist(files.map((f) => f.path)).catch(() => null);
   const state = useBook.getState();
   if (state.path !== path) return;
   const byId = new Map(fresh.map((p) => [p.id, p]));
   state.setLibrary(state.library.map((p) => byId.get(p.id) ?? p));
+  if (found !== null) {
+    const gone = new Set(files.filter((_, i) => found[i] === false).map((f) => f.id));
+    const back = new Set(files.filter((_, i) => found[i] === true).map((f) => f.id));
+    const missing = state.missing.filter((id) => !back.has(id));
+    state.setMissing([...missing, ...[...gone].filter((id) => !missing.includes(id))]);
+  }
   showToast({ kind: "success", message: libraryText.readAgainDone(ids.length) });
+}
+
+/** The photos a filter shows. */
+function filtered(photos: PhotoRecord[], filter: LibraryFilter, used: ReadonlyMap<string, number>): PhotoRecord[] {
+  if (filter === "not-placed") return photos.filter((p) => !used.has(p.id));
+  if (filter === "favourites") return photos.filter((p) => p.favourite);
+  return photos;
 }
 
 /** The ids from `a` to `b` in `order`, both included. */
@@ -100,12 +109,27 @@ interface LibraryProps {
  */
 export function Library({ width }: LibraryProps) {
   const book = useBook((s) => s.book);
-  const library = useBook((s) => s.library);
+  const everyRecord = useBook((s) => s.library);
   const missingIds = useBook((s) => s.missing);
   const allSelected = useBook((s) => s.selection.photos);
   const select = useBook((s) => s.select);
   const { filter, current, anchor, reveal, refused, setFilter, setCurrent, showRefused } = useLibraryView();
-  const [confirm, setConfirm] = useState<{ ids: string[]; placed: number } | null>(null);
+  const [confirm, setConfirm] = useState<{ ids: string[]; placed: number; path: string; bookId: string } | null>(
+    null,
+  );
+  const path = useBook((s) => s.path);
+  const bookId = book?.id ?? null;
+
+  // A photo the book removed is kept in the file until it is next opened; it is not in the library.
+  const removed = book?.removed;
+  const library = useMemo(() => {
+    if (removed === undefined || removed.length === 0) return everyRecord;
+    const gone = new Set(removed);
+    return everyRecord.filter((p) => !gone.has(p.id));
+  }, [everyRecord, removed]);
+
+  // The question belongs to the book it was asked about: another book open, it is gone.
+  const asking = confirm !== null && confirm.path === path && confirm.bookId === bookId ? confirm : null;
 
   const used = useMemo(() => (book === null ? new Map<string, number>() : usedPhotoIds(book)), [book]);
   const missing = useMemo(() => new Set(missingIds), [missingIds]);
@@ -117,11 +141,7 @@ export function Library({ width }: LibraryProps) {
     }),
     [library, used],
   );
-  const shown = useMemo(() => {
-    if (filter === "not-placed") return library.filter((p) => !used.has(p.id));
-    if (filter === "favourites") return library.filter((p) => p.favourite);
-    return library;
-  }, [library, used, filter]);
+  const shown = useMemo(() => filtered(library, filter, used), [library, used, filter]);
   const order = useMemo(() => shown.map((p) => p.id), [shown]);
   // Only what the filter shows counts as selected: S and Delete never reach a hidden photo.
   const selection = useMemo(() => {
@@ -165,10 +185,18 @@ export function Library({ width }: LibraryProps) {
   );
 
   const askRemove = (ids: string[]) => {
-    if (ids.length === 0) return;
+    if (ids.length === 0 || path === null || bookId === null) return;
     const placed = ids.filter((id) => used.has(id)).length;
-    if (placed === 0) void removePhotos(ids);
-    else setConfirm({ ids, placed });
+    if (placed === 0) removePhotos(ids, { path, bookId });
+    else setConfirm({ ids, placed, path, bookId });
+  };
+
+  // A new filter keeps only the selected photos it still shows.
+  const changeFilter = (next: LibraryFilter) => {
+    setFilter(next);
+    const visible = new Set(filtered(library, next, used).map((p) => p.id));
+    const now = useBook.getState().selection.photos;
+    if (now.some((id) => !visible.has(id))) select(now.filter((id) => visible.has(id)));
   };
 
   const keys = {
@@ -199,7 +227,7 @@ export function Library({ width }: LibraryProps) {
           label={libraryText.filterLabel}
           value={filter}
           options={options}
-          onChange={(value) => setFilter(value as LibraryFilter)}
+          onChange={(value) => changeFilter(value as LibraryFilter)}
         />
       </div>
       <div className="td-library__body">
@@ -234,9 +262,9 @@ export function Library({ width }: LibraryProps) {
         />
       )}
       <Dialog
-        open={confirm !== null}
+        open={asking !== null}
         alert
-        title={libraryText.removeTitle(confirm?.ids.length ?? 0)}
+        title={libraryText.removeTitle(asking?.ids.length ?? 0)}
         onClose={() => setConfirm(null)}
         actions={
           <>
@@ -247,9 +275,8 @@ export function Library({ width }: LibraryProps) {
               danger
               icon="trash"
               onClick={() => {
-                const ids = confirm?.ids ?? [];
                 setConfirm(null);
-                void removePhotos(ids);
+                if (asking !== null) removePhotos(asking.ids, asking);
               }}
             >
               {libraryText.remove}
@@ -257,7 +284,7 @@ export function Library({ width }: LibraryProps) {
           </>
         }
       >
-        <p>{libraryText.removePlaced(confirm?.placed ?? 0)}</p>
+        <p>{libraryText.removePlaced(asking?.placed ?? 0)}</p>
         <p className="td-library__note">{libraryText.removeOriginals}</p>
       </Dialog>
       <Dialog

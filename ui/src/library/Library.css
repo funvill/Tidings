@@ -167,8 +167,8 @@
 }
 
 .td-tile--selected .td-tile__outline {
-  outline: 2px solid var(--select);
-  outline-offset: -2px;
+  outline: var(--size-select) solid var(--select);
+  outline-offset: calc(-1 * var(--size-select));
 }
 
 /* The tile the keyboard is on, while the grid has keyboard focus. */

@@ -9,7 +9,7 @@ use tidings_core::fixtures::write_test_photos;
 use tidings_core::import::{PhotoSource, read_photo};
 use tidings_lib::books::{
     add_pasted_png, add_photos, add_photos_with, book_current, close_book, new_book, open_book,
-    read_info_again,
+    read_info_again, set_favourite_many,
 };
 use tidings_lib::state::AppState;
 
@@ -35,7 +35,14 @@ impl Rig {
         write_test_photos(&self.dir.path().join("photos"), n).unwrap()
     }
     fn start(&self) {
-        new_book(&self.state, &self.data(), &self.book("b.tidings"), "{}").unwrap();
+        new_book(
+            &self.state,
+            &self.data(),
+            &self.book("b.tidings"),
+            "{}",
+            true,
+        )
+        .unwrap();
     }
 }
 
@@ -211,7 +218,7 @@ fn a_failed_new_book_leaves_the_open_book_open() {
     rig.start();
     let paths = rig.photos(1);
     let nowhere = rig.dir.path().join("no-such-folder").join("x.tidings");
-    assert!(new_book(&rig.state, &rig.data(), &nowhere, "{}").is_err());
+    assert!(new_book(&rig.state, &rig.data(), &nowhere, "{}", true).is_err());
     assert_eq!(add_photos(&rig.state, &paths).unwrap().added.len(), 1);
 }
 
@@ -224,6 +231,7 @@ fn opening_a_different_book_swaps_it_in() {
         &rig.data(),
         &rig.book("second.tidings"),
         r#"{"n":2}"#,
+        true,
     )
     .unwrap();
     // The first was closed by the swap, so it can be opened again.
@@ -235,10 +243,10 @@ fn opening_a_different_book_swaps_it_in() {
 fn a_new_book_replaces_an_existing_file_that_is_not_open() {
     let rig = Rig::new();
     let old = rig.book("old.tidings");
-    new_book(&rig.state, &rig.data(), &old, r#"{"old":true}"#).unwrap();
+    new_book(&rig.state, &rig.data(), &old, r#"{"old":true}"#, true).unwrap();
     close_book(&rig.state);
     rig.start();
-    new_book(&rig.state, &rig.data(), &old, r#"{"new":true}"#).unwrap();
+    new_book(&rig.state, &rig.data(), &old, r#"{"new":true}"#, true).unwrap();
     close_book(&rig.state);
     let again = open_book(&rig.state, &rig.data(), &old).unwrap();
     assert_eq!(again.doc_json, r#"{"new":true}"#);
@@ -249,7 +257,8 @@ fn a_new_book_replaces_an_existing_file_that_is_not_open() {
 fn a_new_book_cannot_replace_the_book_that_is_open() {
     let rig = Rig::new();
     rig.start();
-    let problem = new_book(&rig.state, &rig.data(), &rig.book("b.tidings"), "{}").unwrap_err();
+    let problem =
+        new_book(&rig.state, &rig.data(), &rig.book("b.tidings"), "{}", true).unwrap_err();
     assert_eq!(problem.kind, "Io");
     assert!(problem.detail.contains("is open"), "{}", problem.detail);
     assert_eq!(
@@ -327,11 +336,11 @@ fn a_pasted_picture_and_its_photo_are_written_together_or_not_at_all() {
 fn a_replaced_books_stale_journal_is_removed_with_it() {
     let rig = Rig::new();
     let old = rig.book("old.tidings");
-    new_book(&rig.state, &rig.data(), &old, "{}").unwrap();
+    new_book(&rig.state, &rig.data(), &old, "{}", true).unwrap();
     close_book(&rig.state);
     let journal = rig.dir.path().join("old.tidings-journal");
     fs::write(&journal, b"left by a crash").unwrap();
-    new_book(&rig.state, &rig.data(), &old, r#"{"new":true}"#).unwrap();
+    new_book(&rig.state, &rig.data(), &old, r#"{"new":true}"#, true).unwrap();
     assert!(!journal.exists());
     close_book(&rig.state);
     assert_eq!(
@@ -344,11 +353,11 @@ fn a_replaced_books_stale_journal_is_removed_with_it() {
 fn replacing_a_book_never_touches_a_file_the_person_named_dot_new() {
     let rig = Rig::new();
     let old = rig.book("old.tidings");
-    new_book(&rig.state, &rig.data(), &old, "{}").unwrap();
+    new_book(&rig.state, &rig.data(), &old, "{}", true).unwrap();
     close_book(&rig.state);
     let theirs = rig.dir.path().join("old.tidings.new");
     fs::write(&theirs, b"my own notes").unwrap();
-    new_book(&rig.state, &rig.data(), &old, "{}").unwrap();
+    new_book(&rig.state, &rig.data(), &old, "{}", true).unwrap();
     assert_eq!(fs::read(&theirs).unwrap(), b"my own notes");
 }
 
@@ -372,4 +381,54 @@ fn a_file_that_cannot_be_read_gives_no_info_rather_than_empty_info() {
     assert!(tidings_core::import::try_read_info(&gone).is_none());
     let there = rig.photos(1).remove(0);
     assert!(tidings_core::import::try_read_info(&there).is_some());
+}
+
+#[test]
+fn a_new_book_without_overwrite_refuses_an_existing_file_and_leaves_it() {
+    let rig = Rig::new();
+    let old = rig.book("old.tidings");
+    new_book(&rig.state, &rig.data(), &old, r#"{"old":true}"#, false).unwrap();
+    close_book(&rig.state);
+    let problem = new_book(&rig.state, &rig.data(), &old, r#"{"new":true}"#, false).unwrap_err();
+    assert_eq!(problem.kind, "Io");
+    assert!(problem.detail.contains("already"), "{}", problem.detail);
+    assert_eq!(book_current(&rig.state), None);
+    let again = open_book(&rig.state, &rig.data(), &old).unwrap();
+    assert_eq!(again.doc_json, r#"{"old":true}"#);
+}
+
+#[test]
+fn set_favourite_many_stars_every_photo_named_and_keeps_it() {
+    let rig = Rig::new();
+    rig.start();
+    let added = add_photos(&rig.state, &rig.photos(3)).unwrap().added;
+    let ids: Vec<String> = added.iter().take(2).map(|p| p.id.clone()).collect();
+    set_favourite_many(&rig.state, &ids, true).unwrap();
+    close_book(&rig.state);
+    let opened = open_book(&rig.state, &rig.data(), &rig.book("b.tidings")).unwrap();
+    let starred: Vec<bool> = added
+        .iter()
+        .map(|a| {
+            opened
+                .photos
+                .iter()
+                .find(|p| p.id == a.id)
+                .unwrap()
+                .favourite
+        })
+        .collect();
+    assert_eq!(starred, [true, true, false]);
+}
+
+#[test]
+fn set_favourite_many_with_an_unknown_id_changes_nothing() {
+    let rig = Rig::new();
+    rig.start();
+    let added = add_photos(&rig.state, &rig.photos(1)).unwrap().added;
+    let ids = vec![added[0].id.clone(), "nope".to_string()];
+    let problem = set_favourite_many(&rig.state, &ids, true).unwrap_err();
+    assert_eq!(problem.kind, "NoSuchPhoto");
+    close_book(&rig.state);
+    let opened = open_book(&rig.state, &rig.data(), &rig.book("b.tidings")).unwrap();
+    assert!(!opened.photos[0].favourite);
 }

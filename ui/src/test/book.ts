@@ -56,7 +56,7 @@ export async function makeBook({
   arrange,
 }: MakeOptions = {}): Promise<Map<string, string>> {
   const book = newBook(title, "premium-matte");
-  await api.bookNew(path, JSON.stringify(book));
+  await api.bookNew(path, JSON.stringify(book), false);
   const ids = new Map<string, string>();
   if (photos.length > 0) {
     const result = await api.photosAdd(photos);

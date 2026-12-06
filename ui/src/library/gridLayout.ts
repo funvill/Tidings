@@ -1,7 +1,9 @@
 // Where the library's square tiles go, and which of them are in view. Only
 // the rows in view (and a few either side) are drawn, so a library of
-// 1,000 photos keeps a few dozen tiles in the page. The numbers match the
-// tokens: --space-3 between tiles and round the edge.
+// 1,000 photos keeps a few dozen tiles in the page. The tiles are placed
+// here, not by CSS, so these numbers are the ones that count; a test holds
+// them to the tokens: --space-3 between tiles and round the edge, and
+// --size-tile-min for the smallest tile.
 
 export const TILE_MIN = 96;
 export const GAP = 8;

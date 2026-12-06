@@ -103,13 +103,21 @@ fn create_replacing(path: &Path, doc_json: &str) -> Result<BookFile, Problem> {
 
 /// Makes a new book holding `doc_json` and opens it. The open book is closed
 /// only once the new one is made, so a failure leaves it open. A file already
-/// at `path` is replaced, unless it is the book that is open.
+/// at `path` is refused unless `overwrite`, and then replaced, unless it is
+/// the book that is open.
 pub fn new_book(
     state: &AppState,
     data_dir: &Path,
     path: &Path,
     doc_json: &str,
+    overwrite: bool,
 ) -> Result<(), Problem> {
+    if !overwrite && path.exists() {
+        return Err(Problem::from(BookError::Io {
+            path: path.display().to_string(),
+            reason: "There is already a file with that name. Choose another name.".into(),
+        }));
+    }
     if is_open_book(state, path) {
         return Err(Problem::from(BookError::Io {
             path: path.display().to_string(),
@@ -325,6 +333,32 @@ pub fn set_favourite(state: &AppState, id: &str, favourite: bool) -> Result<(), 
     record.favourite = favourite;
     book.file.update_photo(&record)?;
     book.photos.insert(record.id.clone(), record);
+    Ok(())
+}
+
+/// Stars or un-stars several photos in one transaction: all of them, or none
+/// when any id is unknown or the write fails.
+pub fn set_favourite_many(
+    state: &AppState,
+    ids: &[String],
+    favourite: bool,
+) -> Result<(), Problem> {
+    let mut guard = state.lock();
+    let book = guard.as_mut().ok_or_else(Problem::no_book)?;
+    let mut records = Vec::with_capacity(ids.len());
+    for id in ids {
+        let mut record = book
+            .photos
+            .get(id)
+            .cloned()
+            .ok_or_else(|| Problem::new("NoSuchPhoto", serde_json::json!({ "id": id })))?;
+        record.favourite = favourite;
+        records.push(record);
+    }
+    book.file.update_photos(&records)?;
+    for record in records {
+        book.photos.insert(record.id.clone(), record);
+    }
     Ok(())
 }
 

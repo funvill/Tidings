@@ -102,7 +102,8 @@ export function PhotoGrid({
       keys.onToggleFavourite();
       return;
     }
-    if (e.key === "Delete" || e.key === "Backspace") {
+    // Delete only: Backspace is too easy to press by mistake.
+    if (e.key === "Delete") {
       e.preventDefault();
       keys.onRemove();
       return;

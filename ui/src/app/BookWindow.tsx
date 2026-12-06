@@ -17,6 +17,7 @@ import { Library } from "../library/Library";
 import { pastePhotos } from "../library/adding";
 import { appText } from "../text/app";
 import { bookText, problemReason } from "../text/book";
+import { overlayOpen, typing } from "./overlay";
 import { closeBook, saveCopy } from "./session";
 import { applyTheme, currentThemeSetting, type ThemeSetting } from "./theme";
 import "./BookWindow.css";
@@ -28,16 +29,6 @@ const SIDE = { initial: 280, min: 220, max: 360 };
 /** A saved width, kept inside the column's limits; the default when there is none. */
 function within(saved: number | null, limits: { initial: number; min: number; max: number }): number {
   return saved === null ? limits.initial : Math.min(limits.max, Math.max(limits.min, saved));
-}
-
-/** Whether a key press is typing into a field, which keeps its keys. */
-function typing(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest("input, textarea, select, [contenteditable='true']") !== null;
-}
-
-/** Whether a dialog or menu is open over the window, which keeps the keys. */
-function overlayOpen(): boolean {
-  return document.querySelector(".td-dialog-layer, [role='menu']") !== null;
 }
 
 /** "Saved", "Saving…", or why the last save failed with Try again. */
@@ -171,9 +162,13 @@ export function BookWindow() {
   const copy = async () => {
     const to = await api.pickNewBook(bookText.copySuggestion(title));
     if (to === null) return;
-    const [exists] = await api.filesExist([to]).catch(() => [false]);
-    if (exists === true) {
-      showToast({ kind: "error", message: bookText.copyTaken(to) });
+    // A failed check counts as taken: never write over a file unasked.
+    const exists = await api.filesExist([to]).then(
+      ([found]) => found === true,
+      () => null,
+    );
+    if (exists !== false) {
+      showToast({ kind: "error", message: exists === null ? bookText.couldNotCheck(to) : bookText.copyTaken(to) });
       return;
     }
     try {

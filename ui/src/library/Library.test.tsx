@@ -1,8 +1,9 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { RAW_OR_VIDEO } from "../api/fake";
+import { closeBook, openBook } from "../app/session";
 import { useBook } from "../book/store";
 import { BOOK_PATH, fake, makeBook, openInApp, photoPaths, photoRecord, placed } from "../test/book";
 import { seriousFindings } from "../test/axe";
@@ -60,10 +61,10 @@ describe("the library", () => {
     await userEvent.click(tile("IMG_0001.jpg"));
     expect(tile("IMG_0001.jpg")).toHaveAttribute("aria-selected", "true");
     await userEvent.keyboard("s");
-    expect(api.photosSetFavourite).toHaveBeenCalledWith(ids.get("IMG_0001.jpg"), true);
+    expect(api.photosSetFavouriteMany).toHaveBeenCalledWith([ids.get("IMG_0001.jpg")], true);
     expect(await screen.findByRole("option", { name: "IMG_0001.jpg, favourite" })).toBeInTheDocument();
     await userEvent.keyboard("s");
-    expect(api.photosSetFavourite).toHaveBeenLastCalledWith(ids.get("IMG_0001.jpg"), false);
+    expect(api.photosSetFavouriteMany).toHaveBeenLastCalledWith([ids.get("IMG_0001.jpg")], false);
     expect(await screen.findByRole("option", { name: "IMG_0001.jpg" })).toBeInTheDocument();
   });
 
@@ -210,8 +211,138 @@ describe("the library", () => {
     expect(within(dialog).getByText("1 is on a page and will leave an empty frame.")).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove from book" }));
     await waitFor(() => expect(tiles()).toHaveLength(1));
-    expect(api.photosRemove).toHaveBeenCalledWith([ids.get("IMG_0001.jpg")]);
+    expect(api.photosRemove).not.toHaveBeenCalled();
     expect(useBook.getState().book!.spreads[2]!.frames[0]!.photoId).toBeNull();
+    expect(useBook.getState().book!.removed).toEqual([ids.get("IMG_0001.jpg")]);
+    expect(screen.getByRole("radio", { name: "All 1" })).toBeInTheDocument();
+  });
+
+  it("brings a removed photo and its frame back with undo", async () => {
+    const ids = await makeBook({
+      photos: photoPaths(2),
+      arrange: (book, ids) => book.spreads[2]!.frames.push(placed(ids.get("IMG_0001.jpg")!)),
+    });
+    await openInApp();
+    await userEvent.click(tile("IMG_0001.jpg"));
+    await userEvent.keyboard("{Delete}");
+    await userEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove from book" }));
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    await userEvent.keyboard("{Control>}z{/Control}");
+    expect(tiles()).toHaveLength(2);
+    expect(useBook.getState().book!.spreads[2]!.frames[0]!.photoId).toBe(ids.get("IMG_0001.jpg"));
+    expect(useBook.getState().book!.removed).toEqual([]);
+  });
+
+  it("takes removed photos out of the file when the book is next opened", async () => {
+    const ids = await makeBook({
+      photos: photoPaths(2),
+      arrange: (book, ids) => void (book.removed = [ids.get("IMG_0002.jpg")!]),
+    });
+    await openInApp();
+    expect(tiles()).toHaveLength(1);
+    expect(api.photosRemove).toHaveBeenCalledWith([ids.get("IMG_0002.jpg")]);
+    await waitFor(() =>
+      expect(JSON.parse(fake.control.readBook(BOOK_PATH)!.docJson).removed).toEqual([]),
+    );
+    expect(fake.control.readBook(BOOK_PATH)!.photos).toHaveLength(1);
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("restores a removed photo that is added again, as one added photo", async () => {
+    await makeBook({ photos: photoPaths(2) });
+    await openInApp();
+    await userEvent.click(tile("IMG_0002.jpg"));
+    await userEvent.keyboard("{Delete}");
+    await waitFor(() => expect(tiles()).toHaveLength(1));
+    fake.control.queuePickPhotos(["C:\\Photos\\IMG_0002.jpg"]);
+    await userEvent.click(screen.getByRole("button", { name: "Add photos…" }));
+    expect(await screen.findByText("Added 1 photo")).toBeInTheDocument();
+    expect(tiles()).toHaveLength(2);
+    expect(useBook.getState().book!.removed).toEqual([]);
+    expect(tile("IMG_0002.jpg")).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("drops the question about removing when another book opens", async () => {
+    await makeBook({
+      photos: photoPaths(1),
+      arrange: (book, ids) => book.spreads[2]!.frames.push(placed(ids.get("IMG_0001.jpg")!)),
+    });
+    await makeBook({ title: "Kyoto", path: "C:\\Books\\Kyoto.tidings", photos: photoPaths(1) });
+    await openInApp();
+    await userEvent.click(tile("IMG_0001.jpg"));
+    await userEvent.keyboard("{Delete}");
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    await act(async () => {
+      await openBook("C:\\Books\\Kyoto.tidings");
+    });
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(useBook.getState().book!.removed).toEqual([]);
+  });
+
+  it("does not remove with Backspace", async () => {
+    await makeBook({ photos: photoPaths(2) });
+    await openInApp();
+    await userEvent.click(tile("IMG_0002.jpg"));
+    await userEvent.keyboard("{Backspace}");
+    expect(tiles()).toHaveLength(2);
+  });
+
+  it("drops photos the new filter hides from the selection", async () => {
+    await makeBook({ photos: photoPaths(2), favourites: ["IMG_0002.jpg"] });
+    await openInApp();
+    await userEvent.click(tile("IMG_0001.jpg"));
+    await userEvent.click(screen.getByRole("radio", { name: "Favourites 1" }));
+    expect(useBook.getState().selection.photos).toEqual([]);
+  });
+
+  it("stars a whole selection in one call", async () => {
+    await makeBook({ photos: photoPaths(3) });
+    await openInApp();
+    await userEvent.click(tile("IMG_0001.jpg"));
+    await userEvent.keyboard("{Control>}a{/Control}s");
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Favourites 3" })).toBeInTheDocument());
+    expect(api.photosSetFavouriteMany).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(api.photosSetFavouriteMany).mock.calls[0]![0]).toHaveLength(3);
+  });
+
+  it("scrolls a tile the arrow keys reach off screen into view", async () => {
+    await makeBook({ photos: photoPaths(1000) });
+    await openInApp();
+    await userEvent.click(tile("IMG_0001.jpg"));
+    await userEvent.keyboard("{ArrowDown>30/}");
+    expect(screen.getByRole("option", { name: "IMG_0061.jpg" })).toHaveAttribute("aria-selected", "true");
+    expect(grid()).toHaveAttribute("aria-activedescendant", expect.stringContaining("td-tile-"));
+  });
+
+  it("marks a photo missing when Read info again finds its file gone", async () => {
+    await makeBook({ photos: photoPaths(2) });
+    await openInApp();
+    fake.control.deleteFile("C:\\Photos\\IMG_0001.jpg");
+    await userEvent.click(tile("IMG_0001.jpg"));
+    await userEvent.click(screen.getByRole("button", { name: "Read info again" }));
+    expect(await screen.findByRole("option", { name: "IMG_0001.jpg, missing" })).toBeInTheDocument();
+  });
+
+  it("asks for a thumbnail that failed again once, and again after the book reopens", async () => {
+    await makeBook({ photos: photoPaths(1) });
+    await openInApp();
+    const picture = () => tile("IMG_0001.jpg").querySelector("img");
+    const away = async () => {
+      await userEvent.click(screen.getByRole("radio", { name: "Favourites 0" }));
+      await userEvent.click(screen.getByRole("radio", { name: "All 1" }));
+    };
+    fireEvent.error(picture()!);
+    expect(picture()).toBeNull();
+    await away();
+    expect(picture()).not.toBeNull();
+    fireEvent.error(picture()!);
+    await away();
+    expect(picture()).toBeNull();
+    await act(async () => {
+      await closeBook();
+      await openBook(BOOK_PATH);
+    });
+    expect(picture()).not.toBeNull();
   });
 
   it("removes a photo on no page at once", async () => {

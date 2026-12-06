@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { BOOK_FORMAT, newBook, pageCount, photoPlaces, spreadPages, usedPhotoIds, type Frame } from './model';
+import {
+  BOOK_FORMAT,
+  frameView,
+  newBook,
+  pageCount,
+  photoPlaces,
+  readBook,
+  spreadPages,
+  usedPhotoIds,
+  type Frame,
+} from './model';
 
 function frame(id: string, photoId: string | null): Frame {
   return { id, rect: { x: 0, y: 0, w: 10, h: 10 }, photoId, crop: null, caption: '', border: null };
@@ -84,5 +94,46 @@ describe('photoPlaces', () => {
     book.spreads[0]!.frames.push(at('f2', 'p2', 800, 100)); // page 1 only
     expect(photoPlaces(book, 'p1').pages).toEqual([6, 7]);
     expect(photoPlaces(book, 'p2').pages).toEqual([1]);
+  });
+});
+
+describe('removed photos', () => {
+  it('starts a new book with none removed', () => {
+    expect(newBook('A', 'premium-matte').removed).toEqual([]);
+  });
+
+  it('reads a saved book with no removed list as none removed, and refuses what is not a book', () => {
+    const { removed: _removed, ...old } = newBook('A', 'premium-matte');
+    void _removed;
+    const read = readBook(JSON.parse(JSON.stringify(old)));
+    expect(read?.removed).toEqual([]);
+    expect(read?.title).toBe('A');
+    expect(readBook({ title: 3 })).toBeNull();
+    expect(readBook(null)).toBeNull();
+    expect(readBook('{}')).toBeNull();
+  });
+
+  it('does not count a removed photo as used', () => {
+    const book = newBook('A', 'premium-matte');
+    book.spreads[1]!.frames.push(frame('f1', 'p1'), frame('f2', 'p2'));
+    book.removed = ['p1'];
+    expect([...usedPhotoIds(book).keys()]).toEqual(['p2']);
+  });
+});
+
+describe('frameView', () => {
+  const known = new Set(['p1', 'p2']);
+
+  it('shows a frame holding a photo the library has', () => {
+    expect(frameView(frame('f', 'p1'), known, [])).toEqual({ photoId: 'p1', missing: false });
+  });
+
+  it('reads a frame whose photo has no record, or was removed, as empty and missing', () => {
+    expect(frameView(frame('f', 'gone'), known, [])).toEqual({ photoId: null, missing: true });
+    expect(frameView(frame('f', 'p2'), known, ['p2'])).toEqual({ photoId: null, missing: true });
+  });
+
+  it('reads an empty frame as empty, not missing', () => {
+    expect(frameView(frame('f', null), known, [])).toEqual({ photoId: null, missing: false });
   });
 });

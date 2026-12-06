@@ -38,10 +38,14 @@ function OpenNewBookDialog({ onClose }: NewBookDialogProps) {
   const choosePlace = async () => {
     const picked = await api.pickNewBook(title === "" ? bookText.untitled : title);
     if (picked === null) return;
-    // A book is never made over another file: that name is refused here.
-    const [exists] = await api.filesExist([picked]).catch(() => [false]);
-    if (exists === true) {
-      setTaken(bookText.taken(fileName(picked)));
+    // A book is never made over another file: that name is refused here, and
+    // so is any name that could not be checked. The shell refuses it too.
+    const exists = await api.filesExist([picked]).then(
+      ([found]) => found === true,
+      () => null,
+    );
+    if (exists !== false) {
+      setTaken(exists === null ? bookText.couldNotCheck(picked) : bookText.taken(fileName(picked)));
       setPath(null);
       return;
     }

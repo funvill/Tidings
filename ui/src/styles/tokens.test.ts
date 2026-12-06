@@ -106,6 +106,8 @@ const tokenTable: [name: string, darkValue: string, lightValue: string | null][]
   ["--size-dialog-xl", "860px", null],
   ["--size-tooltip-max", "280px", null],
   ["--size-focus", "2px", null],
+  ["--size-select", "2px", null],
+  ["--size-tile-min", "96px", null],
   ["--radius-sm", "4px", null],
   ["--radius-md", "6px", null],
   ["--radius-lg", "8px", null],

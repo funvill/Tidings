@@ -6,6 +6,7 @@ use tauri::{DragDropEvent, Emitter, Manager, WindowEvent};
 
 pub mod books;
 pub mod clipboard;
+pub mod closing;
 pub mod commands;
 pub mod launch;
 pub mod protocol;
@@ -51,6 +52,15 @@ pub fn run() {
         // the window are built with pointer events, not HTML5 drag and drop,
         // so the shell's drop handler can stay on (docs/print-facts.md).
         .on_window_event(|window, event| {
+            // Closing: the page saves its last edits first (closing.rs).
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let gate = &window.state::<state::AppState>().close;
+                if gate.request() == closing::CloseDecision::AskPage {
+                    api.prevent_close();
+                    let _ = window.emit("close-requested", ());
+                }
+                return;
+            }
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, position }) = event {
                 let scale = window.scale_factor().unwrap_or(1.0);
                 let _ = window.emit(
@@ -82,6 +92,9 @@ pub fn run() {
             commands::photos_paste,
             commands::photos_remove,
             commands::photos_set_favourite,
+            commands::photos_set_favourite_many,
+            commands::window_close_now,
+            commands::window_close_keep,
             commands::photos_read_info_again,
             commands::open_request_take,
             commands::pick_photos,

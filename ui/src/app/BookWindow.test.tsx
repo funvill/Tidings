@@ -1,5 +1,6 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { useBook } from "../book/store";
@@ -174,5 +175,126 @@ describe("the book window", () => {
     await makeBook({ photos: photoPaths(3) });
     await openInApp();
     expect(await seriousFindings(document.body, { landmarks: true })).toEqual([]);
+  });
+});
+
+describe("closing the window", () => {
+  it("saves the waiting edit, then closes", async () => {
+    await makeBook();
+    await openInApp();
+    rename("Closing edit");
+    act(() => fake.control.emitCloseRequested());
+    await waitFor(() => expect(api.windowCloseNow).toHaveBeenCalled());
+    expect(await docOnDisk(BOOK_PATH)).toBe("Closing edit");
+    expect(api.windowCloseKeep).not.toHaveBeenCalled();
+  });
+
+  it("stays open and shows the save error when the save fails", async () => {
+    await makeBook();
+    await openInApp();
+    vi.mocked(api.bookSaveDoc).mockRejectedValue(ioProblem("The disk is full."));
+    rename("Unsaved");
+    act(() => fake.control.emitCloseRequested());
+    await waitFor(() => expect(api.windowCloseKeep).toHaveBeenCalled());
+    expect(api.windowCloseNow).not.toHaveBeenCalled();
+    expect(await screen.findByText("Couldn't save: The disk is full.")).toBeInTheDocument();
+  });
+
+  it("closes at once with no book open", async () => {
+    render(<App autosaveDelayMs={20} />);
+    await waitFor(() => expect(fake.control.listeners().closeRequested).toBe(1));
+    act(() => fake.control.emitCloseRequested());
+    await waitFor(() => expect(api.windowCloseNow).toHaveBeenCalled());
+  });
+});
+
+describe("the session's guards", () => {
+  it("listens once and saves once under StrictMode", async () => {
+    await makeBook();
+    render(
+      <StrictMode>
+        <App autosaveDelayMs={20} />
+      </StrictMode>,
+    );
+    await act(async () => {
+      await openBook(BOOK_PATH);
+    });
+    await waitFor(() =>
+      expect(fake.control.listeners()).toEqual({ filesDropped: 1, openRequest: 1, closeRequested: 1 }),
+    );
+    rename("Once");
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    expect(api.bookSaveDoc).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not add a launch's photos when its book fails to open", async () => {
+    await makeBook();
+    await openInApp();
+    act(() => fake.control.emitOpenRequest({ books: ["C:\\Books\\Nope.tidings"], photos: photoPaths(2) }));
+    expect(await screen.findByText(/Couldn't open Nope.tidings/)).toBeInTheDocument();
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(api.photosAdd).not.toHaveBeenCalled();
+  });
+
+  it("opens a dropped book instead of adding it as a photo", async () => {
+    await makeBook();
+    await makeBook({ title: "Kyoto", path: OTHER });
+    await openInApp();
+    act(() => fake.control.emitFilesDropped({ paths: [OTHER], x: 10, y: 10 }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Kyoto" })).toBeInTheDocument();
+    expect(api.photosAdd).not.toHaveBeenCalled();
+  });
+
+  it("ignores a drop while a dialog is open", async () => {
+    await makeBook();
+    await openInApp();
+    await userEvent.click(screen.getByRole("button", { name: "Book menu" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    act(() => fake.control.emitFilesDropped({ paths: photoPaths(1), x: 10, y: 10 }));
+    await act(() => new Promise((r) => setTimeout(r, 30)));
+    expect(api.photosAdd).not.toHaveBeenCalled();
+  });
+
+  it("sends no save or photo command while another book is opening", async () => {
+    await makeBook();
+    await makeBook({ title: "Kyoto", path: OTHER });
+    await openInApp();
+    let release: () => void = () => {};
+    const realOpen = vi.mocked(api.bookOpen).getMockImplementation()!;
+    vi.mocked(api.bookOpen).mockImplementationOnce(
+      (path) => new Promise((resolve) => (release = () => void realOpen(path).then(resolve))),
+    );
+    let opening: Promise<boolean> = Promise.resolve(true);
+    act(() => {
+      opening = openBook(OTHER);
+    });
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+    rename("During the switch");
+    act(() => fake.control.emitFilesDropped({ paths: photoPaths(1), x: 10, y: 10 }));
+    await act(() => new Promise((r) => setTimeout(r, 60)));
+    expect(api.bookSaveDoc).not.toHaveBeenCalled();
+    expect(api.photosAdd).not.toHaveBeenCalled();
+    await act(async () => {
+      release();
+      await opening;
+    });
+    expect(screen.getByRole("heading", { level: 1, name: "Kyoto" })).toBeInTheDocument();
+    expect(await docOnDisk(OTHER)).toBe("Kyoto");
+  });
+
+  it("keeps S, Delete and Ctrl+Z from the library while typing in a dialog", async () => {
+    await makeBook({ photos: photoPaths(2) });
+    await openInApp();
+    rename("Before");
+    await userEvent.click(screen.getByRole("option", { name: "IMG_0001.jpg" }));
+    await userEvent.click(screen.getByRole("button", { name: "Book menu" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    await userEvent.keyboard("s{Delete}{Control>}z{/Control}");
+    expect(api.photosSetFavourite).not.toHaveBeenCalled();
+    expect(api.photosSetFavouriteMany).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(useBook.getState().book!.title).toBe("Before");
+    expect(useBook.getState().book!.removed).toEqual([]);
   });
 });
