@@ -17,6 +17,7 @@ lopdf.workspace = true
 miniz_oxide.workspace = true
 moxcms.workspace = true
 pdf-writer.workspace = true
+quick-xml.workspace = true
 rusqlite.workspace = true
 rustybuzz.workspace = true
 serde.workspace = true

@@ -3972,6 +3972,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "moxcms",
  "pdf-writer",
+ "quick-xml",
  "rusqlite",
  "rustybuzz",
  "serde",
