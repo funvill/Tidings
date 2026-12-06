@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import type { PhotoRecord } from "../api";
 import { libraryText } from "../text/library";
 import { GAP, gridLayout, scrollToShow, tileOrigin, visibleRange } from "./gridLayout";
@@ -27,6 +27,7 @@ interface PhotoGridProps {
   /** Changes when `current` must be scrolled into view. */
   reveal: number;
   onTileClick(id: string, event: MouseEvent): void;
+  onTilePointerDown?(id: string, event: PointerEvent): void;
   keys: GridKeys;
 }
 
@@ -43,6 +44,7 @@ export function PhotoGrid({
   fallbackWidth,
   reveal,
   onTileClick,
+  onTilePointerDown,
   keys,
 }: PhotoGridProps) {
   const box = useRef<HTMLDivElement>(null);
@@ -152,6 +154,7 @@ export function PhotoGrid({
         missing={missing.has(photo.id)}
         uses={used.get(photo.id) ?? 0}
         onClick={onTileClick}
+        onPointerDown={onTilePointerDown}
       />,
     );
   }

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type DOMAttributes, type ReactNode, type Ref } from "react";
 import type { PhotoRecord } from "../api";
 import type { Rect } from "../book/blurb";
 import { spreadPages, type Book } from "../book/model";
@@ -23,6 +23,18 @@ export interface SpreadViewProps {
   missing: readonly string[];
   /** Null until the book fonts are loaded; no text is drawn before then. */
   measure: Measure | null;
+  /** The selected frames and text boxes, drawn with an even ring inside. */
+  selected?: ReadonlySet<string>;
+  /** The text box being edited, whose lines are hidden. */
+  editing?: string | null;
+  /** Characters each text box's font can't draw, by id. */
+  unsupported?: ReadonlyMap<string, string[]>;
+  /** Drawn above everything and not clipped (handles, snap lines, crop mode), placed from the trim corner. */
+  overlay?: ReactNode;
+  /** For the editor: the element, its pointer handlers and whether it takes focus. */
+  rootRef?: Ref<HTMLDivElement>;
+  handlers?: DOMAttributes<HTMLDivElement>;
+  focusable?: boolean;
 }
 
 /** The part of the spread that is drawn: to the bleed edge with the guides on, to the trim without. */
@@ -47,7 +59,22 @@ const overlaps = (r: Rect, clip: Rect) => r.x < clip.x + clip.w && r.x + r.w > c
  * `[data-text-id]`, each an element at its rect inside `.td-spread__plane`,
  * whose origin is the trim corner; `.td-spread` carries `data-spread-id`.
  */
-export function SpreadView({ book, index, zoom, guides, photos, missing, measure }: SpreadViewProps) {
+export function SpreadView({
+  book,
+  index,
+  zoom,
+  guides,
+  photos,
+  missing,
+  measure,
+  selected,
+  editing = null,
+  unsupported,
+  overlay,
+  rootRef,
+  handlers,
+  focusable = false,
+}: SpreadViewProps) {
   const spread = book.spreads[index];
   const byId = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
   const missingSet = useMemo(() => new Set(missing), [missing]);
@@ -65,6 +92,9 @@ export function SpreadView({ book, index, zoom, guides, photos, missing, measure
 
   return (
     <div
+      ref={rootRef}
+      {...handlers}
+      tabIndex={focusable ? 0 : undefined}
       className="td-spread"
       data-spread-id={spread.id}
       role="group"
@@ -100,6 +130,7 @@ export function SpreadView({ book, index, zoom, guides, photos, missing, measure
                 photo={f.photoId === null ? undefined : byId.get(f.photoId)}
                 zoom={zoom}
                 hidden={!overlaps(f.rect, clip)}
+                selected={selected?.has(f.id) ?? false}
               />
             ))}
             {drawing.texts.map((t) => (
@@ -109,6 +140,9 @@ export function SpreadView({ book, index, zoom, guides, photos, missing, measure
                 text={spread.texts.find((x) => x.id === t.id)?.text ?? ""}
                 zoom={zoom}
                 hidden={!overlaps(t.rect, clip)}
+                selected={selected?.has(t.id) ?? false}
+                editing={editing === t.id}
+                unsupported={unsupported?.get(t.id)}
               />
             ))}
           </div>
@@ -120,6 +154,7 @@ export function SpreadView({ book, index, zoom, guides, photos, missing, measure
             <span>{editorText.locked}</span>
           </span>
         )}
+        {overlay !== undefined && <div className="td-spread__over">{overlay}</div>}
       </div>
     </div>
   );

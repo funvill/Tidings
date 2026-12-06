@@ -4,7 +4,7 @@ import {
   boundsFor,
   addFrame, addSpread, addTextBox, clearFrame, coverCrop, deleteItems, deleteSpread, duplicateSpread,
   insertPhoto, keepOnSpread, moveItems, moveSpread, panZoomCrop, placePhoto, removePhotoEverywhere,
-  resizeItem, setCaption, setCrop, setFrameBorder, setLocked, setPagePaper, setText, setTextStyle,
+  bringToFront, resizeItem, sendToBack, setCaption, setCrop, setFrameBorder, setLocked, setPagePaper, setText, setTextStyle,
   swapPhotos, tidyPage,
 } from './edit';
 import { BUILT_IN_LAYOUTS } from './layouts';
@@ -587,5 +587,27 @@ describe('tidyPage on a one-page spread', () => {
     addFrame(b, spreadId(b, 0), R(1100, 100), photo('y'));
     tidyPage(b, spreadId(b, 0), 'right', BUILT_IN_LAYOUTS);
     expect(b.spreads[0]!.layoutId).toBe('side-by-side');
+  });
+});
+
+describe('bringToFront and sendToBack', () => {
+  it('moves frames and text boxes to the end or the start of their list, keeping their own order', () => {
+    const b = bookOf12();
+    const [f1, f2, f3] = fourUp(b);
+    const t1 = addTextBox(b, spreadId(b), R(10, 10));
+    const t2 = addTextBox(b, spreadId(b), R(30, 30));
+    bringToFront(b, [f1!, t1]);
+    expect(b.spreads[3]!.frames.map((f) => f.id).slice(-1)).toEqual([f1]);
+    expect(b.spreads[3]!.texts.map((t) => t.id)).toEqual([t2, t1]);
+    sendToBack(b, [f3!, f2!]);
+    expect(b.spreads[3]!.frames.map((f) => f.id).slice(0, 2)).toEqual([f2, f3]);
+    expect(b.spreads[3]!.editedByHand).toBe(true);
+  });
+
+  it('leaves a spread untouched when nothing on it moves', () => {
+    const b = bookOf12();
+    fourUp(b);
+    bringToFront(b, ['nothing']);
+    expect(b.spreads[3]!.editedByHand).toBe(false);
   });
 });

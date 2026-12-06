@@ -188,3 +188,202 @@
   stroke: var(--guide-fold);
   stroke-dasharray: 1 3;
 }
+
+/* ------------------------------------------------------------- editing */
+
+/* A selected frame or text box: an even ring inside it, on every side. */
+.td-frame--selected::after,
+.td-text--selected::after {
+  position: absolute;
+  inset: 0;
+  border: var(--size-select) solid var(--select);
+  content: "";
+  pointer-events: none;
+}
+
+/* The handle to drag a frame's photo by: shown on a hovered or selected frame. */
+.td-frame__grip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-badge);
+  height: var(--size-badge);
+  margin: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  cursor: grab;
+  opacity: 0;
+}
+
+.td-frame:hover .td-frame__grip,
+.td-frame--selected .td-frame__grip {
+  opacity: 1;
+}
+
+/* Above everything on the spread, and not clipped at the trim. */
+.td-spread__over {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.td-spread__over > * {
+  position: absolute;
+}
+
+.td-handle {
+  box-sizing: border-box;
+  width: var(--space-3);
+  height: var(--space-3);
+  margin: calc(-1 * var(--space-2)) 0 0 calc(-1 * var(--space-2));
+  border: 1px solid var(--panel);
+  background: var(--select);
+  pointer-events: auto;
+}
+
+.td-handle--nw,
+.td-handle--se {
+  cursor: nwse-resize;
+}
+
+.td-handle--ne,
+.td-handle--sw {
+  cursor: nesw-resize;
+}
+
+.td-handle--n,
+.td-handle--s {
+  cursor: ns-resize;
+}
+
+.td-handle--e,
+.td-handle--w {
+  cursor: ew-resize;
+}
+
+.td-snap-lines {
+  overflow: visible;
+  width: 1px;
+  height: 1px;
+}
+
+.td-snap-lines line {
+  stroke: var(--guide-snap);
+  stroke-width: 1px;
+}
+
+.td-marquee {
+  border: 1px dashed var(--select);
+  background: var(--drop-target);
+}
+
+/* The frame or gap a drop would go to: a fill and a dashed line on every side. */
+.td-drop-target {
+  box-sizing: border-box;
+  border: 2px dashed var(--text);
+  background: var(--drop-target);
+}
+
+.td-drag-ghost {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-badge-min);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  font: var(--text-xs);
+  pointer-events: none;
+}
+
+/* Crop mode: the whole photo dimmed beyond the frame, the frame's part bright. */
+.td-crop {
+  overflow: hidden;
+  cursor: move;
+  pointer-events: auto;
+}
+
+.td-crop__whole {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0.35;
+  user-select: none;
+}
+
+.td-crop__window {
+  overflow: hidden;
+  outline: 1px solid var(--crop-line);
+  pointer-events: none;
+}
+
+.td-crop__window img {
+  position: absolute;
+  max-width: none;
+}
+
+.td-crop-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.td-crop-bar__dpi {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font: var(--text-sm);
+}
+
+.td-crop-bar__dpi--low {
+  color: var(--text);
+}
+
+.td-crop-bar__dpi--low .td-icon {
+  color: var(--warn);
+}
+
+/* Text edited in place: a field over the box, in the box's own type. */
+.td-text-editor {
+  pointer-events: auto;
+}
+
+.td-text-editor__area {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: var(--size-select) solid var(--select);
+  background: transparent;
+  line-height: 1.2;
+  resize: none;
+}
+
+.td-text__warning,
+.td-text-editor__warning {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: var(--space-2);
+  pointer-events: auto;
+}
+
+.td-text__warning .td-icon,
+.td-text-editor__warning .td-icon {
+  color: var(--warn);
+}

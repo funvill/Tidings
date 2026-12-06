@@ -141,6 +141,24 @@ describe('book store view and item selection', () => {
     expect(useBook.getState().view.spreadIndex).toBe(10);
   });
 
+  it('drops selected items that are no longer on the spread on screen after a change, undo or redo', () => {
+    const frame = (id: string) => ({ id, rect: { x: 100, y: 100, w: 100, h: 100 }, photoId: null, crop: null, caption: '', border: null });
+    useBook.getState().goToSpread(2);
+    useBook.getState().change('Add', (d) => void d.spreads[2]!.frames.push(frame('f1'), frame('f2')));
+    useBook.getState().selectItems(['f1', 'f2']);
+    useBook.getState().change('Delete', (d) => void (d.spreads[2]!.frames = d.spreads[2]!.frames.filter((f) => f.id !== 'f2')));
+    expect(useBook.getState().selection.items).toEqual(['f1']);
+    useBook.getState().undo();
+    useBook.getState().selectItems(['f1', 'f2']);
+    useBook.getState().undo();
+    expect(useBook.getState().selection.items).toEqual([]);
+    useBook.getState().redo();
+    useBook.getState().selectItems(['f1', 'f2']);
+    // Moving the spread away takes its items off the screen.
+    useBook.getState().change('Move', (d) => void d.spreads.splice(4, 0, ...d.spreads.splice(2, 1)));
+    expect(useBook.getState().selection.items).toEqual([]);
+  });
+
   it('goes back to the first spread and fit on open and close, and forgets the items', () => {
     useBook.getState().goToSpread(4);
     useBook.getState().setZoom(2);

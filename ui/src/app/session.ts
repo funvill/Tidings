@@ -17,6 +17,7 @@ import {
   type LibraryPhoto,
 } from "../book/store";
 import { showToast } from "../controls/toastQueue";
+import { stageDropAt } from "../editor/dragStore";
 import { addPhotos } from "../library/adding";
 import { forgetFailedThumbnails } from "../library/thumbnails";
 import { resetLibraryView } from "../library/view";
@@ -227,12 +228,25 @@ export async function handleOpenRequest(request: OpenRequest): Promise<void> {
   else keepForLater(request.photos);
 }
 
-/** Files dropped on the window: a dropped book opens, photos go into the open book. */
-export async function handleDrop(paths: string[]): Promise<void> {
+/**
+ * Files dropped on the window: a dropped book opens, photos go into the open
+ * book. Photos alone dropped over the spread (`at`, in CSS pixels from the
+ * window's corner) are also placed there, as a library drag would place
+ * them: the target is fixed at the drop, and placed only if the same book
+ * and spread are still there once the photos are added.
+ */
+export async function handleDrop(paths: string[], at?: { x: number; y: number }): Promise<void> {
   // A dialog or menu is in front: the drop was not meant for the book.
   if (overlayOpen()) return;
   const isBookPath = (p: string) => /\.tidings$/i.test(p);
-  await handleOpenRequest({ books: paths.filter(isBookPath), photos: paths.filter((p) => !isBookPath(p)) });
+  const books = paths.filter(isBookPath);
+  const photos = paths.filter((p) => !isBookPath(p));
+  const place = books.length === 0 && at !== undefined && useBook.getState().book !== null ? stageDropAt(at) : null;
+  if (place === null) {
+    await handleOpenRequest({ books, photos });
+    return;
+  }
+  place(await addPhotos(photos));
 }
 
 /**
@@ -268,7 +282,7 @@ export function startSession({ delayMs = AUTOSAVE_DELAY_MS }: { delayMs?: number
       else stop();
     });
 
-  void keep(api.onFilesDropped((drop) => void handleDrop(drop.paths)));
+  void keep(api.onFilesDropped((drop) => void handleDrop(drop.paths, { x: drop.x, y: drop.y })));
   void keep(api.onCloseRequested(() => void answerClose().catch(() => {})));
   void keep(api.onOpenRequest((request) => void handleOpenRequest(request)))
     .then(() => api.openRequestTake())

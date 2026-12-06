@@ -8,7 +8,7 @@ import { editorText, pagesName } from "../text/editor";
 import { useBookFonts } from "./bookFonts";
 import { clientToSpread, spreadToClient, type Point } from "./geometry";
 import { SPREAD_H, SPREAD_W } from "./space";
-import { SpreadView } from "./SpreadView";
+import { SpreadEditor } from "./SpreadEditor";
 import "./Stage.css";
 
 /** Room left round the spread when it is fitted, in CSS pixels: the canvas's padding, set from here alone. */
@@ -197,15 +197,20 @@ export function Stage({ measure: given }: StageProps) {
       )}
       <div className="td-stage__view" ref={box}>
         <div className="td-stage__canvas" style={{ padding: FIT_PAD }}>
-          <SpreadView
-            book={book}
-            index={index}
-            zoom={zoom}
-            guides={view.guides}
-            photos={library}
-            missing={missing}
-            measure={measure}
-          />
+          {spread !== undefined && (
+            // Keyed by the spread: another spread starts with no crop, edit or drag running.
+            <SpreadEditor
+              key={spread.id}
+              book={book}
+              index={index}
+              zoom={zoom}
+              guides={view.guides}
+              photos={library}
+              missing={missing}
+              measure={measure}
+              view={box}
+            />
+          )}
         </div>
       </div>
       <div className="td-stage__bar">

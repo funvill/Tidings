@@ -400,6 +400,32 @@ export function deleteItems(book: Book, ids: string[]): void {
   }
 }
 
+/** Puts the chosen frames, and the chosen text boxes, at one end of their spread's list (print paints in list order). */
+function restack(book: Book, ids: string[], front: boolean): void {
+  const chosen = new Set(ids);
+  const order = <T extends { id: string }>(list: T[]): T[] => {
+    const picked = list.filter((x) => chosen.has(x.id));
+    const rest = list.filter((x) => !chosen.has(x.id));
+    return front ? [...rest, ...picked] : [...picked, ...rest];
+  };
+  for (const spread of everySpread(book)) {
+    if (!spread.frames.some((f) => chosen.has(f.id)) && !spread.texts.some((t) => chosen.has(t.id))) continue;
+    spread.frames = order(spread.frames);
+    spread.texts = order(spread.texts);
+    touch(spread);
+  }
+}
+
+/** Draws frames and text boxes above the others of their kind; text boxes stay above frames. */
+export function bringToFront(book: Book, ids: string[]): void {
+  restack(book, ids, true);
+}
+
+/** Draws frames and text boxes below the others of their kind. */
+export function sendToBack(book: Book, ids: string[]): void {
+  restack(book, ids, false);
+}
+
 // ---------------------------------------------------------- text and styling
 
 export function setCaption(book: Book, frameId: string, text: string): void {

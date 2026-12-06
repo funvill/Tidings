@@ -1,0 +1,619 @@
+import { produce } from "immer";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import type { PhotoRecord } from "../api";
+import { overlayOpen, typing } from "../app/overlay";
+import {
+  addTextBox,
+  clearFrame,
+  coverCrop,
+  deleteItems,
+  moveItems,
+  resizeItem,
+  setCaption,
+  setCrop,
+  setLocked,
+  setText,
+  swapPhotos,
+  type PhotoInfo,
+} from "../book/edit";
+import { spreadPages, type Book, type Crop, type Rect } from "../book/model";
+import { frameParts } from "../book/printList";
+import type { Handle, SnapLine } from "../book/snap";
+import { useBook } from "../book/store";
+import type { Measure } from "../book/textLayout";
+import { showToast, type MenuEntry } from "../controls";
+import { pastePhotos } from "../library/adding";
+import { editorText } from "../text/editor";
+import { frameMenu, paperMenu, SpreadMenu, textMenu, type MenuActions } from "./ContextMenu";
+import { missingChars, useCoverage } from "./coverage";
+import { CropMode } from "./CropMode";
+import { dropPhotos, movePhotoToPaper } from "./drop";
+import { setStageDrop, useDrag } from "./dragStore";
+import { clientToSpread, dropTargetAt, hitTest, itemsIn, sideAt, spreadToClient, type DropTarget, type Point } from "./geometry";
+import { DragGhost, DropHighlight, Handles, Marquee, SnapLines } from "./Handles";
+import { cancel, current, IDLE, move, moveDrag, press, release, resizeDrag, SNAP_PX, type Outcome, type Pointer, type Press } from "./pointer";
+import { trimBox } from "./space";
+import { SpreadView } from "./SpreadView";
+import { TextEditor } from "./TextView";
+
+/** A nudge, and a nudge with Shift, in points. */
+const NUDGE = 1;
+const NUDGE_FAR = 9;
+/** A new text box's size, in points. */
+const NEW_TEXT = { w: 288, h: 72 };
+
+interface SpreadEditorProps {
+  book: Book;
+  index: number;
+  zoom: number;
+  guides: boolean;
+  photos: readonly PhotoRecord[];
+  missing: readonly string[];
+  measure: Measure | null;
+  /** The stage's scrolling view: drops count only over it. */
+  view: RefObject<HTMLDivElement | null>;
+}
+
+type Editing = { kind: "text" | "caption"; id: string };
+
+const rectsEqual = (a: Book["spreads"][number] | undefined, b: Book["spreads"][number] | undefined) =>
+  JSON.stringify([a?.frames, a?.texts]) === JSON.stringify([b?.frames, b?.texts]);
+
+/**
+ * Runs an edit of the spread on screen as one undo step, unless it changes
+ * no frame or text box there (every edit op marks the spread as edited by
+ * hand, so the store alone would keep an empty step).
+ */
+function commit(label: string, fn: (d: Book) => void): void {
+  const { book, view, change } = useBook.getState();
+  if (book === null) return;
+  const next = produce(book, fn);
+  if (rectsEqual(book.spreads[view.spreadIndex], next.spreads[view.spreadIndex])) return;
+  change(label, fn);
+}
+
+/** Whether the keys belong to the spread: the focus is on it, inside it, or on something that holds it (the region, the page). */
+function holdsKeys(root: HTMLElement | null): boolean {
+  const active = document.activeElement;
+  if (root === null) return false;
+  return active === null || root.contains(active) || active.contains(root);
+}
+
+function photoInfo(id: string): PhotoInfo | null {
+  const p = useBook.getState().library.find((r) => r.id === id);
+  return p === undefined ? null : { id: p.id, width: p.width, height: p.height };
+}
+
+/**
+ * The spread on the stage, edited with the pointer and the keyboard. Every
+ * gesture ends in one `change`, so one undo reverts it; while dragging, the
+ * spread shows a preview made with the same edit op, and the book is not
+ * touched until release.
+ *
+ * Pointer: click selects, Shift-click adds or removes, a click on paper
+ * clears, a drag from paper draws a box, a drag moves the selection (snapped
+ * unless Alt), a handle resizes, the photo handle swaps or moves a photo,
+ * double-click crops a photo or edits text, right-click opens the menu.
+ * Keys (with the focus on the spread or what holds it, never while typing or
+ * with a menu or dialog open): Ctrl+A, Escape, the arrows (Shift for 9 pt),
+ * Delete, Enter, T, L, Shift+F10.
+ */
+export function SpreadEditor({ book, index, zoom, guides, photos, missing, measure, view }: SpreadEditorProps) {
+  const items = useBook((s) => s.selection.items);
+  const selected = useMemo(() => new Set(items), [items]);
+  const spread = book.spreads[index];
+  const root = useRef<HTMLDivElement>(null);
+  const zoomNow = useRef(zoom);
+  const gesture = useRef<Pointer>(IDLE);
+  const endGesture = useRef<() => void>(() => {});
+  const lastPt = useRef<Point | null>(null);
+  const [preview, setPreview] = useState<{ book: Book; lines: SnapLine[] } | null>(null);
+  const [marquee, setMarquee] = useState<Rect | null>(null);
+  const [photoDrag, setPhotoDrag] = useState<{ at: Point; frameId: string; target: DropTarget | null } | null>(null);
+  const [libTarget, setLibTarget] = useState<DropTarget | null>(null);
+  const [cropping, setCropping] = useState<string | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  const [menu, setMenu] = useState<{ at: Point; entries: MenuEntry[]; from: HTMLElement | null } | null>(null);
+  const libDrag = useDrag((s) => s.drag);
+  const coverage = useCoverage();
+  const byId = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
+  const missingSet = useMemo(() => new Set(missing), [missing]);
+  const modes = useRef({ cropping, editing });
+  useLayoutEffect(() => {
+    zoomNow.current = zoom;
+    modes.current = { cropping, editing };
+  });
+
+  const toPt = useCallback((client: Point): Point => {
+    const box = root.current?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    return clientToSpread(client, box, zoomNow.current);
+  }, []);
+
+  /** How near the gap between two frames a drop must be, in points. */
+  const reach = () => Math.max((useBook.getState().book?.settings.gap ?? 9) * 1.5, 12 / zoomNow.current);
+
+  const focusSpread = () => root.current?.focus({ preventScroll: true });
+
+  // ------------------------------------------------------------ drops
+
+  /** A placer for photos dropped at a client position, with the target fixed now; null off the spread. */
+  const stageDrop = useCallback(
+    (client: Point) => {
+      const v = view.current?.getBoundingClientRect();
+      // An unmeasured stage (no layout) is not under any drop.
+      if (v === undefined || v.width === 0 || v.height === 0) return null;
+      if (client.x < v.left || client.x > v.right || client.y < v.top || client.y > v.bottom) return null;
+      const st = useBook.getState();
+      const at = st.view.spreadIndex;
+      const s = st.book?.spreads[at];
+      if (st.book === null || s === undefined) return null;
+      const pt = toPt(client);
+      const target = dropTargetAt(st.book, at, pt, reach());
+      if (target === null) return null;
+      const path = st.path;
+      const spreadId = s.id;
+      return (ids: string[]) => {
+        const now = useBook.getState();
+        if (now.path !== path || now.book === null) return;
+        const i = now.book.spreads.findIndex((x) => x.id === spreadId);
+        if (i < 0) return;
+        if (target.kind === "frame" && !now.book.spreads[i]!.frames.some((f) => f.id === target.id)) return;
+        const infos = ids.map(photoInfo).filter((p): p is PhotoInfo => p !== null);
+        if (infos.length === 0) return;
+        let pushed: string[] = [];
+        now.change(editorText.placePhotos(infos.length), (d) => void (pushed = dropPhotos(d, i, target, infos, pt).pushedOut));
+        if (pushed.length > 0) showToast({ kind: "info", message: editorText.movedToNotPlaced(pushed.length) });
+      };
+    },
+    [toPt, view],
+  );
+  useEffect(() => setStageDrop(stageDrop), [stageDrop]);
+
+  // The frame or gap under a library drag.
+  useEffect(
+    () =>
+      useDrag.subscribe((s) => {
+        const st = useBook.getState();
+        if (s.drag === null || st.book === null) {
+          setLibTarget(null);
+          return;
+        }
+        const t = dropTargetAt(st.book, st.view.spreadIndex, toPt(s.drag.at), reach());
+        setLibTarget(t !== null && t.kind !== "paper" ? t : null);
+      }),
+    [toPt],
+  );
+
+  // ------------------------------------------------------------ gestures
+
+  const showLive = (p: Pointer) => {
+    const out = current(p);
+    const st = useBook.getState();
+    const b = st.book;
+    if (out === null || b === null) return;
+    const at = st.view.spreadIndex;
+    const tol = SNAP_PX / zoomNow.current;
+    if (out.kind === "move") {
+      const s = moveDrag(b, at, out.ids, out.dx, out.dy, out.snap, tol);
+      setPreview({ book: produce(b, (d) => moveItems(d, out.ids, s.dx, s.dy)), lines: s.lines });
+    } else if (out.kind === "resize") {
+      const s = resizeDrag(b, at, out.id, out.handle, out.dx, out.dy, out.snap, tol);
+      setPreview({ book: produce(b, (d) => resizeItem(d, out.id, out.handle, s.dx, s.dy)), lines: s.lines });
+    } else if (out.kind === "box") {
+      setMarquee(boxOf(out.start, out.end));
+    } else if (out.kind === "photo") {
+      const t = dropTargetAt(b, at, toPt(out.at), reach());
+      const target = t !== null && t.kind === "frame" && t.id === out.frameId ? null : t !== null && t.kind === "gap" ? null : t;
+      setPhotoDrag({ at: out.at, frameId: out.frameId, target });
+    }
+  };
+
+  const boxOf = (a: Point, b: Point): Rect => {
+    const p = toPt(a);
+    const q = toPt(b);
+    return { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(p.x - q.x), h: Math.abs(p.y - q.y) };
+  };
+
+  const apply = (out: Outcome | null) => {
+    const st = useBook.getState();
+    const b = st.book;
+    if (out === null || b === null) return;
+    const at = st.view.spreadIndex;
+    const tol = SNAP_PX / zoomNow.current;
+    switch (out.kind) {
+      case "click":
+        clicked(out.press);
+        break;
+      case "move": {
+        const s = moveDrag(b, at, out.ids, out.dx, out.dy, out.snap, tol);
+        commit(editorText.moveItems, (d) => moveItems(d, out.ids, s.dx, s.dy));
+        break;
+      }
+      case "resize": {
+        const s = resizeDrag(b, at, out.id, out.handle, out.dx, out.dy, out.snap, tol);
+        commit(editorText.resizeItem, (d) => resizeItem(d, out.id, out.handle, s.dx, s.dy));
+        break;
+      }
+      case "box": {
+        const hit = itemsIn(b, at, boxOf(out.start, out.end));
+        st.selectItems(out.add ? [...new Set([...st.selection.items, ...hit])] : hit);
+        break;
+      }
+      case "photo": {
+        const pt = toPt(out.at);
+        const t = dropTargetAt(b, at, pt, reach());
+        const from = b.spreads[at]?.frames.find((f) => f.id === out.frameId);
+        if (t === null || from === undefined || from.photoId === null) break;
+        if (t.kind === "frame" && t.id !== out.frameId) {
+          commit(editorText.swapPhotos, (d) => swapPhotos(d, out.frameId, t.id));
+        } else if (t.kind === "paper") {
+          const info = photoInfo(from.photoId);
+          if (info !== null) commit(editorText.movePhoto, (d) => movePhotoToPaper(d, at, out.frameId, info, pt));
+        }
+        break;
+      }
+    }
+  };
+
+  const clicked = (p: Press) => {
+    const st = useBook.getState();
+    const now = st.selection.items;
+    if (p.kind === "item") {
+      if (p.shift) st.selectItems(now.includes(p.id) ? now.filter((id) => id !== p.id) : [...now, p.id]);
+      else st.selectItems([p.id]);
+    } else if (p.kind === "photo") {
+      st.selectItems([p.frameId]);
+    } else if (p.kind === "paper" && !p.shift) {
+      st.selectItems([]);
+    }
+  };
+
+  const startGesture = (p: Pointer) => {
+    endGesture.current();
+    gesture.current = p;
+    const onMove = (e: PointerEvent) => {
+      gesture.current = move(gesture.current, { x: e.clientX, y: e.clientY }, e.altKey);
+      showLive(gesture.current);
+    };
+    const onUp = (e: PointerEvent) => {
+      const { outcome } = release(gesture.current, { x: e.clientX, y: e.clientY }, e.altKey);
+      end();
+      apply(outcome);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancel(gesture.current);
+      end();
+    };
+    const end = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", end);
+      window.removeEventListener("keydown", onKey, true);
+      gesture.current = IDLE;
+      endGesture.current = () => {};
+      setPreview(null);
+      setMarquee(null);
+      setPhotoDrag(null);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", end);
+    window.addEventListener("keydown", onKey, true);
+    endGesture.current = end;
+  };
+  // A gesture still running when the editor goes (another spread) is dropped.
+  useEffect(() => () => endGesture.current(), []);
+
+  const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || modes.current.cropping !== null) return;
+    const st = useBook.getState();
+    const b = st.book;
+    if (b === null) return;
+    const at = st.view.spreadIndex;
+    const client = { x: e.clientX, y: e.clientY };
+    const el = e.target instanceof Element ? e.target : null;
+    const handle = el?.closest("[data-handle]")?.getAttribute("data-handle") as Handle | null | undefined;
+    const grip = el?.closest("[data-photo-handle]");
+    let p: Press;
+    let ids: string[] = [];
+    if (handle != null && st.selection.items.length === 1) {
+      p = { kind: "handle", id: st.selection.items[0]!, handle };
+    } else if (grip != null) {
+      p = { kind: "photo", frameId: grip.closest("[data-frame-id]")?.getAttribute("data-frame-id") ?? "" };
+    } else {
+      const hit = hitTest(b, at, toPt(client));
+      if (hit.kind === "frame" || hit.kind === "text") {
+        p = { kind: "item", id: hit.id, shift: e.shiftKey };
+        let sel = st.selection.items;
+        if (!e.shiftKey && !sel.includes(hit.id)) {
+          sel = [hit.id];
+          st.selectItems(sel);
+        }
+        ids = sel.includes(hit.id) ? sel : [...sel, hit.id];
+      } else {
+        p = { kind: "paper", shift: e.shiftKey };
+      }
+    }
+    // No text selection or focus change by the browser: the spread takes the focus.
+    e.preventDefault();
+    focusSpread();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    startGesture(press(p, client, zoomNow.current, ids));
+  };
+
+  const onDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
+    const b = useBook.getState().book;
+    if (b === null || modes.current.cropping !== null) return;
+    const hit = hitTest(b, index, toPt({ x: e.clientX, y: e.clientY }));
+    if (hit.kind === "frame") startCrop(hit.id);
+    else if (hit.kind === "text") setEditing({ kind: "text", id: hit.id });
+  };
+
+  // ------------------------------------------------------------ commands
+
+  const startCrop = (frameId: string) => {
+    const f = spread?.frames.find((x) => x.id === frameId);
+    if (f?.photoId == null || !byId.has(f.photoId) || missingSet.has(f.photoId) || book.removed.includes(f.photoId)) return;
+    useBook.getState().selectItems([frameId]);
+    setCropping(frameId);
+  };
+
+  const addTextAt = (pt: Point | null) => {
+    const st = useBook.getState();
+    const b = st.book;
+    const s = b?.spreads[st.view.spreadIndex];
+    if (b === null || s === undefined) return;
+    const { left, right } = spreadPages(b, st.view.spreadIndex);
+    const side = (pt === null ? null : sideAt(b, st.view.spreadIndex, pt)) ?? (right !== null ? "right" : left !== null ? "left" : null);
+    if (side === null) return;
+    const page = trimBox(side);
+    const rect = { x: page.x + (page.w - NEW_TEXT.w) / 2, y: page.y + (page.h - NEW_TEXT.h) / 2, ...NEW_TEXT };
+    let id = "";
+    st.change(editorText.addText, (d) => void (id = addTextBox(d, s.id, rect)));
+    if (id === "") return;
+    st.selectItems([id]);
+    setEditing({ kind: "text", id });
+  };
+
+  const actions: MenuActions = {
+    crop: startCrop,
+    editCaption: (id) => setEditing({ kind: "caption", id }),
+    editText: (id) => setEditing({ kind: "text", id }),
+    addText: (pt) => addTextAt(pt),
+    paste: (pt) => {
+      const st = useBook.getState();
+      const s = st.book?.spreads[st.view.spreadIndex];
+      const side = st.book === null ? null : sideAt(st.book, st.view.spreadIndex, pt);
+      if (s === undefined || side === null) return;
+      const path = st.path;
+      const spreadId = s.id;
+      void pastePhotos().then((ids) => {
+        const now = useBook.getState();
+        const i = now.book?.spreads.findIndex((x) => x.id === spreadId) ?? -1;
+        const infos = ids.map(photoInfo).filter((p): p is PhotoInfo => p !== null);
+        if (now.path !== path || i < 0 || infos.length === 0) return;
+        now.change(editorText.placePhotos(infos.length), (d) => void dropPhotos(d, i, { kind: "paper", side }, infos, pt));
+      });
+    },
+  };
+
+  const menuFor = (pt: Point, hit: ReturnType<typeof hitTest>): MenuEntry[] | null => {
+    const b = useBook.getState().book;
+    const s = b?.spreads[index];
+    if (b === null || s === undefined) return null;
+    if (hit.kind === "frame") {
+      const f = s.frames.find((x) => x.id === hit.id);
+      if (f === undefined) return null;
+      const state = f.photoId === null || !byId.has(f.photoId) || b.removed.includes(f.photoId) ? "empty" : missingSet.has(f.photoId) ? "missing" : "photo";
+      return frameMenu(b, index, f, state, actions);
+    }
+    if (hit.kind === "text") {
+      const t = s.texts.find((x) => x.id === hit.id);
+      return t === undefined ? null : textMenu(t, actions);
+    }
+    if (hit.kind === "paper") return paperMenu(pt, actions);
+    return null;
+  };
+
+  const onContextMenu = (e: ReactMouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    if (modes.current.cropping !== null) return;
+    const pt = toPt({ x: e.clientX, y: e.clientY });
+    const b = useBook.getState().book;
+    if (b === null) return;
+    const hit = hitTest(b, index, pt);
+    if ((hit.kind === "frame" || hit.kind === "text") && !useBook.getState().selection.items.includes(hit.id)) {
+      useBook.getState().selectItems([hit.id]);
+    }
+    const entries = menuFor(pt, hit);
+    if (entries !== null) setMenu({ at: { x: e.clientX, y: e.clientY }, entries, from: root.current });
+  };
+
+  /** Shift+F10: the menu of the first selected item, at its middle, or of the paper at the middle of a page. */
+  const openMenuByKey = () => {
+    const st = useBook.getState();
+    const b = st.book;
+    const s = b?.spreads[index];
+    if (b === null || s === undefined) return;
+    const box = root.current?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const first = st.selection.items[0];
+    const item = first === undefined ? undefined : (s.frames.find((f) => f.id === first) ?? s.texts.find((t) => t.id === first));
+    let pt: Point;
+    let hit: ReturnType<typeof hitTest>;
+    if (item !== undefined) {
+      pt = { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h / 2 };
+      hit = s.frames.some((f) => f.id === item.id) ? { kind: "frame", id: item.id } : { kind: "text", id: item.id };
+    } else {
+      const { right } = spreadPages(b, index);
+      const page = trimBox(right !== null ? "right" : "left");
+      pt = { x: page.x + page.w / 2, y: page.y + page.h / 2 };
+      hit = { kind: "paper", side: right !== null ? "right" : "left" };
+    }
+    const entries = menuFor(pt, hit);
+    if (entries !== null) setMenu({ at: spreadToClient(pt, box, zoomNow.current), entries, from: root.current });
+  };
+
+  // Keys for the spread.
+  const keyHandler = useRef<(e: KeyboardEvent) => void>(() => {});
+  useLayoutEffect(() => {
+    keyHandler.current = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || overlayOpen() || typing(e.target) || !holdsKeys(root.current)) return;
+      if (gesture.current.mode !== "idle" || modes.current.cropping !== null || modes.current.editing !== null) return;
+      const st = useBook.getState();
+      const b = st.book;
+      const s = b?.spreads[st.view.spreadIndex];
+      if (b === null || s === undefined) return;
+      const sel = st.selection.items;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key;
+      if ((e.shiftKey && key === "F10") || key === "ContextMenu") {
+        openMenuByKey();
+      } else if (mod && !e.altKey && !e.shiftKey && key.toLowerCase() === "a") {
+        st.selectItems([...s.frames.map((f) => f.id), ...s.texts.map((t) => t.id)]);
+      } else if (mod || e.altKey) {
+        return;
+      } else if (key === "Escape") {
+        if (sel.length === 0) return;
+        st.selectItems([]);
+      } else if (key.startsWith("Arrow")) {
+        if (sel.length === 0) return;
+        const step = e.shiftKey ? NUDGE_FAR : NUDGE;
+        const dx = key === "ArrowLeft" ? -step : key === "ArrowRight" ? step : 0;
+        const dy = key === "ArrowUp" ? -step : key === "ArrowDown" ? step : 0;
+        commit(editorText.nudge, (d) => moveItems(d, sel, dx, dy));
+      } else if (key === "Delete") {
+        if (sel.length === 0) return;
+        // A frame holding a photo is emptied first; a second Delete removes it.
+        const full = s.frames.filter((f) => sel.includes(f.id) && f.photoId !== null && !b.removed.includes(f.photoId));
+        if (full.length > 0) st.change(editorText.removePhoto, (d) => full.forEach((f) => clearFrame(d, f.id)));
+        else st.change(editorText.deleteItems, (d) => deleteItems(d, sel));
+      } else if (key === "Enter" && !e.shiftKey) {
+        if (sel.length !== 1) return;
+        const id = sel[0]!;
+        if (s.texts.some((t) => t.id === id)) setEditing({ kind: "text", id });
+        else startCrop(id);
+      } else if ((key === "t" || key === "T") && !e.shiftKey) {
+        addTextAt(lastPt.current);
+      } else if ((key === "l" || key === "L") && !e.shiftKey) {
+        st.change(s.locked ? editorText.unlockSpread : editorText.lockSpread, (d) => setLocked(d, s.id, !s.locked));
+      } else {
+        return;
+      }
+      e.preventDefault();
+    };
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => keyHandler.current(e);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // ------------------------------------------------------------ drawing
+
+  const unsupported = useMemo(() => {
+    const out = new Map<string, string[]>();
+    for (const t of spread?.texts ?? []) {
+      const chars = missingChars(t.text, t.style.family, coverage);
+      if (chars.length > 0) out.set(t.id, chars);
+    }
+    return out;
+  }, [spread, coverage]);
+
+  if (spread === undefined) return null;
+  const shown = preview?.book ?? book;
+  const shownSpread = shown.spreads[index] ?? spread;
+  const rectOf = (id: string) => shownSpread.frames.find((f) => f.id === id)?.rect ?? shownSpread.texts.find((t) => t.id === id)?.rect;
+
+  const cropFrame = cropping === null ? undefined : spread.frames.find((f) => f.id === cropping);
+  const cropPhoto = cropFrame?.photoId == null ? undefined : byId.get(cropFrame.photoId);
+  const editText = editing?.kind === "text" ? spread.texts.find((t) => t.id === editing.id) : undefined;
+  const editFrame = editing?.kind === "caption" ? spread.frames.find((f) => f.id === editing.id) : undefined;
+  const one = items.length === 1 && cropFrame === undefined && editing === null && marquee === null ? rectOf(items[0]!) : undefined;
+  const target = photoDrag?.target ?? libTarget;
+  const targetRect = target === null ? undefined : target.kind === "frame" ? rectOf(target.id) : target.kind === "gap" ? target.rect : undefined;
+
+  const finishCrop = (crop: Crop | null) => {
+    const f = cropFrame;
+    setCropping(null);
+    focusSpread();
+    if (crop === null || f === undefined || cropPhoto === undefined) return;
+    const cover = coverCrop(cropPhoto.width, cropPhoto.height, f.rect.w, f.rect.h);
+    // Done with nothing moved on a frame that showed the cover fit: no step.
+    if (f.crop === null && ["x", "y", "w", "h"].every((k) => Math.abs(crop[k as keyof Crop] - cover[k as keyof Crop]) < 1e-9)) return;
+    commit(editorText.crop, (d) => setCrop(d, f.id, crop, cropPhoto.width / cropPhoto.height));
+  };
+
+  const overlay = (
+    <>
+      {preview !== null && <SnapLines lines={preview.lines} zoom={zoom} />}
+      {marquee !== null && <Marquee rect={marquee} zoom={zoom} />}
+      {targetRect !== undefined && <DropHighlight rect={targetRect} zoom={zoom} />}
+      {one !== undefined && <Handles rect={one} zoom={zoom} />}
+      {cropFrame !== undefined && cropPhoto !== undefined && <CropMode key={cropFrame.id} frame={cropFrame} photo={cropPhoto} zoom={zoom} onDone={finishCrop} />}
+      {editText !== undefined && (
+        <TextEditor
+          key={editText.id}
+          box={editText.rect}
+          style={editText.style}
+          value={editText.text}
+          zoom={zoom}
+          label={editorText.textArea}
+          unsupportedIn={(text) => missingChars(text, editText.style.family, coverage)}
+          onDone={(text) => {
+            setEditing(null);
+            if (text !== editText.text) commit(editorText.editText, (d) => setText(d, editText.id, text));
+          }}
+        />
+      )}
+      {editFrame !== undefined && (
+        <TextEditor
+          key={editFrame.id}
+          box={frameParts({ ...editFrame, caption: editFrame.caption === "" ? " " : editFrame.caption }, book.settings.captionStyle).caption ?? editFrame.rect}
+          style={book.settings.captionStyle}
+          value={editFrame.caption}
+          zoom={zoom}
+          label={editorText.captionArea}
+          unsupportedIn={(text) => missingChars(text, book.settings.captionStyle.family, coverage)}
+          onDone={(text) => {
+            setEditing(null);
+            if (text !== editFrame.caption) commit(editorText.caption, (d) => setCaption(d, editFrame.id, text));
+          }}
+        />
+      )}
+    </>
+  );
+
+  return (
+    <>
+      <SpreadView
+        book={shown}
+        index={index}
+        zoom={zoom}
+        guides={guides}
+        photos={photos}
+        missing={missing}
+        measure={measure}
+        selected={selected}
+        editing={editText?.id ?? null}
+        unsupported={unsupported}
+        overlay={overlay}
+        rootRef={root}
+        focusable
+        handlers={{
+          onPointerDown,
+          onDoubleClick,
+          onContextMenu,
+          onPointerMove: (e) => {
+            if (gesture.current.mode === "idle") lastPt.current = toPt({ x: e.clientX, y: e.clientY });
+          },
+        }}
+      />
+      {photoDrag !== null && <DragGhost at={photoDrag.at} count={1} />}
+      {libDrag !== null && <DragGhost at={libDrag.at} count={libDrag.ids.length} />}
+      {menu !== null && <SpreadMenu at={menu.at} entries={menu.entries} returnFocus={menu.from} onClose={() => setMenu(null)} />}
+    </>
+  );
+}

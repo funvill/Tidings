@@ -6,6 +6,7 @@ import { RAW_OR_VIDEO } from "../api/fake";
 import { App } from "../app/App";
 import { closeBook, openBook } from "../app/session";
 import { useBook } from "../book/store";
+import { useDrag } from "../editor/dragStore";
 import { BOOK_PATH, fake, makeBook, openInApp, photoPaths, photoRecord, placed } from "../test/book";
 import { seriousFindings } from "../test/axe";
 
@@ -169,6 +170,60 @@ describe("the library", () => {
     act(() => fake.control.emitFilesDropped({ paths: photoPaths(2, 5), x: 40, y: 200 }));
     expect(await screen.findByText("Added 2 photos")).toBeInTheDocument();
     expect(tiles()).toHaveLength(3);
+  });
+
+  it("places files dropped over the spread where they land, as well as adding them", async () => {
+    await makeBook({ photos: photoPaths(1), arrange: (book) => book.spreads[2]!.frames.push({ ...placed("none"), photoId: null }) });
+    await openInApp();
+    act(() => {
+      useBook.getState().goToSpread(2);
+      useBook.getState().setZoom(1);
+    });
+    // Give the stage a size: jsdom lays nothing out, so the spread is drawn from 0, 0.
+    const real = HTMLElement.prototype.getBoundingClientRect;
+    const spy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains("td-stage__view") ? DOMRect.fromRect({ x: 0, y: 0, width: 3000, height: 2000 }) : real.call(this);
+    });
+    // The frame is at (100, 100) to (300, 300) in points; the bleed (9) comes first.
+    act(() => fake.control.emitFilesDropped({ paths: photoPaths(1, 5), x: 159, y: 159 }));
+    expect(await screen.findByText("Added 1 photo")).toBeInTheDocument();
+    const added = useBook.getState().library.find((p) => p.file_name === "IMG_0005.jpg")!;
+    await waitFor(() => expect(useBook.getState().book!.spreads[2]!.frames[0]!.photoId).toBe(added.id));
+    spy.mockRestore();
+  });
+
+  it("starts a drag of a tile once the pointer has moved 4 px, and the click after it selects nothing", async () => {
+    await makeBook({ photos: photoPaths(3) });
+    await openInApp();
+    const one = tile(/IMG_0002/);
+    fireEvent.pointerDown(one, { button: 0, pointerId: 3, clientX: 50, clientY: 50 });
+    fireEvent.pointerMove(window, { pointerId: 3, clientX: 52, clientY: 51 });
+    expect(useDrag.getState().drag).toBeNull();
+    fireEvent.pointerMove(window, { pointerId: 3, clientX: 60, clientY: 60 });
+    expect(useDrag.getState().drag?.ids).toEqual([useBook.getState().library[1]!.id]);
+    fireEvent.pointerUp(window, { pointerId: 3, clientX: 60, clientY: 60 });
+    fireEvent.click(one);
+    expect(useDrag.getState().drag).toBeNull();
+    expect(useBook.getState().selection.photos).toEqual([]);
+    // A plain click still selects.
+    fireEvent.pointerDown(one, { button: 0, pointerId: 4, clientX: 50, clientY: 50 });
+    fireEvent.pointerUp(window, { pointerId: 4, clientX: 50, clientY: 50 });
+    fireEvent.click(one);
+    expect(useBook.getState().selection.photos).toEqual([useBook.getState().library[1]!.id]);
+  });
+
+  it("drags every selected photo when a selected tile is dragged", async () => {
+    await makeBook({ photos: photoPaths(3) });
+    await openInApp();
+    await userEvent.click(tile(/IMG_0001/));
+    fireEvent.click(tile(/IMG_0003/), { ctrlKey: true });
+    const ids = useBook.getState().selection.photos;
+    expect(ids).toHaveLength(2);
+    fireEvent.pointerDown(tile(/IMG_0003/), { button: 0, pointerId: 5, clientX: 50, clientY: 50 });
+    fireEvent.pointerMove(window, { pointerId: 5, clientX: 70, clientY: 50 });
+    expect(useDrag.getState().drag?.ids).toEqual(ids);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(useDrag.getState().drag).toBeNull();
   });
 
   it("keeps only the visible rows of 1,000 photos in the page", async () => {

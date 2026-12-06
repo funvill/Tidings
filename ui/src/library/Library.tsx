@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type PointerEvent } from "react";
 import { api, type PhotoRecord } from "../api";
 import { visibleLibrary } from "../book/library";
 import { photoPlaces, usedPhotoIds } from "../book/model";
@@ -7,6 +7,7 @@ import { Button, Dialog, EmptyState, Segmented, showToast, type SegmentOption } 
 import { problemReason } from "../text/book";
 import { libraryText } from "../text/library";
 import { shellHasShownBook } from "../app/shellBook";
+import { useDrag } from "../editor/dragStore";
 import { pickAndAddPhotos } from "./adding";
 import { PhotoDetails } from "./PhotoDetails";
 import { PhotoGrid } from "./PhotoGrid";
@@ -99,6 +100,56 @@ function range(order: string[], a: string, b: string): string[] {
   return order.slice(Math.min(i, j), Math.max(i, j) + 1);
 }
 
+/** How far the pointer moves from a tile, in screen pixels, before it drags the photo. */
+const DRAG_START = 4;
+
+/**
+ * Dragging tiles onto the pages, with pointer events (the shell's native
+ * file drop turns HTML5 drag and drop off in WebView2). A press on a tile
+ * becomes a drag once the pointer has moved 4 px: of every selected photo
+ * when the tile is selected, else of that photo alone; the drag store then
+ * follows the pointer and the stage takes the drop. The click that follows
+ * a drag is not a click.
+ */
+function useTileDrag(selection: string[]) {
+  const dragged = useRef(false);
+  const pending = useRef<(() => void) | null>(null);
+  useEffect(() => () => pending.current?.(), []);
+  const onPointerDown = useCallback(
+    (id: string, e: PointerEvent) => {
+      dragged.current = false;
+      pending.current?.();
+      if (e.button !== 0) return;
+      const start = { x: e.clientX, y: e.clientY };
+      const ids = selection.includes(id) ? selection : [id];
+      const onMove = (m: globalThis.PointerEvent) => {
+        if (Math.hypot(m.clientX - start.x, m.clientY - start.y) < DRAG_START) return;
+        stop();
+        dragged.current = true;
+        useDrag.getState().start(ids, { x: m.clientX, y: m.clientY });
+      };
+      const stop = () => {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", stop);
+        window.removeEventListener("pointercancel", stop);
+        pending.current = null;
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", stop);
+      window.addEventListener("pointercancel", stop);
+      pending.current = stop;
+    },
+    [selection],
+  );
+  /** Whether a click is the end of a drag, which is not a click; asking forgets it. */
+  const wasDrag = useCallback(() => {
+    const was = dragged.current;
+    dragged.current = false;
+    return was;
+  }, []);
+  return { onPointerDown, wasDrag };
+}
+
 interface LibraryProps {
   /** The column's width, for laying out the grid before it can be measured. */
   width: number;
@@ -160,9 +211,12 @@ export function Library({ width }: LibraryProps) {
     { value: "favourites", label: libraryText.withCount(libraryText.favourites, counts.favourites) },
   ];
 
+  const { onPointerDown: onTilePointerDown, wasDrag } = useTileDrag(selection);
+
   // Read from the store when called, so the handlers stay the same between draws.
   const onTileClick = useCallback(
     (id: string, e: MouseEvent) => {
+      if (wasDrag()) return;
       const view = useLibraryView.getState();
       const now = useBook.getState().selection.photos;
       if (e.shiftKey && view.anchor !== null) {
@@ -177,7 +231,7 @@ export function Library({ width }: LibraryProps) {
         view.setCurrent(id, id);
       }
     },
-    [order, select],
+    [order, select, wasDrag],
   );
 
   const askRemove = (ids: string[]) => {
@@ -243,6 +297,7 @@ export function Library({ width }: LibraryProps) {
             fallbackWidth={width}
             reveal={reveal}
             onTileClick={onTileClick}
+            onTilePointerDown={onTilePointerDown}
             keys={keys}
           />
         )}

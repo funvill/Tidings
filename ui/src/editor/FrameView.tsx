@@ -67,6 +67,8 @@ interface FrameViewProps {
   zoom: number;
   /** Clipped away (over the inside cover): kept out of the accessibility tree. */
   hidden?: boolean;
+  /** Selected: an even ring inside it. */
+  selected?: boolean;
 }
 
 /** Under this width on screen, the Low resolution badge shows only its icon. */
@@ -85,9 +87,11 @@ function frameName(drawing: FrameDrawing, photo: PhotoRecord | undefined, dpi: n
  * (`data-frame-id`) and state (`data-state`: photo, empty or missing), for
  * the pointer to find. An empty or missing frame is a filled box with an
  * icon and a word; a photo printed under 150 DPI gets a Low resolution badge
- * with its DPI. The picture itself is FramePicture, drawn underneath.
+ * with its DPI. The picture itself is FramePicture, drawn underneath. A
+ * photo frame has a small handle (`data-photo-handle`) in its corner to drag
+ * the photo to another frame or to the paper.
  */
-export const FrameView = memo(function FrameView({ drawing, photo, zoom, hidden = false }: FrameViewProps) {
+export const FrameView = memo(function FrameView({ drawing, photo, zoom, hidden = false, selected = false }: FrameViewProps) {
   // Rounded down, so a photo just under the line never reads "150 DPI".
   const low = drawing.dpi !== null && drawing.dpi < LOW_DPI_WARN ? Math.floor(drawing.dpi) : null;
   const words = drawing.rect.w * zoom >= BADGE_WORDS_MIN_PX;
@@ -95,7 +99,7 @@ export const FrameView = memo(function FrameView({ drawing, photo, zoom, hidden 
   const body = drawing.body;
   return (
     <div
-      className={`td-frame td-frame--${drawing.state}`}
+      className={`td-frame td-frame--${drawing.state}${selected ? " td-frame--selected" : ""}`}
       data-frame-id={drawing.id}
       data-state={drawing.state}
       role={hidden ? undefined : "img"}
@@ -124,6 +128,17 @@ export const FrameView = memo(function FrameView({ drawing, photo, zoom, hidden 
           <Icon name="warning" size="sm" />
           {words && <span>{editorText.lowResolution}</span>}
           {words && <span className="td-num">{editorText.dpi(low)}</span>}
+        </span>
+      )}
+      {drawing.state === "photo" && (
+        // The handle to drag the photo by, in the frame's corner inside the trim.
+        <span
+          className="td-frame__grip"
+          data-photo-handle=""
+          title={editorText.movePhotoHandle}
+          style={{ left: px(Math.max(0, -r.x), zoom), top: px(Math.max(0, -r.y), zoom) }}
+        >
+          <Icon name="swap" size="sm" />
         </span>
       )}
     </div>

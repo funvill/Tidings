@@ -18,11 +18,12 @@ function isProblemOf(error: unknown, kind: string): boolean {
  * Puts an add's result into the library of the book at `path`, if it is
  * still open. A photo the book removed (it is kept until the book is opened
  * again, so undo can bring it back) comes back as already there: adding it
- * restores it, as one undo step, and it counts as added.
+ * restores it, as one undo step, and it counts as added. Returns the ids
+ * of the photos the add named (new or already there), in order.
  */
-export function takeAddResult(path: string, result: AddResult): void {
+export function takeAddResult(path: string, result: AddResult): string[] {
   const state = useBook.getState();
-  if (state.path !== path || state.book === null) return;
+  if (state.path !== path || state.book === null) return [];
   const removed = new Set(state.book.removed);
   const back = new Set(result.already.filter((id) => removed.has(id)));
   if (back.size > 0) {
@@ -54,17 +55,19 @@ export function takeAddResult(path: string, result: AddResult): void {
       action: { label: libraryText.show, onAction: () => useLibraryView.getState().showRefused(refused) },
     });
   }
+  return named;
 }
 
-/** Adds photos by path (files or folders) to the open book. */
-export async function addPhotos(paths: string[]): Promise<void> {
+/** Adds photos by path (files or folders) to the open book; resolves to the ids of the photos named. */
+export async function addPhotos(paths: string[]): Promise<string[]> {
   const path = useBook.getState().path;
   // While another book is opening, the shell's photo commands would reach it.
-  if (path === null || paths.length === 0 || !shellHasShownBook()) return;
+  if (path === null || paths.length === 0 || !shellHasShownBook()) return [];
   try {
-    takeAddResult(path, await api.photosAdd(paths));
+    return takeAddResult(path, await api.photosAdd(paths));
   } catch (error) {
     showToast({ kind: "error", message: libraryText.couldNotAdd(problemReason(error)) });
+    return [];
   }
 }
 
@@ -74,14 +77,15 @@ export async function pickAndAddPhotos(): Promise<void> {
   await addPhotos(paths);
 }
 
-/** Adds what the clipboard holds. */
-export async function pastePhotos(): Promise<void> {
+/** Adds what the clipboard holds; resolves to the ids of the photos named. */
+export async function pastePhotos(): Promise<string[]> {
   const path = useBook.getState().path;
-  if (path === null || !shellHasShownBook()) return;
+  if (path === null || !shellHasShownBook()) return [];
   try {
-    takeAddResult(path, await api.photosPaste());
+    return takeAddResult(path, await api.photosPaste());
   } catch (error) {
     if (isProblemOf(error, "NothingToPaste")) showToast({ kind: "info", message: libraryText.nothingToPaste });
     else showToast({ kind: "error", message: libraryText.couldNotPaste(problemReason(error)) });
+    return [];
   }
 }

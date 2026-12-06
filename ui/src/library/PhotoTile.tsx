@@ -1,4 +1,4 @@
-import { memo, useState, type MouseEvent } from "react";
+import { memo, useState, type MouseEvent, type PointerEvent } from "react";
 import { thumbUrl, type PhotoRecord } from "../api";
 import { Icon } from "../icons";
 import { libraryText } from "../text/library";
@@ -22,6 +22,8 @@ interface PhotoTileProps {
   /** How many frames hold it. */
   uses: number;
   onClick: (id: string, event: MouseEvent) => void;
+  /** A press that may become a drag of the photo onto the pages. */
+  onPointerDown?: (id: string, event: PointerEvent) => void;
 }
 
 /**
@@ -41,6 +43,7 @@ export const PhotoTile = memo(function PhotoTile({
   missing,
   uses,
   onClick,
+  onPointerDown,
 }: PhotoTileProps) {
   // The address that failed while this tile was drawn; drawn again, it asks once more.
   const [failedHere, setFailedHere] = useState<string | null>(null);
@@ -59,6 +62,7 @@ export const PhotoTile = memo(function PhotoTile({
       className={classes}
       style={{ width: side, height: side, transform: `translate(${x}px, ${y}px)` }}
       onClick={(e) => onClick(photo.id, e)}
+      onPointerDown={onPointerDown === undefined ? undefined : (e) => onPointerDown(photo.id, e)}
     >
       {broken ? (
         <div className="td-tile__placeholder" aria-hidden="true">

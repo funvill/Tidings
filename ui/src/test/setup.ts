@@ -4,6 +4,8 @@ import { cleanup } from "@testing-library/react";
 import { api } from "../api";
 import type { FakeApi } from "../api/fake";
 import { resetSession } from "../app/session";
+import { resetCoverage } from "../editor/coverage";
+import { useDrag } from "../editor/dragStore";
 import { useBook } from "../book/store";
 import { useToasts } from "../controls/toastQueue";
 import { forgetFailedThumbnails } from "../library/thumbnails";
@@ -20,6 +22,8 @@ afterEach(() => {
   // The app's own state starts every test empty too: no book, no toasts.
   useBook.getState().close();
   resetSession();
+  resetCoverage();
+  useDrag.getState().end();
   resetLibraryView();
   forgetFailedThumbnails();
   useToasts.setState({ toasts: [] });

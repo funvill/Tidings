@@ -30,7 +30,7 @@ export interface BookState {
   library: LibraryPhoto[];
   /** Ids of library photos whose file is not where it was. */
   missing: string[];
-  /** Library photos, and frames and text boxes on the spread on screen, by id. */
+  /** Library photos, and frames and text boxes on the spread on screen, by id; a change, undo or redo drops items no longer there. */
   selection: { photos: string[]; items: string[] };
   /** Not part of the book: never an undo step, never saved. */
   view: BookView;
@@ -78,6 +78,17 @@ let retryHook: (() => Promise<void>) | null = null;
 function clampView(view: BookView, spreads: number): BookView {
   const spreadIndex = Math.max(0, Math.min(view.spreadIndex, spreads - 1));
   return spreadIndex === view.spreadIndex ? view : { ...view, spreadIndex };
+}
+
+/** The selected items that are still on the spread on screen, or the same object when all are. */
+function keepOnScreen(selection: BookState['selection'], book: Book, view: BookView): BookState['selection'] {
+  const spread = book.spreads[view.spreadIndex];
+  if (selection.items.length === 0) return selection;
+  const here = new Set<string>();
+  for (const f of spread?.frames ?? []) here.add(f.id);
+  for (const t of spread?.texts ?? []) here.add(t.id);
+  const items = selection.items.filter((id) => here.has(id));
+  return items.length === selection.items.length ? selection : { ...selection, items };
 }
 
 export const useBook = create<BookState>()((set, get) => {
@@ -139,21 +150,24 @@ export const useBook = create<BookState>()((set, get) => {
       undoStack.push({ label, book });
       if (undoStack.length > UNDO_LIMIT) undoStack.shift();
       redoStack = [];
-      set({ book: next, view: clampView(get().view, next.spreads.length), ...flags(), revision: revision + 1 });
+      const view = clampView(get().view, next.spreads.length);
+      set({ book: next, view, selection: keepOnScreen(get().selection, next, view), ...flags(), revision: revision + 1 });
     },
     undo() {
       const { book, revision } = get();
       const step = undoStack.pop();
       if (!book || !step) return;
       redoStack.push({ label: step.label, book });
-      set({ book: step.book, view: clampView(get().view, step.book.spreads.length), ...flags(), revision: revision + 1 });
+      const view = clampView(get().view, step.book.spreads.length);
+      set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), ...flags(), revision: revision + 1 });
     },
     redo() {
       const { book, revision } = get();
       const step = redoStack.pop();
       if (!book || !step) return;
       undoStack.push({ label: step.label, book });
-      set({ book: step.book, view: clampView(get().view, step.book.spreads.length), ...flags(), revision: revision + 1 });
+      const view = clampView(get().view, step.book.spreads.length);
+      set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), ...flags(), revision: revision + 1 });
     },
     setLibrary(photos) {
       set({ library: photos });
