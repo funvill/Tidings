@@ -38,6 +38,11 @@ export interface Frame {
   caption: string;
   /** null follows the book. */
   border: boolean | null;
+  /**
+   * Height below the frame, in points, kept clear for its caption by the layout
+   * that made it. Absent in a book saved without it, which reads as 0.
+   */
+  captionSpace?: number;
 }
 
 export interface TextBox {
@@ -138,7 +143,8 @@ export function readBook(value: unknown): Book | null {
   if (typeof book.title !== 'string' || !Array.isArray(book.spreads) || typeof book.cover !== 'object' || book.cover === null) {
     return null;
   }
-  return { ...(book as Book), removed: Array.isArray(book.removed) ? book.removed : [] };
+  const removed = Array.isArray(book.removed) ? book.removed.filter((id): id is string => typeof id === 'string') : [];
+  return { ...(book as Book), removed };
 }
 
 /**
@@ -195,4 +201,13 @@ export function photoPlaces(book: Book, photoId: string): { pages: number[]; cov
   });
   const cover = book.cover.frames.some((f) => f.photoId === photoId);
   return { pages: [...pages].sort((a, b) => a - b), cover };
+}
+
+/** Every photo id a frame on the pages or the cover still holds, removed or not. */
+export function framedPhotoIds(book: Book): Set<string> {
+  const ids = new Set<string>();
+  for (const spread of [...book.spreads, book.cover]) {
+    for (const frame of spread.frames) if (frame.photoId !== null) ids.add(frame.photoId);
+  }
+  return ids;
 }
