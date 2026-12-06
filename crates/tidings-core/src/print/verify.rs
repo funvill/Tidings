@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use lopdf::{Document, Object, ObjectId};
+use lopdf::{Document, LoadOptions, Object, ObjectId};
 
 use super::model::PrintJob;
 use crate::error::PrintError;
@@ -13,8 +13,8 @@ const TOLERANCE: f64 = 0.05;
 /// Re-opens `path` and checks it against the job: page count, each page's
 /// size and trim box (to 0.05 pt).
 pub fn verify_pdf(path: &Path, job: &PrintJob) -> Result<(), PrintError> {
-    let doc =
-        Document::load(path).map_err(|e| failed(format!("cannot open {}: {e}", path.display())))?;
+    let doc = Document::load_with_options(path, LoadOptions::with_filter(without_streams))
+        .map_err(|e| failed(format!("cannot open {}: {e}", path.display())))?;
     let pages = doc.get_pages();
     if pages.len() != job.pages.len() {
         return Err(failed(format!(
@@ -32,6 +32,16 @@ pub fn verify_pdf(path: &Path, job: &PrintJob) -> Result<(), PrintError> {
         check_box(&doc, id, number, "TrimBox", want_trim)?;
     }
     Ok(())
+}
+
+/// Keeps every object but streams: the checks need only the page tree, and
+/// dropping the photos and fonts as they are parsed saves holding them twice.
+fn without_streams(id: ObjectId, obj: &mut Object) -> Option<(ObjectId, Object)> {
+    // lopdf keeps `obj` itself when this returns Some, so leave it as it is.
+    match obj {
+        Object::Stream(_) => None,
+        _ => Some((id, obj.clone())),
+    }
 }
 
 fn failed(reason: String) -> PrintError {

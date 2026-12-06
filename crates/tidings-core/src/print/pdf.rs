@@ -618,7 +618,7 @@ fn write_font(sink: &mut Sink, font: &FontUse) -> Result<(), PrintError> {
         let weight = if font.key.bold { "Bold" } else { "Regular" };
         format!("{}-{weight}", font.key.family.replace(' ', ""))
     });
-    let base = format!("{}+{postscript}", subset_tag(&font.widths));
+    let base = format!("{}+{postscript}", subset_tag(&font.remapper));
     let base = Name(base.as_bytes());
 
     let (cid, descriptor, file, cmap) = (sink.alloc(), sink.alloc(), sink.alloc(), sink.alloc());
@@ -701,10 +701,11 @@ fn postscript_name(face: &ttf_parser::Face) -> Option<String> {
     (!clean.is_empty()).then_some(clean)
 }
 
-/// Six capital letters naming the subset, from the glyphs in it.
-fn subset_tag(widths: &BTreeMap<u16, f32>) -> String {
+/// Six capital letters naming the subset, from the font's own ids of the
+/// glyphs in it (in the order the subset numbers them).
+fn subset_tag(remapper: &GlyphRemapper) -> String {
     let mut hasher = DefaultHasher::new();
-    for gid in widths.keys() {
+    for gid in remapper.remapped_gids() {
         gid.hash(&mut hasher);
     }
     let mut n = hasher.finish();
@@ -1609,6 +1610,116 @@ pub(crate) mod tests {
         for (a, b) in src.iter().zip(&dst) {
             assert!(a.abs_diff(*b) <= 2, "{src:?} became {dst:?}");
         }
+    }
+
+    #[test]
+    fn different_glyphs_make_a_different_subset_tag() {
+        let tag = |glyphs: &[u16]| {
+            let mut r = GlyphRemapper::new();
+            for g in glyphs {
+                r.remap(*g);
+            }
+            subset_tag(&r)
+        };
+        assert_eq!(tag(&[10, 20, 30]), tag(&[10, 20, 30]));
+        assert_ne!(tag(&[10, 20, 30]), tag(&[11, 20, 30]));
+    }
+
+    #[test]
+    fn text_is_placed_at_its_start_and_baseline_with_kerning() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = two_page_job(dir.path());
+        let PrintItem::TextLine { text, align, x, .. } = &mut job.pages[0].items[3] else {
+            unreachable!()
+        };
+        *text = "AV".into();
+        *align = Align::Right;
+        *x = 500.0;
+        let out = dir.path().join("book.pdf");
+        write_job(&job, &out).unwrap();
+        let width = fonts()
+            .shape_line(
+                &FontKey {
+                    family: "Inter".into(),
+                    bold: false,
+                },
+                "AV",
+                24.0,
+            )
+            .unwrap()
+            .width;
+        let doc = Document::load(&out).unwrap();
+        let ops = operations(&doc, page_ids(&doc)[0]);
+        let tm = ops.iter().find(|op| op.operator == "Tm").unwrap();
+        let v = floats(tm);
+        assert!(close(&v[..4], &[1.0, 0.0, 0.0, 1.0]));
+        assert!((v[4] - (500.0 - width)).abs() < 0.01, "{v:?}");
+        assert!((v[5] - (864.0 - 600.0)).abs() < 0.01, "{v:?}");
+        // The A-V kern is a number between the two glyphs.
+        let tj = ops.iter().find(|op| op.operator == "TJ").unwrap();
+        let items = tj.operands[0].as_array().unwrap();
+        assert!(
+            items
+                .iter()
+                .any(|o| o.as_float_f64().is_ok_and(|n| n > 0.0))
+        );
+    }
+
+    #[test]
+    fn a_font_used_on_two_pages_is_embedded_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = two_page_job(dir.path());
+        job.pages[1].items.push(line("xyz", 700.0));
+        let out = dir.path().join("book.pdf");
+        write_job(&job, &out).unwrap();
+        let doc = Document::load(&out).unwrap();
+        font_file(&doc); // asserts there is exactly one Type 0 font
+        let cmap = to_unicode(&doc);
+        for ch in ['P', 'x', 'z'] {
+            assert!(cmap.contains(&format!("> <{:04X}>", ch as u32)), "{ch}");
+        }
+        let font_ref = |page| {
+            let res = dict(
+                &doc,
+                doc.get_dictionary(page).unwrap().get(b"Resources").unwrap(),
+            );
+            let fonts = dict(&doc, res.get(b"Font").unwrap());
+            fonts.iter().next().unwrap().1.as_reference().unwrap()
+        };
+        let pages = page_ids(&doc);
+        assert_eq!(font_ref(pages[0]), font_ref(pages[1]));
+    }
+
+    #[test]
+    fn the_cross_reference_table_points_at_each_object() {
+        let (_dir, _job, out) = written();
+        let bytes = std::fs::read(&out).unwrap();
+        let find_last = |needle: &[u8]| {
+            bytes
+                .windows(needle.len())
+                .rposition(|w| w == needle)
+                .unwrap()
+        };
+        let line_at = |at: usize| {
+            let end = at + bytes[at..].iter().position(|&b| b == b'\n').unwrap();
+            std::str::from_utf8(&bytes[at..end]).unwrap().to_string()
+        };
+        let xref: usize = line_at(find_last(b"startxref\n") + 10).parse().unwrap();
+        assert!(bytes[xref..].starts_with(b"xref\n0 "));
+        let header = line_at(xref + 5);
+        let count: usize = header.split(' ').nth(1).unwrap().parse().unwrap();
+        let entries = xref + 5 + header.len() + 1;
+        assert_eq!(&bytes[entries..entries + 20], b"0000000000 65535 f \n");
+        for n in 1..count {
+            let entry = &bytes[entries + 20 * n..entries + 20 * (n + 1)];
+            assert_eq!(&entry[10..], b" 00000 n \n");
+            let offset: usize = std::str::from_utf8(&entry[..10]).unwrap().parse().unwrap();
+            assert!(
+                bytes[offset..].starts_with(format!("{n} 0 obj").as_bytes()),
+                "object {n}"
+            );
+        }
+        assert!(bytes[entries + 20 * count..].starts_with(b"trailer\n"));
     }
 
     #[test]
