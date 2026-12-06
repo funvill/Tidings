@@ -2,8 +2,10 @@
 //! folder and made the first time they are asked for. Nothing is ever
 //! written beside a photo.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use crate::import::Refused;
 use crate::print::{CropFrac, prepare_photo};
@@ -49,6 +51,139 @@ fn hash_hex(parts: &[&[u8]]) -> String {
         b = (b ^ 0xff).wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{a:016x}{b:016x}")
+}
+
+/// Changes whenever the way a thumbnail is made does, so old ones are not
+/// served after the pipeline improves.
+const PIPELINE_VERSION: u32 = 1;
+
+fn thumb_key_with(version: u32, path: &str, bytes: u64, modified: i64) -> String {
+    hash_hex(&[
+        version.to_string().as_bytes(),
+        path.as_bytes(),
+        bytes.to_string().as_bytes(),
+        modified.to_string().as_bytes(),
+    ])
+}
+
+/// A counting semaphore: at most `size` holders at once.
+struct Limiter {
+    free: Mutex<usize>,
+    freed: Condvar,
+}
+
+struct Permit<'a>(&'a Limiter);
+
+impl Limiter {
+    fn new(size: usize) -> Limiter {
+        Limiter {
+            free: Mutex::new(size.max(1)),
+            freed: Condvar::new(),
+        }
+    }
+
+    fn acquire(&self) -> Permit<'_> {
+        let mut free = self.free.lock().unwrap_or_else(|e| e.into_inner());
+        while *free == 0 {
+            free = self.freed.wait(free).unwrap_or_else(|e| e.into_inner());
+        }
+        *free -= 1;
+        Permit(self)
+    }
+}
+
+impl Drop for Permit<'_> {
+    fn drop(&mut self) {
+        *self.0.free.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.0.freed.notify_one();
+    }
+}
+
+/// How many thumbnails are made at once: the CPU count, at least 2.
+fn decode_limit() -> usize {
+    std::thread::available_parallelism().map_or(2, |n| n.get().max(2))
+}
+
+fn decoding() -> &'static Limiter {
+    static LIMITER: OnceLock<Limiter> = OnceLock::new();
+    LIMITER.get_or_init(|| Limiter::new(decode_limit()))
+}
+
+/// One lock per thumbnail being made, so a second request for it waits for
+/// the first instead of decoding the photo again.
+fn in_flight() -> &'static Mutex<HashMap<PathBuf, Arc<Mutex<()>>>> {
+    static MAP: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+#[cfg(test)]
+fn made_log() -> &'static Mutex<HashMap<PathBuf, usize>> {
+    static LOG: OnceLock<Mutex<HashMap<PathBuf, usize>>> = OnceLock::new();
+    LOG.get_or_init(Default::default)
+}
+
+#[cfg(test)]
+fn made_count(dest: &Path) -> usize {
+    made_log()
+        .lock()
+        .unwrap()
+        .get(dest)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Makes the thumbnail at `dest` unless it is there, one at a time per
+/// thumbnail and a few at a time overall.
+fn ensure(dest: &Path, make_it: impl FnOnce() -> Result<(), Refused>) -> Result<(), Refused> {
+    let lock = in_flight()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(dest.to_path_buf())
+        .or_default()
+        .clone();
+    let result = {
+        let _mine = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if dest.is_file() {
+            Ok(())
+        } else {
+            let _permit = decoding().acquire();
+            #[cfg(test)]
+            {
+                *made_log()
+                    .lock()
+                    .unwrap()
+                    .entry(dest.to_path_buf())
+                    .or_default() += 1;
+            }
+            make_it()
+        }
+    };
+    let mut map = in_flight().lock().unwrap_or_else(|e| e.into_inner());
+    // Only the map and this call hold it: nobody else is waiting.
+    if Arc::strong_count(&lock) == 2 {
+        map.remove(dest);
+    }
+    result
+}
+
+/// Removes temporary files a crash left in the thumbs folder. Call once at
+/// startup, before any thumbnail is made.
+pub fn sweep_stale(data_dir: &Path) {
+    let Ok(prefixes) = std::fs::read_dir(data_dir.join("thumbs")) else {
+        return;
+    };
+    for prefix in prefixes.flatten() {
+        let Ok(files) = std::fs::read_dir(prefix.path()) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let path = file.path();
+            let finished = path.extension().is_some_and(|e| e == "jpg");
+            if path.is_file() && !finished {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
 }
 
 /// Where a thumbnail with `key` lives: `<data>/thumbs/<first two hex>/<key>_<s|p>.jpg`.
@@ -118,17 +253,12 @@ pub fn thumb(
     modified: i64,
     size: ThumbSize,
 ) -> Result<PathBuf, Refused> {
-    let path = source.to_string_lossy();
-    let key = hash_hex(&[
-        path.as_bytes(),
-        bytes.to_string().as_bytes(),
-        modified.to_string().as_bytes(),
-    ]);
+    let key = thumb_key_with(PIPELINE_VERSION, &source.to_string_lossy(), bytes, modified);
     let dest = cache_path(data_dir, &key, size);
     if dest.is_file() {
         return Ok(dest);
     }
-    make(source, &dest, size)?;
+    ensure(&dest, || make(source, &dest, size))?;
     Ok(dest)
 }
 
@@ -140,21 +270,27 @@ pub fn thumb_from_png(
     png: &[u8],
     size: ThumbSize,
 ) -> Result<PathBuf, Refused> {
-    let key = hash_hex(&[b"pasted", key.as_bytes()]);
+    let key = hash_hex(&[
+        PIPELINE_VERSION.to_string().as_bytes(),
+        b"pasted",
+        key.as_bytes(),
+    ]);
     let dest = cache_path(data_dir, &key, size);
     if dest.is_file() {
         return Ok(dest);
     }
-    if let Some(dir) = dest.parent() {
-        std::fs::create_dir_all(dir).map_err(unreadable)?;
-    }
-    // The picture is decoded from a file, like any other; this one lives
-    // only for the call, in the data folder.
-    let source = temp_beside(&dest, "png");
-    std::fs::write(&source, png).map_err(unreadable)?;
-    let made = make(&source, &dest, size);
-    let _ = std::fs::remove_file(&source);
-    made?;
+    ensure(&dest, || {
+        if let Some(dir) = dest.parent() {
+            std::fs::create_dir_all(dir).map_err(unreadable)?;
+        }
+        // The picture is decoded from a file, like any other; this one lives
+        // only for the call, in the data folder.
+        let source = temp_beside(&dest, "png");
+        std::fs::write(&source, png).map_err(unreadable)?;
+        let made = make(&source, &dest, size);
+        let _ = std::fs::remove_file(&source);
+        made
+    })?;
     Ok(dest)
 }
 
@@ -280,5 +416,83 @@ mod tests {
         assert_eq!(hash_hex(&[b"a"]), hash_hex(&[b"a"]));
         assert_ne!(hash_hex(&[b"ab", b"c"]), hash_hex(&[b"a", b"bc"]));
         assert_eq!(hash_hex(&[b"a"]).len(), 32);
+    }
+
+    #[test]
+    fn the_limiter_never_lets_more_than_its_size_run_at_once() {
+        let limiter = std::sync::Arc::new(Limiter::new(2));
+        let now = std::sync::Arc::new(AtomicU64::new(0));
+        let most = std::sync::Arc::new(AtomicU64::new(0));
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let (limiter, now, most) = (limiter.clone(), now.clone(), most.clone());
+                std::thread::spawn(move || {
+                    let _permit = limiter.acquire();
+                    let n = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(n, Ordering::SeqCst);
+                    std::thread::sleep(std::time::Duration::from_millis(30));
+                    now.fetch_sub(1, Ordering::SeqCst);
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(most.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn the_limit_is_the_cpu_count_but_at_least_two() {
+        assert!(decode_limit() >= 2);
+    }
+
+    #[test]
+    fn two_requests_for_the_same_missing_thumb_decode_once() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("a.jpg");
+        write_jpeg_with(&src, 1500, 1000, None, None).unwrap();
+        let data = d.path().to_path_buf();
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let (data, src) = (data.clone(), src.clone());
+                std::thread::spawn(move || thumb(&data, &src, 9, 9, ThumbSize::Small).unwrap())
+            })
+            .collect();
+        let paths: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        assert!(paths.iter().all(|p| p == &paths[0]));
+        assert_eq!(made_count(&paths[0]), 1);
+    }
+
+    #[test]
+    fn the_cache_key_includes_the_pipeline_version() {
+        let a = thumb_key_with(0, "p", 1, 1);
+        let b = thumb_key_with(1, "p", 1, 1);
+        assert_ne!(a, b);
+        assert_eq!(a, thumb_key_with(0, "p", 1, 1));
+    }
+
+    #[test]
+    fn sweeping_removes_stale_temporary_files_and_keeps_thumbnails() {
+        let d = tempfile::tempdir().unwrap();
+        let t = thumb_from_png(
+            d.path(),
+            "k",
+            &{
+                let mut png = Vec::new();
+                image::RgbImage::new(20, 10)
+                    .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                    .unwrap();
+                png
+            },
+            ThumbSize::Small,
+        )
+        .unwrap();
+        let dir = t.parent().unwrap();
+        std::fs::write(dir.join("x_s.jpg.12-3.part"), b"half").unwrap();
+        std::fs::write(dir.join("x_s.jpg.12-4.png"), b"png").unwrap();
+        sweep_stale(d.path());
+        assert!(t.is_file());
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
+        sweep_stale(&d.path().join("nothing-here"));
     }
 }

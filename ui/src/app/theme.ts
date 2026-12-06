@@ -35,6 +35,13 @@ function systemQuery(): MediaQueryList | null {
   return typeof window.matchMedia === "function" ? window.matchMedia(LIGHT_QUERY) : null;
 }
 
+let current: ThemeSetting = "system";
+
+/** The theme setting last drawn: what was read at startup, or chosen since. */
+export function currentThemeSetting(): ThemeSetting {
+  return current;
+}
+
 function draw(setting: ThemeSetting): void {
   document.documentElement.dataset.theme = resolveTheme(setting, systemQuery()?.matches ?? false);
 }
@@ -48,6 +55,7 @@ let stopFollowing: (() => void) | null = null;
 export function drawTheme(setting: ThemeSetting): void {
   stopFollowing?.();
   stopFollowing = null;
+  current = setting;
   draw(setting);
   if (setting === "system") {
     const query = systemQuery();
@@ -58,14 +66,22 @@ export function drawTheme(setting: ThemeSetting): void {
 }
 
 /**
- * Draws the theme and saves it in the settings, leaving the rest of the
- * settings as they are. The shell gives the window the theme as it saves.
+ * Reads the saved theme and draws it, once at startup. The shell has already
+ * given the window and the page the same theme before the page ran, so this
+ * only starts following the system and tells the first screen what is set.
+ */
+export async function initTheme(api: ExportApi = shellApi): Promise<void> {
+  drawTheme(await readThemeSetting(api));
+}
+
+/**
+ * Draws the theme and saves it, changing nothing else in the settings. The
+ * shell gives the window the theme as it saves.
  */
 export async function applyTheme(setting: ThemeSetting, api: ExportApi = shellApi): Promise<void> {
   drawTheme(setting);
   try {
-    const settings = await api.settings.get();
-    await api.settings.set({ ...settings, theme: setting });
+    await api.settings.setTheme(setting);
   } catch {
     // The theme still applies for this run.
   }

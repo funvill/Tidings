@@ -243,6 +243,18 @@ pub async fn settings_set(
     Ok(())
 }
 
+/// Changes only the theme, so a recent-books update made at the same moment
+/// is not lost, and gives the window the theme at once.
+#[tauri::command]
+pub async fn settings_set_theme(app: AppHandle, theme: String) -> Result<(), String> {
+    tidings_core::appdata::set_theme(&theme)
+        .map_err(|e| format!("The settings could not be saved ({e})."))?;
+    if let Some(window) = app.get_webview_window("main") {
+        crate::theme::apply(&window, crate::theme::Theme::parse(&theme));
+    }
+    Ok(())
+}
+
 /// Runs slow work off the UI thread.
 async fn blocking<T: Send + 'static>(
     app: AppHandle,

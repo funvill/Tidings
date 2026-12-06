@@ -21,6 +21,18 @@ pub struct Served {
 /// A thumbnail never changes for a given photo file, so the page may keep it.
 pub const CACHE_CONTROL: &str = "private, max-age=31536000";
 
+impl Served {
+    /// A picture may be kept for long; an answer of "not there" may not,
+    /// since the photo can come back or the book can change.
+    pub fn cache_control(&self) -> &'static str {
+        if self.status == 200 {
+            CACHE_CONTROL
+        } else {
+            "no-store"
+        }
+    }
+}
+
 fn not_found() -> Served {
     Served {
         status: 404,
@@ -160,6 +172,21 @@ mod tests {
         let got = serve(&state, &d.path().join("data"), &format!("thumb/{id}"));
         assert_eq!(got.status, 200);
         assert_eq!(&got.body[..2], &[0xFF, 0xD8]);
+    }
+
+    #[test]
+    fn only_a_found_picture_is_cached_for_long() {
+        let ok = Served {
+            status: 200,
+            body: vec![1],
+        };
+        let missing = Served {
+            status: 404,
+            body: vec![],
+        };
+        assert_eq!(ok.cache_control(), CACHE_CONTROL);
+        assert!(CACHE_CONTROL.contains("max-age=31536000"));
+        assert_eq!(missing.cache_control(), "no-store");
     }
 
     #[test]

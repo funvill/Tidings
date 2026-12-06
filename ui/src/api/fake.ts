@@ -116,6 +116,9 @@ export function createFakeApi(): FakeApi {
       set: vi.fn(async (next: Settings) => {
         settings = next;
       }),
+      setTheme: vi.fn(async (theme: string) => {
+        settings = { ...settings, theme };
+      }),
     },
     makeTestPhotos: vi.fn(async (count: number) =>
       Array.from({ length: count }, (_, i) => `C:\\data\\photo-${i + 1}.jpg`),

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ExportApi, Settings } from "../api/tauri";
-import { applyTheme, drawTheme, readThemeSetting } from "./theme";
+import { applyTheme, currentThemeSetting, drawTheme, initTheme, readThemeSetting } from "./theme";
 
 /** Makes `prefers-color-scheme: light` match or not, as the system would. */
 function mockPrefersColorScheme(scheme: "light" | "dark"): void {
@@ -18,8 +18,11 @@ function fakeApi(saved: Partial<Settings> = {}) {
   const set = vi.fn(async (s: Settings) => {
     settings = s;
   });
-  const api = { settings: { get: vi.fn(async () => settings), set } } as unknown as ExportApi;
-  return { api, set, current: () => settings };
+  const setTheme = vi.fn(async (theme: string) => {
+    settings = { ...settings, theme };
+  });
+  const api = { settings: { get: vi.fn(async () => settings), set, setTheme } } as unknown as ExportApi;
+  return { api, set, setTheme, current: () => settings };
 }
 
 afterEach(() => {
@@ -44,11 +47,12 @@ describe("drawTheme", () => {
 });
 
 describe("applyTheme", () => {
-  it("draws the theme and writes it through api.settings, keeping the other settings", async () => {
-    const { api, set, current } = fakeApi();
+  it("draws the theme and saves only the theme through api.settings.setTheme", async () => {
+    const { api, set, setTheme, current } = fakeApi();
     await applyTheme("dark", api);
     expect(document.documentElement.dataset.theme).toBe("dark");
-    expect(set).toHaveBeenCalledTimes(1);
+    expect(setTheme).toHaveBeenCalledWith("dark");
+    expect(set).not.toHaveBeenCalled();
     expect(current()).toEqual({ theme: "dark", recent_books: ["a.tidings"], last_folder: null });
   });
 
@@ -59,9 +63,23 @@ describe("applyTheme", () => {
   });
 
   it("still draws the theme when the settings cannot be saved", async () => {
-    const { api, set } = fakeApi();
-    set.mockRejectedValueOnce(new Error("disk full"));
+    const { api, setTheme } = fakeApi();
+    setTheme.mockRejectedValueOnce(new Error("disk full"));
     await applyTheme("light", api);
+    expect(document.documentElement.dataset.theme).toBe("light");
+  });
+});
+
+describe("initTheme", () => {
+  it("draws the saved theme and remembers it for the first screen", async () => {
+    await initTheme(fakeApi({ theme: "light" }).api);
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(currentThemeSetting()).toBe("light");
+  });
+
+  it("keeps a theme the shell's script already set when it agrees", async () => {
+    document.documentElement.dataset.theme = "light";
+    await initTheme(fakeApi({ theme: "light" }).api);
     expect(document.documentElement.dataset.theme).toBe("light");
   });
 });

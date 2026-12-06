@@ -25,6 +25,19 @@ impl Theme {
     }
 }
 
+/// The script that is run in the window before the page: it sets
+/// `data-theme` from the saved setting, resolving "system" at once, so the
+/// first paint has the right colours. Kept in `theme-init.js`, which the
+/// page's tests also run.
+pub fn init_script(theme: Theme) -> String {
+    let setting = match theme {
+        Theme::System => "\"system\"",
+        Theme::Dark => "\"dark\"",
+        Theme::Light => "\"light\"",
+    };
+    include_str!("theme-init.js").replace("__SETTING__", setting)
+}
+
 /// `--bg` of the dark theme, which is also `backgroundColor` in
 /// `tauri.conf.json` (the colour before any setting is read).
 pub const DARK_BACKGROUND: &str = "#161618";
@@ -93,6 +106,21 @@ mod tests {
         let conf = include_str!("../tauri.conf.json");
         assert!(conf.contains(&format!("\"backgroundColor\": \"{DARK_BACKGROUND}\"")));
         assert!(conf.contains("\"label\": \"main\""));
+    }
+
+    #[test]
+    fn the_start_script_names_the_saved_theme() {
+        let dark = init_script(Theme::Dark);
+        assert!(dark.contains("\"dark\"") && !dark.contains("__SETTING__"));
+        assert!(init_script(Theme::Light).contains("\"light\""));
+        let system = init_script(Theme::System);
+        assert!(system.contains("\"system\"") && system.contains("matchMedia"));
+    }
+
+    #[test]
+    fn the_window_is_made_by_the_shell_so_it_can_carry_the_script() {
+        let conf = include_str!("../tauri.conf.json");
+        assert!(conf.contains("\"create\": false"));
     }
 
     #[test]

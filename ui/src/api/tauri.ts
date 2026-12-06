@@ -33,6 +33,7 @@ export const tauriApi: Api = {
   settings: {
     get: () => call("settings_get"),
     set: (settings) => call("settings_set", { settings }),
+    setTheme: (theme) => call("settings_set_theme", { theme }),
   },
   makeTestPhotos: (count) => call("make_test_photos", { count }),
   exportPdf: (job, outPath, iccPath) => call("export_pdf", { job, outPath, iccPath }),

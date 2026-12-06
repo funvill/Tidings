@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import type { ExportApi, Settings } from "../api/tauri";
 import { seriousFindings } from "../test/axe";
+import { drawTheme } from "./theme";
 import { StartScreen } from "./StartScreen";
 
 /** An api whose only working part is the settings, kept in memory. */
@@ -11,7 +12,13 @@ function settingsApi(theme = "system") {
   const set = vi.fn(async (s: Settings) => {
     settings = s;
   });
-  return { api: { settings: { get: async () => settings, set } } as unknown as ExportApi, set };
+  const setTheme = vi.fn(async (t: string) => {
+    settings = { ...settings, theme: t };
+  });
+  return {
+    api: { settings: { get: async () => settings, set, setTheme } } as unknown as ExportApi,
+    setTheme,
+  };
 }
 
 async function expectNoSeriousAxeFindings(container: HTMLElement) {
@@ -39,10 +46,11 @@ it("opens the Blurb test book dialog from its button", async () => {
   expect(screen.getByRole("dialog", { name: "Write the Blurb test book" })).toBeInTheDocument();
 });
 
-it("shows the saved theme and saves a new choice through the settings", async () => {
-  const { api, set } = settingsApi("light");
+it("shows the theme read at startup on the first render and saves a new choice", async () => {
+  const { api, setTheme } = settingsApi("light");
+  drawTheme("light");
   render(<StartScreen api={api} />);
-  expect(await screen.findByRole("radio", { name: "Light", checked: true })).toBeInTheDocument();
+  expect(screen.getByRole("radio", { name: "Light", checked: true })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("radio", { name: "Dark" }));
-  expect(set).toHaveBeenCalledWith({ theme: "dark", recent_books: [], last_folder: null });
+  expect(setTheme).toHaveBeenCalledWith("dark");
 });

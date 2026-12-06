@@ -41,7 +41,7 @@ pub fn run() {
                 let response = tauri::http::Response::builder()
                     .status(served.status)
                     .header("Content-Type", "image/jpeg")
-                    .header("Cache-Control", protocol::CACHE_CONTROL)
+                    .header("Cache-Control", served.cache_control())
                     .body(served.body)
                     .unwrap_or_default();
                 responder.respond(response);
@@ -68,6 +68,7 @@ pub fn run() {
             commands::pick_profile,
             commands::settings_get,
             commands::settings_set,
+            commands::settings_set_theme,
             commands::book_new,
             commands::book_open,
             commands::book_close,
@@ -84,8 +85,6 @@ pub fn run() {
             commands::pick_new_book,
         ])
         .setup(|app| {
-            // The saved theme gives the window its title bar and its colour
-            // before the page draws.
             // The command line of this launch, kept until the page asks.
             let args: Vec<String> = std::env::args().skip(1).collect();
             let cwd = std::env::current_dir().unwrap_or_default();
@@ -93,9 +92,21 @@ pub fn run() {
                 .pending_open
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = launch::request_from_args(&args, &cwd);
-            if let Some(window) = app.get_webview_window("main") {
-                let saved = tidings_core::appdata::load_settings();
-                theme::apply(&window, theme::Theme::parse(&saved.theme));
+            let data = tidings_core::appdata::data_dir();
+            // Thumbnails a crash left half-written are not kept.
+            tauri::async_runtime::spawn_blocking(move || {
+                tidings_core::thumbs::sweep_stale(&data);
+            });
+            // The window is made here, not by the config, so it can carry
+            // the saved theme into the page before the page runs.
+            let saved = theme::Theme::parse(&tidings_core::appdata::load_settings().theme);
+            for config in &app.config().app.windows {
+                let window = tauri::WebviewWindowBuilder::from_config(app.handle(), config)?
+                    .initialization_script(theme::init_script(saved))
+                    .build()?;
+                if config.label == "main" {
+                    theme::apply(&window, saved);
+                }
             }
             Ok(())
         })

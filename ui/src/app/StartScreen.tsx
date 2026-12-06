@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { api as shellApi, type ExportApi } from "../api";
 import { Button, EmptyState, Segmented, type SegmentOption } from "../controls";
 import { appText } from "../text/app";
 import { exportText } from "../text/export";
-import { applyTheme, readThemeSetting, type ThemeSetting } from "./theme";
+import { applyTheme, currentThemeSetting, type ThemeSetting } from "./theme";
 import { TestBookDialog } from "./TestBookDialog";
 import "./StartScreen.css";
 
@@ -15,18 +15,8 @@ const themeOptions: SegmentOption[] = [
 
 /** What shows before any book exists: the program name, the theme choice, and an empty state. */
 export function StartScreen({ api = shellApi }: { api?: ExportApi }) {
-  const [theme, setTheme] = useState<ThemeSetting>("system");
+  const [theme, setTheme] = useState<ThemeSetting>(currentThemeSetting);
   const [testBookOpen, setTestBookOpen] = useState(false);
-
-  useEffect(() => {
-    let current = true;
-    void readThemeSetting(api).then((saved) => {
-      if (current) setTheme(saved);
-    });
-    return () => {
-      current = false;
-    };
-  }, [api]);
 
   const choose = (value: string) => {
     const setting = value as ThemeSetting;

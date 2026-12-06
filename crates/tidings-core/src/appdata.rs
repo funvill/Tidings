@@ -110,6 +110,20 @@ pub fn note_recent_in(dir: &Path, path: &str) {
     let _ = save_settings_in(dir, &s);
 }
 
+/// `set_theme` for a given data folder.
+pub fn set_theme_in(dir: &Path, theme: &str) -> std::io::Result<()> {
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load_settings_in(dir);
+    s.theme = theme.to_string();
+    save_settings_in(dir, &s)
+}
+
+/// Changes only the theme, reading and writing under the settings lock so a
+/// recent-books update at the same moment is not lost.
+pub fn set_theme(theme: &str) -> std::io::Result<()> {
+    set_theme_in(&data_dir(), theme)
+}
+
 /// The saved settings, or the defaults when missing or unreadable. A corrupt
 /// file is left where it is.
 pub fn load_settings() -> Settings {
@@ -236,5 +250,16 @@ mod tests {
         note_recent_in(d.path(), "a");
         assert_eq!(fs::read(d.path().join("settings.json.bad")).unwrap(), bytes);
         assert_eq!(load_settings_in(d.path()).recent_books, ["a"]);
+    }
+
+    #[test]
+    fn set_theme_changes_only_the_theme() {
+        let d = tempfile::tempdir().unwrap();
+        note_recent_in(d.path(), "a.tidings");
+        set_theme_in(d.path(), "light").unwrap();
+        note_recent_in(d.path(), "b.tidings");
+        let s = load_settings_in(d.path());
+        assert_eq!(s.theme, "light");
+        assert_eq!(s.recent_books, vec!["b.tidings", "a.tidings"]);
     }
 }

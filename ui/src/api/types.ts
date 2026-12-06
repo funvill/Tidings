@@ -14,6 +14,8 @@ import type { Settings } from "./bindings/Settings";
 export interface SettingsApi {
   get(): Promise<Settings>;
   set(settings: Settings): Promise<void>;
+  /** Changes only the theme, so nothing else saved at the same moment is lost. */
+  setTheme(theme: string): Promise<void>;
 }
 
 /** The shell's commands for writing a PDF, and the settings. */
