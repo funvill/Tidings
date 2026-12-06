@@ -9,6 +9,7 @@ pub mod clipboard;
 pub mod closing;
 pub mod commands;
 pub mod launch;
+pub mod print_photos;
 pub mod protocol;
 pub mod state;
 pub mod theme;

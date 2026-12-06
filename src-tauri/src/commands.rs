@@ -12,6 +12,7 @@ use tidings_core::import::PhotoRecord;
 use tidings_core::print::{Flow, FontSet, OutputIntent, PrintJob, verify_pdf, write_pdf};
 use tidings_core::{ExportProblem, ExportProgress, PrintError};
 
+use crate::print_photos::resolve_photos;
 use crate::state::AppState;
 use crate::{books, clipboard};
 
@@ -94,6 +95,26 @@ pub fn run_export_checked(
     result.map_err(Into::into)
 }
 
+/// `run_export` for a job from the page's print list: its `photo:<id>`
+/// paths are first resolved against the open book (pasted pictures become
+/// temporary PNGs under `<data_dir>/temp`), then the PDF is written without
+/// the book held. The temporary files are gone when this returns, however it
+/// ends. The window-free core of `export_pdf`.
+#[allow(clippy::too_many_arguments)]
+pub fn export_book(
+    state: &AppState,
+    data_dir: &Path,
+    mut job: PrintJob,
+    fonts_dir: &Path,
+    icc_path: &Path,
+    out: &Path,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(usize, usize),
+) -> Result<(), ExportProblem> {
+    let _temp = resolve_photos(state, data_dir, &mut job)?;
+    run_export(&job, fonts_dir, icc_path, out, cancel, on_progress)
+}
+
 /// Where the book fonts are: the app's bundled resources, or in `tauri dev`
 /// the repository's `resources/fonts`.
 fn fonts_dir(app: &AppHandle) -> PathBuf {
@@ -127,7 +148,8 @@ fn other_problem(e: impl std::fmt::Display) -> ExportProblem {
 }
 
 /// Writes the job as a PDF at `out_path`, with the printer's profile at
-/// `icc_path`. Emits `export-progress` after each page.
+/// `icc_path`. A photo path `photo:<id>` names a photo of the open book.
+/// Emits `export-progress` after each page.
 #[tauri::command]
 pub async fn export_pdf(
     app: AppHandle,
@@ -136,9 +158,12 @@ pub async fn export_pdf(
     icc_path: String,
 ) -> Result<(), ExportProblem> {
     let fonts = fonts_dir(&app);
+    let data = tidings_core::appdata::data_dir();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        run_export(
-            &job,
+        export_book(
+            &app.state::<AppState>(),
+            &data,
+            job,
             &fonts,
             Path::new(&icc_path),
             Path::new(&out_path),
