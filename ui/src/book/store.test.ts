@@ -94,6 +94,67 @@ describe('book store history', () => {
   });
 });
 
+describe('book store view and item selection', () => {
+  beforeEach(openFresh);
+
+  it('starts on the first spread, fitted, with the guides on and nothing selected', () => {
+    expect(useBook.getState().view).toEqual({ spreadIndex: 0, zoom: 'fit', guides: true });
+    expect(useBook.getState().selection).toEqual({ photos: [], items: [] });
+  });
+
+  it('moves between spreads inside the book, and is no undo step or edit', () => {
+    const revision = useBook.getState().revision;
+    useBook.getState().goToSpread(3);
+    expect(useBook.getState().view.spreadIndex).toBe(3);
+    useBook.getState().goToSpread(99);
+    expect(useBook.getState().view.spreadIndex).toBe(10);
+    useBook.getState().goToSpread(-4);
+    expect(useBook.getState().view.spreadIndex).toBe(0);
+    expect(useBook.getState().canUndo).toBe(false);
+    expect(useBook.getState().revision).toBe(revision);
+  });
+
+  it('forgets the selected items on another spread, but keeps the selected photos', () => {
+    useBook.getState().select(['p1']);
+    useBook.getState().selectItems(['f1', 't1']);
+    expect(useBook.getState().selection).toEqual({ photos: ['p1'], items: ['f1', 't1'] });
+    useBook.getState().select(['p2']);
+    expect(useBook.getState().selection.items).toEqual(['f1', 't1']);
+    useBook.getState().goToSpread(2);
+    expect(useBook.getState().selection).toEqual({ photos: ['p2'], items: [] });
+  });
+
+  it('sets the zoom and the guides', () => {
+    useBook.getState().setZoom(1.5);
+    expect(useBook.getState().view.zoom).toBe(1.5);
+    useBook.getState().setZoom('fit');
+    expect(useBook.getState().view.zoom).toBe('fit');
+    useBook.getState().setGuides(false);
+    expect(useBook.getState().view.guides).toBe(false);
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it('stays on a spread the book has after an undo takes spreads away', () => {
+    useBook.getState().change('Add', (d) => void d.spreads.splice(5, 0, { ...d.spreads[5]!, id: 'extra' }));
+    useBook.getState().goToSpread(11);
+    useBook.getState().undo();
+    expect(useBook.getState().view.spreadIndex).toBe(10);
+  });
+
+  it('goes back to the first spread and fit on open and close, and forgets the items', () => {
+    useBook.getState().goToSpread(4);
+    useBook.getState().setZoom(2);
+    useBook.getState().selectItems(['f1']);
+    useBook.getState().open('C:/books/b.tidings', newBook('B', 'premium-matte'), []);
+    expect(useBook.getState().view.spreadIndex).toBe(0);
+    expect(useBook.getState().view.zoom).toBe('fit');
+    expect(useBook.getState().selection.items).toEqual([]);
+    useBook.getState().goToSpread(4);
+    useBook.getState().close();
+    expect(useBook.getState().view.spreadIndex).toBe(0);
+  });
+});
+
 describe('autosave', () => {
   let stop: () => void = () => {};
   beforeEach(() => {

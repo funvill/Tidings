@@ -1,0 +1,142 @@
+/* The page strip along the bottom of the stage: a row of small spreads. */
+
+.td-strip {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  min-width: 0;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+}
+
+.td-strip__list {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.td-strip__track {
+  position: relative;
+  height: 100%;
+}
+
+.td-strip__tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  padding: 0 var(--space-3);
+  border-left: 1px solid var(--line);
+}
+
+.td-strip__tile {
+  position: absolute;
+  top: var(--space-2);
+  bottom: var(--space-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  touch-action: none;
+}
+
+.td-strip__tile:hover {
+  background: var(--panel-2);
+}
+
+/* The current spread: a fill and a heavier label, never a side stripe. */
+.td-strip__tile--current,
+.td-strip__tile--current:hover {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+.td-strip__tile--current .td-strip__label {
+  font-weight: var(--weight-heading);
+}
+
+/* The keyboard is in the strip: the current tile carries a ring too. */
+.td-strip__list:focus-visible {
+  outline-offset: calc(-1 * var(--size-focus));
+}
+
+.td-strip__list:focus-visible .td-strip__tile--current {
+  box-shadow: 0 0 0 var(--size-focus) var(--focus);
+}
+
+/* Where a dragged spread will go: a dashed outline on every side and a tint. */
+.td-strip__tile--drop {
+  background: var(--drop-target);
+  box-shadow: inset 0 0 0 1px var(--text);
+  outline: 1px dashed var(--text);
+  outline-offset: -1px;
+}
+
+.td-strip__tile--dragging {
+  opacity: 0.5;
+}
+
+.td-strip__tile--cover {
+  cursor: default;
+}
+
+.td-strip__tile--cover:hover {
+  background: none;
+}
+
+.td-strip__cover {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 50%;
+  margin-left: 50%;
+  background: var(--panel-2);
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+}
+
+.td-strip__label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font: var(--text-xs);
+  font-weight: var(--weight-text);
+}
+
+.td-strip__thumb {
+  position: relative;
+  flex: none;
+  pointer-events: none;
+}
+
+.td-strip__origin,
+.td-strip__page,
+.td-strip__plane,
+.td-strip__empty,
+.td-strip__thumb .td-frame-border,
+.td-strip__thumb .td-frame-photo,
+.td-strip__thumb .td-frame-photo img {
+  position: absolute;
+}
+
+.td-strip__page {
+  overflow: hidden;
+  box-shadow: 0 0 0 1px var(--paper-edge);
+}
+
+.td-strip__thumb .td-frame-photo {
+  overflow: hidden;
+}
+
+.td-strip__thumb .td-frame-photo img {
+  max-width: none;
+}
+
+.td-strip__empty {
+  background: var(--panel-2);
+}

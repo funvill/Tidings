@@ -12,6 +12,16 @@ export type LibraryPhoto = PhotoRecord;
 export type SaveState = 'saved' | 'waiting' | 'saving' | 'failed';
 
 export const UNDO_LIMIT = 200;
+
+/** How the pages are being looked at: which spread, how large, and whether the guides show. */
+export interface BookView {
+  spreadIndex: number;
+  /** 'fit' fits the spread to the stage; a number is screen pixels per point. */
+  zoom: 'fit' | number;
+  guides: boolean;
+}
+
+const FIRST_VIEW: BookView = { spreadIndex: 0, zoom: 'fit', guides: true };
 export const AUTOSAVE_DELAY_MS = 1000;
 
 export interface BookState {
@@ -20,7 +30,10 @@ export interface BookState {
   library: LibraryPhoto[];
   /** Ids of library photos whose file is not where it was. */
   missing: string[];
-  selection: { photos: string[] };
+  /** Library photos, and frames and text boxes on the spread on screen, by id. */
+  selection: { photos: string[]; items: string[] };
+  /** Not part of the book: never an undo step, never saved. */
+  view: BookView;
   canUndo: boolean;
   canRedo: boolean;
   saveState: SaveState;
@@ -38,6 +51,12 @@ export interface BookState {
   setMissing(ids: string[]): void;
   /** Selects these library photos, in this order. */
   select(ids: string[]): void;
+  /** Selects these frames and text boxes, in this order. */
+  selectItems(ids: string[]): void;
+  /** Shows the spread at `index`, kept inside the book; the selected items are forgotten. */
+  goToSpread(index: number): void;
+  setZoom(zoom: 'fit' | number): void;
+  setGuides(on: boolean): void;
 }
 
 // History lives outside the state: it is large and nothing renders it. The
@@ -55,14 +74,23 @@ let flushHook: (() => Promise<void>) | null = null;
 // Set by startAutosave: saves the current book now, edited or not.
 let retryHook: (() => Promise<void>) | null = null;
 
+/** The view, with its spread kept inside a book of `spreads` spreads. */
+function clampView(view: BookView, spreads: number): BookView {
+  const spreadIndex = Math.max(0, Math.min(view.spreadIndex, spreads - 1));
+  return spreadIndex === view.spreadIndex ? view : { ...view, spreadIndex };
+}
+
 export const useBook = create<BookState>()((set, get) => {
   const flags = () => ({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
+  /** A new book on screen: the first spread, fitted; the guides stay as they were. */
+  const freshView = () => ({ ...FIRST_VIEW, guides: get().view.guides });
   return {
     path: null,
     book: null,
     library: [],
     missing: [],
-    selection: { photos: [] },
+    selection: { photos: [], items: [] },
+    view: FIRST_VIEW,
     canUndo: false,
     canRedo: false,
     saveState: 'saved',
@@ -79,7 +107,8 @@ export const useBook = create<BookState>()((set, get) => {
         book,
         library,
         missing,
-        selection: { photos: [] },
+        selection: { photos: [], items: [] },
+        view: freshView(),
         ...flags(),
         saveState: 'saved',
         saveError: null,
@@ -95,7 +124,8 @@ export const useBook = create<BookState>()((set, get) => {
         book: null,
         library: [],
         missing: [],
-        selection: { photos: [] },
+        selection: { photos: [], items: [] },
+        view: freshView(),
         ...flags(),
         saveState: 'saved',
         saveError: null,
@@ -109,21 +139,21 @@ export const useBook = create<BookState>()((set, get) => {
       undoStack.push({ label, book });
       if (undoStack.length > UNDO_LIMIT) undoStack.shift();
       redoStack = [];
-      set({ book: next, ...flags(), revision: revision + 1 });
+      set({ book: next, view: clampView(get().view, next.spreads.length), ...flags(), revision: revision + 1 });
     },
     undo() {
       const { book, revision } = get();
       const step = undoStack.pop();
       if (!book || !step) return;
       redoStack.push({ label: step.label, book });
-      set({ book: step.book, ...flags(), revision: revision + 1 });
+      set({ book: step.book, view: clampView(get().view, step.book.spreads.length), ...flags(), revision: revision + 1 });
     },
     redo() {
       const { book, revision } = get();
       const step = redoStack.pop();
       if (!book || !step) return;
       undoStack.push({ label: step.label, book });
-      set({ book: step.book, ...flags(), revision: revision + 1 });
+      set({ book: step.book, view: clampView(get().view, step.book.spreads.length), ...flags(), revision: revision + 1 });
     },
     setLibrary(photos) {
       set({ library: photos });
@@ -132,7 +162,23 @@ export const useBook = create<BookState>()((set, get) => {
       set({ missing: ids });
     },
     select(ids) {
-      set({ selection: { photos: ids } });
+      set({ selection: { ...get().selection, photos: ids } });
+    },
+    selectItems(ids) {
+      set({ selection: { ...get().selection, items: ids } });
+    },
+    goToSpread(index) {
+      const { book, view, selection } = get();
+      const spreads = book?.spreads.length ?? 1;
+      const next = clampView({ ...view, spreadIndex: Math.trunc(index) || 0 }, spreads);
+      if (next.spreadIndex === view.spreadIndex) return;
+      set({ view: next, selection: { ...selection, items: [] } });
+    },
+    setZoom(zoom) {
+      set({ view: { ...get().view, zoom } });
+    },
+    setGuides(on) {
+      set({ view: { ...get().view, guides: on } });
     },
   };
 });

@@ -4,7 +4,6 @@ import { retrySave, useBook } from "../book/store";
 import {
   Button,
   Dialog,
-  EmptyState,
   IconButton,
   MenuButton,
   showToast,
@@ -13,11 +12,14 @@ import {
   type MenuEntry,
 } from "../controls";
 import { Icon } from "../icons";
+import { PageStrip } from "../editor/PageStrip";
+import { Stage } from "../editor/Stage";
 import { Library } from "../library/Library";
 import { pastePhotos } from "../library/adding";
 import { MissingBanner } from "../library/MissingBanner";
 import { watchMissingOnFocus } from "../library/missing";
 import { appText } from "../text/app";
+import { editorText } from "../text/editor";
 import { bookText, problemReason } from "../text/book";
 import { overlayOpen, typing } from "./overlay";
 import { closeBook, saveCopy } from "./session";
@@ -127,12 +129,13 @@ export function BookWindow() {
   const title = useBook((s) => s.book?.title ?? "");
   const canUndo = useBook((s) => s.canUndo);
   const canRedo = useBook((s) => s.canRedo);
+  const guides = useBook((s) => s.view.guides);
   const [renaming, setRenaming] = useState(false);
   const [theme, setTheme] = useState<ThemeSetting>(currentThemeSetting);
   const columns = useColumns();
   const regions = useRef<(HTMLElement | null)[]>([]);
 
-  // Keys for the whole window: undo, redo, paste and F6 between the regions.
+  // Keys for the whole window: undo, redo, paste, G for the guides and F6 between the regions.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || overlayOpen()) return;
@@ -149,6 +152,12 @@ export function BookWindow() {
         return;
       }
       if (typing(e.target)) return;
+      if ((e.key === "g" || e.key === "G") && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        e.preventDefault();
+        const state = useBook.getState();
+        state.setGuides(!state.view.guides);
+        return;
+      }
       if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
       const key = e.key.toLowerCase();
       if (key === "z" && !e.shiftKey) useBook.getState().undo();
@@ -217,13 +226,20 @@ export function BookWindow() {
         className="td-book__bar"
         tabIndex={-1}
         ref={(el) => {
-          regions.current[3] = el;
+          regions.current[4] = el;
         }}
       >
         <span className="td-book__app">{bookText.appName}</span>
         <h1 className="td-book__title">{title}</h1>
         <SaveState />
         <div className="td-book__tools">
+          <IconButton
+            icon="grid"
+            label={editorText.guides}
+            shortcut="G"
+            pressed={guides}
+            onClick={() => useBook.getState().setGuides(!guides)}
+          />
           <IconButton
             icon="undo"
             label={bookText.undo}
@@ -265,22 +281,34 @@ export function BookWindow() {
             onSave={(library) => columns.save({ library })}
           />
         </section>
-        <main
-          className="td-book__stage"
-          aria-label={bookText.stage}
-          tabIndex={-1}
-          ref={(el) => {
-            regions.current[1] = el;
-          }}
-        >
-          <EmptyState heading={bookText.stageSoon}>{bookText.stageHint}</EmptyState>
-        </main>
+        <div className="td-book__middle">
+          <main
+            className="td-book__stage"
+            aria-label={bookText.stage}
+            tabIndex={-1}
+            ref={(el) => {
+              regions.current[1] = el;
+            }}
+          >
+            <Stage />
+          </main>
+          <nav
+            className="td-book__strip"
+            aria-label={editorText.strip}
+            tabIndex={-1}
+            ref={(el) => {
+              regions.current[2] = el;
+            }}
+          >
+            <PageStrip />
+          </nav>
+        </div>
         <aside
           className="td-book__side"
           aria-label={bookText.sidePanel}
           tabIndex={-1}
           ref={(el) => {
-            regions.current[2] = el;
+            regions.current[3] = el;
           }}
         >
           <Splitter

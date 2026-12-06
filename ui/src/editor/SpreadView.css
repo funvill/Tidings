@@ -1,0 +1,179 @@
+/* The spread on the stage: pages, frames, text, guides and badges. Sizes in
+   points are set inline (times the zoom); everything else comes from tokens. */
+
+.td-spread {
+  position: relative;
+  flex: none;
+  margin: auto;
+}
+
+/* The left page's trim corner: every child is placed from here. */
+.td-spread__origin {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.td-page,
+.td-spread__inside,
+.td-spread__clip,
+.td-spread__plane,
+.td-frame,
+.td-frame-border,
+.td-frame-photo,
+.td-frame-photo img,
+.td-text,
+.td-text-lines,
+.td-text__lines,
+.td-guides,
+.td-spread__locked {
+  position: absolute;
+}
+
+/* A hairline round the paper, even on every side. */
+.td-page {
+  box-shadow: 0 0 0 1px var(--paper-edge);
+}
+
+/* The inside of the cover beside the first and last page: not a page, not printed. */
+.td-spread__inside {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background: var(--panel-2);
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font: var(--text-sm);
+  text-align: center;
+}
+
+.td-spread__clip {
+  overflow: hidden;
+}
+
+.td-spread__plane {
+  width: 0;
+  height: 0;
+}
+
+.td-frame-photo {
+  overflow: hidden;
+}
+
+.td-frame-photo img {
+  max-width: none;
+  user-select: none;
+}
+
+.td-text-lines,
+.td-text__lines {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.td-text-lines text,
+.td-text__lines text {
+  white-space: pre;
+}
+
+/* An empty or missing frame: a filled box with an icon and a word. */
+.td-frame--empty,
+.td-frame--missing {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.td-frame__mark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-2);
+  color: var(--muted);
+  font: var(--text-xs);
+  text-align: center;
+  pointer-events: none;
+}
+
+.td-frame--missing .td-frame__mark {
+  color: var(--text);
+}
+
+.td-frame--missing .td-frame__mark .td-icon {
+  color: var(--error);
+}
+
+.td-frame__file {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A badge over a photo or the paper: an icon and words on the dark badge. */
+.td-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-badge);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  font: var(--text-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.td-frame__badge {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+}
+
+.td-frame__badge .td-icon {
+  color: var(--warn);
+}
+
+.td-spread__locked {
+  margin: var(--space-3);
+}
+
+/* The guides: neutral lines told apart by shape, over everything, taking no pointer. */
+.td-guides {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.td-guides path {
+  fill: none;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.td-guides .td-guides__shade {
+  fill: var(--guide-bleed-shade);
+  stroke: none;
+}
+
+.td-guides__trim {
+  stroke: var(--guide-trim);
+}
+
+.td-guides__safe {
+  stroke: var(--guide-safe);
+  stroke-dasharray: 6 4;
+}
+
+.td-guides__fold {
+  stroke: var(--guide-fold);
+  stroke-dasharray: 1 3;
+}

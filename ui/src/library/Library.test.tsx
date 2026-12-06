@@ -9,7 +9,8 @@ import { useBook } from "../book/store";
 import { BOOK_PATH, fake, makeBook, openInApp, photoPaths, photoRecord, placed } from "../test/book";
 import { seriousFindings } from "../test/axe";
 
-const tiles = () => screen.queryAllByRole("option");
+/** The library's tiles (the page strip has options of its own). */
+const tiles = () => within(screen.getByRole("region", { name: "Library" })).queryAllByRole("option");
 const tile = (name: string | RegExp) => screen.getByRole("option", { name });
 const grid = () => screen.getByRole("listbox", { name: "Photos" });
 

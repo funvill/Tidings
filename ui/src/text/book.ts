@@ -75,8 +75,6 @@ export const bookText = {
   theme: "Theme",
   library: "Library",
   stage: "Pages",
-  stageSoon: "Pages come next",
-  stageHint: "The spread editor arrives in the next version of Tidings.",
   sidePanel: "Side panel",
   sideSoon: "Nothing selected",
   resizeLibrary: "Resize the library",

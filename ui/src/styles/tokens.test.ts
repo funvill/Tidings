@@ -59,6 +59,13 @@ const tokenTable: [name: string, darkValue: string, lightValue: string | null][]
   ["--star", "#ffc83d", "#ffc83d"],
   ["--crop-line", "rgba(255,255,255,0.9)", "rgba(255,255,255,0.9)"],
   ["--crop-shade", "rgba(0,0,0,0.55)", "rgba(0,0,0,0.55)"],
+  ["--paper-edge", "#62626a", "#807e78"],
+  ["--guide-trim", "#7a7a7a", "#7a7a7a"],
+  ["--guide-safe", "#7a7a7a", "#7a7a7a"],
+  ["--guide-fold", "#7a7a7a", "#7a7a7a"],
+  ["--guide-bleed-shade", "rgba(17,17,19,0.6)", "rgba(233,232,228,0.6)"],
+  ["--guide-snap", "#db2f84", "#db2f84"],
+  ["--drop-target", "rgba(45,45,50,0.6)", "rgba(230,228,223,0.6)"],
   ["--font", "'Inter Variable', system-ui, sans-serif", null],
   ["--text-xs", "600 11px/16px var(--font)", null],
   ["--text-sm", "400 12px/16px var(--font)", null],
@@ -108,6 +115,7 @@ const tokenTable: [name: string, darkValue: string, lightValue: string | null][]
   ["--size-focus", "2px", null],
   ["--size-select", "2px", null],
   ["--size-tile-min", "96px", null],
+  ["--size-strip", "84px", null],
   ["--radius-sm", "4px", null],
   ["--radius-md", "6px", null],
   ["--radius-lg", "8px", null],
@@ -263,6 +271,8 @@ const contrastTable: [fg: string, bg: string, darkRatio: number, lightRatio: num
   ["--text", "--warn-soft", 9.8, 14.4, 4.5],
   ["--text", "--error-soft", 11.2, 14.2, 4.5],
   ["--viewer-muted", "--viewer-bg", 10.3, 10.3, 4.5],
+  ["--paper-edge", "--stage", 3.1, 3.3, 3],
+  ["--guide-trim", "--stage", 4.4, 3.5, 3],
 ];
 
 const pairs = contrastTable.map(([fg, bg, ratio, lightRatio, least]) => ({ fg, bg, ratio, lightRatio, least }));
@@ -288,6 +298,30 @@ describe("contrast", () => {
       expect(contrast(star, "#000000")).toBeGreaterThanOrEqual(4.5);
     }
     expect(dark.get("--star")).not.toBe(dark.get("--accent"));
+  });
+
+  // The guides and the snap line are drawn on the paper, which is the book's
+  // colour and not the theme's: they are checked against white and black
+  // paper. No single colour can also reach 3:1 on mid-grey paper (it would
+  // need a luminance both above 0.75 and below 0.04), so that case is left
+  // to the line's shape: solid, dashed or dotted.
+  it("draws the guides and the snap line clearly on white and on black paper, in both themes", () => {
+    for (const theme of [dark, light]) {
+      for (const name of ["--guide-trim", "--guide-safe", "--guide-fold", "--guide-snap"]) {
+        expect(contrast(theme.get(name)!, "#ffffff")).toBeGreaterThanOrEqual(3);
+        expect(contrast(theme.get(name)!, "#000000")).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  it("gives the snap line a hue of its own, not the accent or the selection", () => {
+    for (const theme of [dark, light]) {
+      const snap = theme.get("--guide-snap")!;
+      expect([theme.get("--accent"), theme.get("--select"), theme.get("--focus")]).not.toContain(snap);
+      const [r, g, b] = [1, 3, 5].map((i) => parseInt(snap.slice(i, i + 2), 16)) as [number, number, number];
+      expect(r).toBeGreaterThan(g + 80);
+      expect(b).toBeGreaterThan(g);
+    }
   });
 
   it("has the contrast table", () => {

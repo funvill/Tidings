@@ -1,0 +1,111 @@
+import { useMemo } from "react";
+import type { PhotoRecord } from "../api";
+import type { Rect } from "../book/blurb";
+import { spreadPages, type Book } from "../book/model";
+import type { Measure } from "../book/textLayout";
+import { Icon } from "../icons";
+import { editorText, pagesName } from "../text/editor";
+import { drawSpread, type DrawContext } from "./drawing";
+import { FramePicture, FrameView } from "./FrameView";
+import { Guides } from "./Guides";
+import { BLEED, bleedBox, FOLD, placeAt, px, SPREAD_H, SPREAD_W, TRIM, trimBox } from "./space";
+import { TextLines, TextView } from "./TextView";
+import "./SpreadView.css";
+
+export interface SpreadViewProps {
+  book: Book;
+  index: number;
+  /** CSS pixels per point. */
+  zoom: number;
+  guides: boolean;
+  photos: readonly PhotoRecord[];
+  /** Ids of photos whose file can't be found. */
+  missing: readonly string[];
+  /** Null until the book fonts are loaded; no text is drawn before then. */
+  measure: Measure | null;
+}
+
+/** The part of the spread that is drawn: to the bleed edge with the guides on, to the trim without. */
+function clipBox(hasLeft: boolean, hasRight: boolean, guides: boolean): Rect {
+  const b = guides ? BLEED : 0;
+  const x0 = hasLeft ? -b : FOLD;
+  const x1 = hasRight ? 2 * TRIM + b : FOLD;
+  return { x: x0, y: -b, w: x1 - x0, h: TRIM + 2 * b };
+}
+
+/**
+ * One spread on the stage, from the print list's geometry: each page in its
+ * paper colour with a hairline round it, the inside cover beside the first
+ * and last page, each frame's border, photo and caption, the text boxes, the
+ * guides and a Locked badge. Everything is in points times `zoom`, with the
+ * left page's trim corner at (bleed, bleed) inside the element.
+ *
+ * For the pointer: frames are `[data-frame-id]` and text boxes
+ * `[data-text-id]`, each an element at its rect inside `.td-spread__plane`,
+ * whose origin is the trim corner; `.td-spread` carries `data-spread-id`.
+ */
+export function SpreadView({ book, index, zoom, guides, photos, missing, measure }: SpreadViewProps) {
+  const spread = book.spreads[index];
+  const byId = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
+  const missingSet = useMemo(() => new Set(missing), [missing]);
+  const ctx = useMemo<DrawContext>(() => ({ photos: byId, missing: missingSet, measure }), [byId, missingSet, measure]);
+  const drawing = useMemo(() => drawSpread(book, index, ctx), [book, index, ctx]);
+  if (spread === undefined) return null;
+
+  const { left, right } = spreadPages(book, index);
+  const hasLeft = left !== null;
+  const hasRight = right !== null;
+  const clip = clipBox(hasLeft, hasRight, guides);
+  const origin = { left: px(BLEED, zoom), top: px(BLEED, zoom) };
+  const insideSide = !hasLeft ? "left" : !hasRight ? "right" : null;
+  const lockAt = trimBox(hasLeft ? "left" : "right");
+
+  return (
+    <div
+      className="td-spread"
+      data-spread-id={spread.id}
+      role="group"
+      aria-label={editorText.spread(pagesName(left, right))}
+      style={{ width: px(SPREAD_W, zoom), height: px(SPREAD_H, zoom) }}
+    >
+      <div className="td-spread__origin" style={origin}>
+        {drawing.pages.map((page) => (
+          <div
+            key={page.side}
+            className="td-page"
+            data-side={page.side}
+            style={{ ...placeAt(guides ? bleedBox(page.side) : trimBox(page.side), zoom), background: page.paper }}
+          />
+        ))}
+        {insideSide !== null && (
+          <div className="td-spread__inside" data-side={insideSide} style={placeAt(trimBox(insideSide), zoom)}>
+            <span>{editorText.insideCover}</span>
+          </div>
+        )}
+        <div className="td-spread__clip" style={placeAt(clip, zoom)}>
+          <div className="td-spread__plane" style={{ left: px(-clip.x, zoom), top: px(-clip.y, zoom) }}>
+            {drawing.frames.map((f) => (
+              <FramePicture key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={zoom} />
+            ))}
+            {drawing.frames.map(
+              (f) => f.captions.length > 0 && <TextLines key={`caption-${f.id}`} box={f.rect} lines={f.captions} zoom={zoom} />,
+            )}
+            {drawing.frames.map((f) => (
+              <FrameView key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={zoom} />
+            ))}
+            {drawing.texts.map((t) => (
+              <TextView key={t.id} drawing={t} text={spread.texts.find((x) => x.id === t.id)?.text ?? ""} zoom={zoom} />
+            ))}
+          </div>
+        </div>
+        {guides && <Guides hasLeft={hasLeft} hasRight={hasRight} zoom={zoom} />}
+        {spread.locked && (
+          <span className="td-badge td-spread__locked" style={{ left: px(lockAt.x, zoom), top: px(lockAt.y, zoom) }}>
+            <Icon name="lock" size="sm" />
+            <span>{editorText.locked}</span>
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}

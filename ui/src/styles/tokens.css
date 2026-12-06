@@ -63,6 +63,15 @@
   --crop-line: rgba(255,255,255,0.9);
   --crop-shade: rgba(0,0,0,0.55);
 
+  /* The spread on the stage: the page's edge, the guides, a snapping edge and a drop target */
+  --paper-edge: #62626a;
+  --guide-trim: #7a7a7a;
+  --guide-safe: #7a7a7a;
+  --guide-fold: #7a7a7a;
+  --guide-bleed-shade: rgba(17,17,19,0.6);
+  --guide-snap: #db2f84;
+  --drop-target: rgba(45,45,50,0.6);
+
   /* Typography: each is a `font` shorthand. */
   --font: 'Inter Variable', system-ui, sans-serif;
   --text-xs: 600 11px/16px var(--font);
@@ -119,6 +128,8 @@
   --size-select: 2px;
   /* A library tile's smallest side; gridLayout's TILE_MIN matches it. */
   --size-tile-min: 96px;
+  /* The page strip under the stage. */
+  --size-strip: 84px;
 
   /* Radii */
   --radius-sm: 4px;
@@ -203,6 +214,15 @@
   --star: #ffc83d;
   --crop-line: rgba(255,255,255,0.9);
   --crop-shade: rgba(0,0,0,0.55);
+
+  /* The spread on the stage */
+  --paper-edge: #807e78;
+  --guide-trim: #7a7a7a;
+  --guide-safe: #7a7a7a;
+  --guide-fold: #7a7a7a;
+  --guide-bleed-shade: rgba(233,232,228,0.6);
+  --guide-snap: #db2f84;
+  --drop-target: rgba(230,228,223,0.6);
 }
 
 /* Reduced motion is handled here, once: components never test for it. */

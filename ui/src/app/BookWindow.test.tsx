@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
 import { useBook } from "../book/store";
 import { seriousFindings } from "../test/axe";
-import { BOOK_PATH, fake, makeBook, openInApp, photoPaths } from "../test/book";
+import { BOOK_PATH, fake, makeBook, openInApp, photoPaths, placed } from "../test/book";
 import { App } from "./App";
 import { openBook } from "./session";
 
@@ -22,7 +22,8 @@ describe("the book window", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Japan 2026" })).toBeInTheDocument();
     expect(screen.getByText("Saved")).toBeInTheDocument();
     expect(screen.getByRole("region", { name: "Library" })).toBeInTheDocument();
-    expect(screen.getByRole("main")).toHaveTextContent("Pages come next");
+    expect(screen.getByRole("main")).toHaveTextContent("Page 1 of 20");
+    expect(screen.getByRole("navigation", { name: "Page strip" })).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "Side panel" })).toBeInTheDocument();
     expect(screen.getAllByRole("separator", { name: /Resize/ })).toHaveLength(2);
   });
@@ -140,7 +141,7 @@ describe("the book window", () => {
     act(() => fake.control.emitOpenRequest({ books: [OTHER], photos: photoPaths(2) }));
     expect(await screen.findByRole("heading", { level: 1, name: "Kyoto" })).toBeInTheDocument();
     expect(await screen.findByText("Added 2 photos")).toBeInTheDocument();
-    expect(screen.getAllByRole("option")).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: "Library" })).getAllByRole("option")).toHaveLength(2);
   });
 
   it("opens the book named on the first launch's command line", async () => {
@@ -175,13 +176,44 @@ describe("the book window", () => {
     await openInApp();
     const library = screen.getByRole("region", { name: "Library" });
     const stage = screen.getByRole("main");
+    const strip = screen.getByRole("navigation", { name: "Page strip" });
     const side = screen.getByRole("complementary", { name: "Side panel" });
     await userEvent.keyboard("{F6}");
     expect(library.contains(document.activeElement)).toBe(true);
     await userEvent.keyboard("{F6}");
     expect(stage.contains(document.activeElement)).toBe(true);
     await userEvent.keyboard("{F6}");
+    expect(document.activeElement).toBe(within(strip).getByRole("listbox", { name: "Pages" }));
+    await userEvent.keyboard("{F6}");
     expect(side.contains(document.activeElement)).toBe(true);
+  });
+
+  it("hides and shows the guides with the top bar's toggle and with G", async () => {
+    await makeBook();
+    await openInApp();
+    const toggle = screen.getByRole("button", { name: "Guides" });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    expect(document.querySelector(".td-guides")).not.toBeNull();
+    await userEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(document.querySelector(".td-guides")).toBeNull();
+    await userEvent.keyboard("g");
+    expect(document.querySelector(".td-guides")).not.toBeNull();
+  });
+
+  it("draws the photos placed on the spread on screen, and turns the page with PageDown", async () => {
+    await makeBook({
+      photos: photoPaths(2),
+      arrange: (book, ids) => {
+        book.spreads[1]!.frames = [placed(ids.get("IMG_0002.jpg")!, 100)];
+      },
+    });
+    await openInApp();
+    expect(screen.getByRole("main")).toHaveTextContent("Page 1 of 20");
+    await userEvent.keyboard("{PageDown}");
+    expect(screen.getByRole("main")).toHaveTextContent("Pages 2–3 of 20");
+    expect(screen.getByRole("main").querySelectorAll("[data-frame-id]")).toHaveLength(1);
+    expect(screen.getByRole("main").querySelector("img")).not.toBeNull();
   });
 
   it("has no serious accessibility findings", async () => {

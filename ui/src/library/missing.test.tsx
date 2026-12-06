@@ -39,7 +39,7 @@ describe("the missing photos banner", () => {
     await makeBook({ photos: photoPaths(3) });
     fake.control.deleteFile(gone(2));
     await openInApp();
-    const names = screen.getAllByRole("option").map((t) => t.getAttribute("aria-label"));
+    const names = within(screen.getByRole("region", { name: "Library" })).getAllByRole("option").map((t) => t.getAttribute("aria-label"));
     expect(names).toEqual(["IMG_0001.jpg", "IMG_0002.jpg, missing", "IMG_0003.jpg"]);
     expect(within(tile("IMG_0002.jpg, missing")).getByText("Missing")).toBeInTheDocument();
   });
@@ -83,7 +83,7 @@ describe("Find photos…", () => {
     expect(api.photosFind).toHaveBeenCalledWith("D:\\Backup");
     expect(screen.getByText("1 photo can't be found. It may have moved.")).toBeInTheDocument();
     // Same places, same stars; only the missing one is marked.
-    const names = screen.getAllByRole("option").map((t) => t.getAttribute("aria-label"));
+    const names = within(screen.getByRole("region", { name: "Library" })).getAllByRole("option").map((t) => t.getAttribute("aria-label"));
     expect(names).toEqual(["IMG_0001.jpg, favourite", "IMG_0002.jpg", "IMG_0003.jpg, missing"]);
     expect(useBook.getState().missing).toEqual([useBook.getState().library[2]!.id]);
   });
