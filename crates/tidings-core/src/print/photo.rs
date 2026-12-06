@@ -35,6 +35,10 @@ pub struct PreparedPhoto {
 /// so the photo's embedded CMYK profile cannot be used and is ignored; only
 /// an RGB profile is applied. A profile that is bad or not RGB leaves the
 /// pixels as they are, which is the same as treating them as sRGB.
+///
+/// Known limit: a 4-component JPEG without an Adobe marker stores plain (not
+/// inverted) ink amounts, but the decoder assumes the inverted kind, so such a
+/// photo comes out inverted.
 pub fn prepare_photo(
     path: &Path,
     crop: &CropFrac,
@@ -429,6 +433,26 @@ mod tests {
         );
         let px = middle(&prepare_photo(&black, &WHOLE, 1000.0, 1000.0).unwrap());
         assert!(near(px, [0, 0, 0], 8), "{px:?}");
+    }
+
+    #[test]
+    fn a_ycck_jpeg_is_converted_the_same_way() {
+        // Adobe transform 2: the encoder writes YCbCr-style channels plus K.
+        let dir = tempfile::tempdir().unwrap();
+        let red = write(
+            dir.path(),
+            "ycck.jpg",
+            &jpeg_of(32, 32, ColorType::CmykAsYcck, &[0, 255, 255, 0], None),
+        );
+        let px = middle(&prepare_photo(&red, &WHOLE, 1000.0, 1000.0).unwrap());
+        assert!(near(px, [255, 0, 0], 40), "{px:?}");
+        let paper = write(
+            dir.path(),
+            "ycck-paper.jpg",
+            &jpeg_of(32, 32, ColorType::CmykAsYcck, &[0, 0, 0, 0], None),
+        );
+        let px = middle(&prepare_photo(&paper, &WHOLE, 1000.0, 1000.0).unwrap());
+        assert!(near(px, [255, 255, 255], 12), "{px:?}");
     }
 
     #[test]

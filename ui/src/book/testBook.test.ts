@@ -142,6 +142,12 @@ describe('exportProblemSentence', () => {
     );
   });
 
+  it('says a colour profile cannot be used, and where to get one', () => {
+    expect(sentence('ProfileUnusable', { reason: 'the file is not an ICC profile' })).toBe(
+      "The colour profile can't be used: the file is not an ICC profile. Choose the profile Blurb gives you to download.",
+    );
+  });
+
   it('names a photo by its file name, whichever way its folder is written', () => {
     expect(sentence('PhotoMissing', { path: 'C:\\a\\b\\IMG 1.jpg' })).toBe(
       "Couldn't write the PDF: the photo IMG 1.jpg is not there any more.",

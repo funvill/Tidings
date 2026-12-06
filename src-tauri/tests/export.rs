@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tidings_core::PrintError;
-use tidings_core::fixtures::write_test_photos;
+use tidings_core::fixtures::{stand_in_profile, write_test_photos};
 use tidings_core::print::{
     Align, Color, CropFrac, FontKey, PrintItem, PrintJob, PrintPage, RectPt,
 };
@@ -58,19 +58,10 @@ fn page(photo: &Path) -> PrintPage {
 
 /// A CMYK printer profile, because the pages print black as CMYK ink: the
 /// Windows `RSWOP.icm` when it is there (never copied into the repository),
-/// otherwise a header-only stand-in, which is all the writer reads.
+/// otherwise the core's stand-in.
 fn profile(dir: &Path) -> PathBuf {
     let rswop = Path::new(r"C:\Windows\System32\spool\drivers\color\RSWOP.icm");
-    let bytes = std::fs::read(rswop).unwrap_or_else(|_| {
-        let mut p = vec![0u8; 132];
-        p[0..4].copy_from_slice(&132u32.to_be_bytes());
-        p[8] = 2;
-        p[12..16].copy_from_slice(b"prtr");
-        p[16..20].copy_from_slice(b"CMYK");
-        p[20..24].copy_from_slice(b"Lab ");
-        p[36..40].copy_from_slice(b"acsp");
-        p
-    });
+    let bytes = std::fs::read(rswop).unwrap_or_else(|_| stand_in_profile(2, b"CMYK"));
     let path = dir.join("profile.icc");
     std::fs::write(&path, bytes).unwrap();
     path

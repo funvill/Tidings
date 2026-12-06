@@ -19,6 +19,9 @@ pub enum PrintError {
         family: String,
         page: usize,
     },
+    /// The printer's colour profile cannot be used for this book.
+    #[error("the colour profile cannot be used: {reason}")]
+    ProfileUnusable { reason: String },
     /// The PDF could not be written.
     #[error("cannot write {path}: {reason}")]
     Write { path: String, reason: String },
@@ -90,6 +93,9 @@ impl From<&PrintError> for ExportProblem {
                 "MissingGlyph",
                 json!({ "ch": ch.to_string(), "family": family, "page": page }),
             ),
+            PrintError::ProfileUnusable { reason } => {
+                ("ProfileUnusable", json!({ "reason": reason }))
+            }
             PrintError::Write { path, reason } => {
                 ("Write", json!({ "path": path, "reason": reason }))
             }

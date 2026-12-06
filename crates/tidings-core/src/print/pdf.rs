@@ -75,7 +75,7 @@ pub fn write_pdf(
     let shown = out.display().to_string();
     check_job(job).map_err(|reason| write_error(&shown, reason))?;
     let components =
-        check_profile(&intent.icc, job).map_err(|reason| write_error(&shown, reason))?;
+        check_profile(&intent.icc, job).map_err(|reason| PrintError::ProfileUnusable { reason })?;
     let mut part = PartFile {
         path: part_path(out),
         keep: false,
@@ -144,35 +144,74 @@ fn check_job(job: &PrintJob) -> Result<(), String> {
             ));
         }
     }
+    for (number, page) in (1..).zip(&job.pages) {
+        let bad = page.items.iter().any(|item| match item {
+            PrintItem::Fill { rect, .. } | PrintItem::Photo { rect, .. } => {
+                ![rect.x, rect.y, rect.w, rect.h]
+                    .iter()
+                    .all(|v| v.is_finite())
+            }
+            PrintItem::TextLine {
+                size, x, baseline, ..
+            } => !(size.is_finite() && *size > 0.0 && x.is_finite() && baseline.is_finite()),
+        });
+        if bad {
+            return Err(format!(
+                "page {number} has an item with a position or size that is not a usable number"
+            ));
+        }
+    }
     Ok(())
 }
 
-/// Checks the printer profile's header and returns its number of colour
-/// components (the `N` of the profile stream).
+/// Checks the printer profile and returns its number of colour components
+/// (the `N` of the profile stream).
 ///
-/// The header must carry the `acsp` signature and an ICC version 2 or 4. When
-/// the job prints black as ink (`BlackInk` or `RichBlack`, written as CMYK),
-/// the profile must be a CMYK one.
+/// The profile must be whole: the `acsp` signature, an ICC version 2 or 4, a
+/// size field equal to its length, at least one tag, and every tag inside the
+/// file. When the job prints black as ink (`BlackInk` or `RichBlack`, written
+/// as CMYK), the profile must be a CMYK one.
 ///
-/// PDF/X-3:2002 expects the output intent's profile to be a printer (`prtr`
-/// class) CMYK profile, and ICC version 2. Version 4 and other classes are
-/// still accepted, because Blurb's real profile has not been inspected yet;
-/// only the version range and the colour space are enforced.
+/// PDF/X-3:2002 needs the output intent's profile to be a printer-class
+/// (`prtr`) profile; grey, RGB and CMYK conditions are all allowed, and
+/// Blurb's is CMYK. Version 4 and other classes are still accepted, because
+/// Blurb's real profile has not been inspected yet; the class is not
+/// enforced.
 fn check_profile(icc: &[u8], job: &PrintJob) -> Result<i32, String> {
     if icc.len() < 132 || icc.get(36..40) != Some(b"acsp") {
-        return Err("the printer profile is not an ICC profile".into());
+        return Err("the file is not an ICC profile".into());
+    }
+    let word = |at: usize| {
+        icc.get(at..at + 4)
+            .and_then(|b| <[u8; 4]>::try_from(b).ok())
+            .map(|b| u32::from_be_bytes(b) as usize)
+    };
+    if word(0) != Some(icc.len()) {
+        return Err("the profile is cut off or damaged (its size does not match)".into());
+    }
+    let tags = word(128).unwrap_or(0);
+    if tags == 0 || tags > (icc.len() - 132) / 12 {
+        return Err("the profile has no usable tag table".into());
+    }
+    for i in 0..tags {
+        let at = 132 + 12 * i;
+        let (offset, size) = (word(at + 4).unwrap_or(usize::MAX), word(at + 8));
+        let end = size.and_then(|size| offset.checked_add(size));
+        if end.is_none_or(|end| end > icc.len()) {
+            return Err("the profile is cut off or damaged (a tag runs past its end)".into());
+        }
     }
     let version = icc[8];
     if version != 2 && version != 4 {
         return Err(format!(
-            "the printer profile is ICC version {version}, only versions 2 and 4 are accepted"
+            "the profile is ICC version {version}; versions 2 and 4 are accepted"
         ));
     }
     let components = match &icc[16..20] {
         b"CMYK" => 4,
         b"RGB " => 3,
         b"GRAY" => 1,
-        _ => return Err("the printer profile is not a grey, RGB or CMYK ICC profile".into()),
+        _ => return Err("the profile is not a grey, RGB or CMYK profile".into()),
     };
     let uses_ink_black = job.pages.iter().flat_map(|p| &p.items).any(|item| {
         matches!(
@@ -183,8 +222,7 @@ fn check_profile(icc: &[u8], job: &PrintJob) -> Result<i32, String> {
     });
     if uses_ink_black && components != 4 {
         return Err(
-            "the printer profile is not a CMYK profile, but the book prints black as CMYK ink"
-                .into(),
+            "the profile is not a CMYK profile, but the book prints its black as CMYK ink".into(),
         );
     }
     Ok(components)
@@ -486,8 +524,12 @@ impl Book<'_> {
 
         let page_id = self.sink.alloc();
         let media = Rect::new(0.0, 0.0, pt(page.width), pt(h));
+        // A trim box may stick out by the tolerance `check_job` allows; the
+        // file's must not leave the page (the bleed box).
         let t = &page.trim;
-        let trim = Rect::new(pt(t.x), pt(h - t.y - t.h), pt(t.x + t.w), pt(h - t.y));
+        let (left, right) = (t.x.max(0.0), (t.x + t.w).min(page.width));
+        let (top, bottom) = (t.y.max(0.0), (t.y + t.h).min(h));
+        let trim = Rect::new(pt(left), pt(h - bottom), pt(right), pt(h - top));
         let fonts: Vec<(String, Ref)> = fonts_here
             .iter()
             .map(|&i| (format!("F{i}"), self.used[i].type0))
@@ -560,16 +602,15 @@ impl FontUse<'_> {
                 .and_then(|f| f.glyph_hor_advance(ttf_parser::GlyphId(id)))
                 .map_or(0.0, |a| f64::from(a) * 1000.0 / upem)
         };
-        let meanings = glyph_text(line);
         let mut runs: Vec<Run> = Vec::new();
         // Where the text position is after the last glyph shown.
         let mut cur_x = 0.0;
         let mut pen = 0.0;
-        for (i, g) in line.glyphs.iter().enumerate() {
+        for g in &line.glyphs {
             let new = self.remapper.remap(g.id);
             let w = width_of(g.id);
             self.widths.insert(new, w as f32);
-            if let Some(Some(meaning)) = meanings.get(i) {
+            if let Some(meaning) = &g.text {
                 self.text.entry(new).or_insert_with(|| meaning.clone());
             }
             let gx = start + pen + g.x_offset;
@@ -600,29 +641,6 @@ impl FontUse<'_> {
         }
         runs
     }
-}
-
-/// The text each shaped glyph stands for, in the line's order: the first
-/// glyph of a cluster gets the cluster's text (all of "fi" for a ligature),
-/// the rest get none. The clusters come from the one shaping that placed the
-/// glyphs.
-fn glyph_text(line: &ShapedLine) -> Vec<Option<String>> {
-    let starts: BTreeSet<usize> = line.glyphs.iter().map(|g| g.cluster).collect();
-    let mut seen = BTreeSet::new();
-    line.glyphs
-        .iter()
-        .map(|g| {
-            if !seen.insert(g.cluster) {
-                return None;
-            }
-            let end = starts
-                .range(g.cluster + 1..)
-                .next()
-                .copied()
-                .unwrap_or(line.text.len());
-            line.text.get(g.cluster..end).map(str::to_string)
-        })
-        .collect()
 }
 
 /// Writes one font: Type 0 with Identity-H, a CIDFontType2 descendant, its
@@ -968,19 +986,6 @@ pub(crate) mod tests {
     /// The Windows CMYK profile used as the test printer profile.
     const RSWOP: &str = r"C:\Windows\System32\spool\drivers\color\RSWOP.icm";
 
-    /// The bytes of a profile header only: no tags, but the right class,
-    /// colour space and version. Used when this machine has no `RSWOP.icm`.
-    pub(crate) fn header_only_profile(version: u8, space: &[u8; 4]) -> Vec<u8> {
-        let mut p = vec![0u8; 132];
-        p[0..4].copy_from_slice(&132u32.to_be_bytes());
-        p[8] = version;
-        p[12..16].copy_from_slice(b"prtr");
-        p[16..20].copy_from_slice(space);
-        p[20..24].copy_from_slice(b"Lab ");
-        p[36..40].copy_from_slice(b"acsp");
-        p
-    }
-
     /// A CMYK printer profile: the Windows `RSWOP.icm` when it is there (it
     /// is never copied into the repository), otherwise a header-only stand-in
     /// with a printed note.
@@ -991,9 +996,9 @@ pub(crate) mod tests {
                 condition: "CMYK test condition".into(),
             },
             Err(_) => {
-                eprintln!("note: RSWOP.icm not found, using a header-only CMYK profile");
+                eprintln!("note: RSWOP.icm not found, using the stand-in CMYK profile");
                 OutputIntent {
-                    icc: header_only_profile(2, b"CMYK"),
+                    icc: crate::fixtures::stand_in_profile(2, b"CMYK"),
                     condition: "CMYK test condition".into(),
                 }
             }
@@ -1632,18 +1637,31 @@ pub(crate) mod tests {
             condition: "x".into(),
         };
         let r = write_pdf(&job, &fonts(), &bad, &out, &mut |_, _| Flow::Continue);
-        assert!(matches!(r, Err(PrintError::Write { .. })));
+        assert!(matches!(r, Err(PrintError::ProfileUnusable { .. })));
         assert!(!out.exists() && !part_of(&out).exists());
     }
 
-    fn refused_with_nothing_written(job: &PrintJob, intent: &OutputIntent) -> String {
+    fn refusal_of(job: &PrintJob, intent: &OutputIntent) -> PrintError {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("book.pdf");
         let r = write_pdf(job, &fonts(), intent, &out, &mut |_, _| Flow::Continue);
         assert!(!out.exists() && !part_of(&out).exists());
-        match r {
-            Err(PrintError::Write { reason, .. }) => reason,
-            other => panic!("expected a Write refusal, got {other:?}"),
+        r.expect_err("the job should have been refused")
+    }
+
+    /// The refusal's sentence, with nothing written.
+    fn refused_with_nothing_written(job: &PrintJob, intent: &OutputIntent) -> String {
+        refusal_of(job, intent).to_string()
+    }
+
+    fn profile_refused(job: &PrintJob, icc: Vec<u8>) -> String {
+        let bad = OutputIntent {
+            icc,
+            condition: "x".into(),
+        };
+        match refusal_of(job, &bad) {
+            PrintError::ProfileUnusable { reason } => reason,
+            other => panic!("expected ProfileUnusable, got {other:?}"),
         }
     }
 
@@ -1662,7 +1680,7 @@ pub(crate) mod tests {
         let reason = refused_with_nothing_written(&job, &srgb);
         assert!(reason.contains("CMYK"), "{reason}");
         let grey = OutputIntent {
-            icc: header_only_profile(2, b"GRAY"),
+            icc: crate::fixtures::stand_in_profile(2, b"GRAY"),
             condition: "grey".into(),
         };
         refused_with_nothing_written(&job, &grey);
@@ -1680,12 +1698,38 @@ pub(crate) mod tests {
                 PrintItem::Photo { .. } => true,
             });
         }
+        job.pages[0].items.push(PrintItem::TextLine {
+            text: "Colour text".into(),
+            font: FontKey {
+                family: "Inter".into(),
+                bold: false,
+            },
+            size: 20.0,
+            color: Color::Srgb {
+                r: 20,
+                g: 40,
+                b: 60,
+            },
+            x: 100.0,
+            baseline: 650.0,
+            align: Align::Left,
+        });
         let srgb = OutputIntent {
             icc: srgb_profile(),
             condition: "sRGB".into(),
         };
         let out = dir.path().join("book.pdf");
         write_pdf(&job, &fonts(), &srgb, &out, &mut |_, _| Flow::Continue).unwrap();
+        let doc = Document::load(&out).unwrap();
+        let catalog = dict(&doc, doc.trailer.get(b"Root").unwrap());
+        let intents = deref(&doc, catalog.get(b"OutputIntents").unwrap())
+            .as_array()
+            .unwrap();
+        let oi = dict(&doc, &intents[0]);
+        let profile = deref(&doc, oi.get(b"DestOutputProfile").unwrap())
+            .as_stream()
+            .unwrap();
+        assert_eq!(profile.dict.get(b"N").unwrap().as_i64().unwrap(), 3);
     }
 
     #[test]
@@ -1693,16 +1737,12 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().unwrap();
         let job = job_in(dir.path());
         for version in [0u8, 1, 3, 5] {
-            let bad = OutputIntent {
-                icc: header_only_profile(version, b"CMYK"),
-                condition: "x".into(),
-            };
-            let reason = refused_with_nothing_written(&job, &bad);
+            let reason = profile_refused(&job, crate::fixtures::stand_in_profile(version, b"CMYK"));
             assert!(reason.contains("version"), "{version}: {reason}");
         }
         // Version 4 is not refused: Blurb's real profile has not been seen.
         let v4 = OutputIntent {
-            icc: header_only_profile(4, b"CMYK"),
+            icc: crate::fixtures::stand_in_profile(4, b"CMYK"),
             condition: "v4".into(),
         };
         let out = dir.path().join("v4.pdf");
@@ -1771,6 +1811,149 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_cut_off_profile_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = job_in(dir.path());
+        let whole = crate::fixtures::stand_in_profile(2, b"CMYK");
+        for cut in [1, 4, whole.len() - 132 + 1] {
+            let reason = profile_refused(&job, whole[..whole.len() - cut].to_vec());
+            assert!(!reason.is_empty());
+        }
+        // The size field is wrong, with every byte present.
+        let mut wrong = whole.clone();
+        wrong[0..4].copy_from_slice(&(whole.len() as u32 + 8).to_be_bytes());
+        profile_refused(&job, wrong);
+        // No tags at all.
+        let mut empty = whole.clone();
+        empty.truncate(132);
+        empty[0..4].copy_from_slice(&132u32.to_be_bytes());
+        empty[128..132].copy_from_slice(&0u32.to_be_bytes());
+        profile_refused(&job, empty);
+        // A tag that runs past the end.
+        let mut long = whole.clone();
+        long[140..144].copy_from_slice(&1000u32.to_be_bytes());
+        profile_refused(&job, long);
+        assert!(refused_ok(&job, whole));
+    }
+
+    fn refused_ok(job: &PrintJob, icc: Vec<u8>) -> bool {
+        let dir = tempfile::tempdir().unwrap();
+        let intent = OutputIntent {
+            icc,
+            condition: "ok".into(),
+        };
+        write_pdf(
+            job,
+            &fonts(),
+            &intent,
+            &dir.path().join("b.pdf"),
+            &mut |_, _| Flow::Continue,
+        )
+        .is_ok()
+    }
+
+    #[test]
+    fn a_truncated_windows_profile_is_refused() {
+        let Ok(icc) = std::fs::read(RSWOP) else {
+            eprintln!("note: RSWOP.icm not found, this test is skipped");
+            return;
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let job = job_in(dir.path());
+        profile_refused(&job, icc[..icc.len() - 10].to_vec());
+        profile_refused(&job, icc[..icc.len() / 2].to_vec());
+    }
+
+    #[test]
+    fn a_profile_refusal_is_its_own_problem_kind() {
+        let dir = tempfile::tempdir().unwrap();
+        let job = job_in(dir.path());
+        let r = refusal_of(
+            &job,
+            &OutputIntent {
+                icc: b"nope".to_vec(),
+                condition: "x".into(),
+            },
+        );
+        let problem: crate::error::ExportProblem = r.into();
+        assert_eq!(problem.kind, "ProfileUnusable");
+    }
+
+    #[test]
+    fn geometry_that_is_not_a_number_is_refused_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = job_in(dir.path());
+        let mut cases: Vec<PrintJob> = Vec::new();
+        let mut with = |f: &dyn Fn(&mut Vec<PrintItem>)| {
+            let mut j = base.clone();
+            f(&mut j.pages[0].items);
+            cases.push(j);
+        };
+        with(&|items| {
+            if let PrintItem::Fill { rect, .. } = &mut items[0] {
+                rect.w = f64::NAN;
+            }
+        });
+        with(&|items| {
+            if let PrintItem::Fill { rect, .. } = &mut items[1] {
+                rect.y = f64::INFINITY;
+            }
+        });
+        with(&|items| {
+            if let PrintItem::Photo { rect, .. } = &mut items[2] {
+                rect.h = f64::NAN;
+            }
+        });
+        with(&|items| {
+            if let PrintItem::TextLine { x, .. } = &mut items[3] {
+                *x = f64::NAN;
+            }
+        });
+        with(&|items| {
+            if let PrintItem::TextLine { baseline, .. } = &mut items[3] {
+                *baseline = f64::NEG_INFINITY;
+            }
+        });
+        for size in [0.0, -3.0, f64::NAN] {
+            with(&|items| {
+                if let PrintItem::TextLine { size: s, .. } = &mut items[3] {
+                    *s = size;
+                }
+            });
+        }
+        for job in &cases {
+            let reason = refused_with_nothing_written(job, &intent());
+            assert!(reason.contains("page 1"), "{reason}");
+        }
+    }
+
+    #[test]
+    fn the_trim_box_never_leaves_the_bleed_box() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = job_in(dir.path());
+        job.pages[0].trim.x = -0.009;
+        job.pages[0].trim.y = -0.009;
+        job.pages[0].trim.w = 846.0 + 0.018;
+        job.pages[0].trim.h = 864.0 + 0.018;
+        let out = dir.path().join("book.pdf");
+        write_pdf(&job, &fonts(), &intent(), &out, &mut |_, _| Flow::Continue).unwrap();
+        let doc = Document::load(&out).unwrap();
+        let id = page_ids(&doc)[0];
+        let (trim, bleed) = (
+            page_box(&doc, id, b"TrimBox"),
+            page_box(&doc, id, b"BleedBox"),
+        );
+        assert!(
+            trim[0] >= bleed[0] && trim[1] >= bleed[1],
+            "{trim:?} {bleed:?}"
+        );
+        assert!(
+            trim[2] <= bleed[2] && trim[3] <= bleed[3],
+            "{trim:?} {bleed:?}"
+        );
+    }
+
+    #[test]
     fn the_srgb_profile_is_version_2_and_reads_as_srgb() {
         use moxcms::{ColorProfile, Layout, TransformOptions};
         let bytes = srgb_profile();
@@ -1799,27 +1982,6 @@ pub(crate) mod tests {
         for (a, b) in src.iter().zip(&dst) {
             assert!(a.abs_diff(*b) <= 2, "{src:?} became {dst:?}");
         }
-    }
-
-    #[test]
-    fn a_ligature_glyph_maps_back_to_all_its_letters() {
-        let glyph = |id: u16, cluster: usize| crate::print::text::ShapedGlyph {
-            id,
-            cluster,
-            advance: 1.0,
-            x_offset: 0.0,
-            y_offset: 0.0,
-        };
-        let line = ShapedLine {
-            glyphs: vec![glyph(10, 0), glyph(11, 2), glyph(12, 2)],
-            width: 3.0,
-            text: "fix".into(),
-        };
-        // glyph 10 is an "fi" ligature, 11 is "x", 12 is a mark in x's cluster.
-        assert_eq!(
-            glyph_text(&line),
-            vec![Some("fi".to_string()), Some("x".to_string()), None]
-        );
     }
 
     #[test]

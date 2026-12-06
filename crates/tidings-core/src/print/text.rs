@@ -25,6 +25,10 @@ pub struct ShapedGlyph {
     /// The byte offset in `ShapedLine::text` of the first character this
     /// glyph stands for (a ligature stands for several characters).
     pub cluster: usize,
+    /// The text for the PDF's `ToUnicode` map. A glyph some character of its
+    /// cluster maps to gets that character; a glyph none maps to (a ligature)
+    /// gets the cluster's whole text; any further such glyph gets none.
+    pub text: Option<String>,
     pub advance: f64,
     pub x_offset: f64,
     pub y_offset: f64,
@@ -93,9 +97,9 @@ impl FontSet {
             .ok_or_else(|| missing(font))
     }
 
-    /// Shape one line with kerning and ligatures on. Control characters
-    /// (tab, line breaks and the other C0 and C1 codes) are taken out first,
-    /// a tab becoming one space, because a font draws them as an empty box.
+    /// Shape one line with kerning and ligatures on. Control and invisible
+    /// characters are taken out first (a tab or a line break becoming one
+    /// space), because a font draws them as an empty box or not at all.
     /// A character the font has no glyph for is `MissingGlyph` (page 0; the
     /// writer fills in the page), whether the font's character map lacks it
     /// or the shaper still ends on glyph 0.
@@ -121,6 +125,7 @@ impl FontSet {
         buffer.push_str(&text);
         let shaped = rustybuzz::shape(&face, &[], buffer);
         let mut glyphs = Vec::with_capacity(shaped.len());
+        let mut keys = Vec::with_capacity(shaped.len());
         for (info, pos) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
             let cluster = info.cluster as usize;
             let id = u16::try_from(info.glyph_id).map_err(|_| PrintError::Write {
@@ -134,13 +139,19 @@ impl FontSet {
                     .unwrap_or(char::REPLACEMENT_CHARACTER);
                 return Err(missing_glyph(ch));
             }
+            keys.push((id, cluster));
             glyphs.push(ShapedGlyph {
                 id,
                 cluster,
+                text: None,
                 advance: f64::from(pos.x_advance) * scale,
                 x_offset: f64::from(pos.x_offset) * scale,
                 y_offset: f64::from(pos.y_offset) * scale,
             });
+        }
+        let cmap = |c: char| face.glyph_index(c).map(|g| g.0);
+        for (g, t) in glyphs.iter_mut().zip(glyph_texts(&text, &keys, &cmap)) {
+            g.text = t;
         }
         let width = glyphs.iter().map(|g| g.advance).sum();
         Ok(ShapedLine {
@@ -151,15 +162,65 @@ impl FontSet {
     }
 }
 
-/// The text without control characters; a tab becomes one space.
-fn strip_controls(text: &str) -> String {
-    text.chars()
-        .filter_map(|c| match c {
-            '\t' => Some(' '),
-            c if c.is_control() => None,
-            c => Some(c),
+/// The text each glyph stands for, for `ToUnicode`. `glyphs` is each glyph's
+/// id and cluster, in order; `glyph_of` is the font's character map.
+fn glyph_texts(
+    text: &str,
+    glyphs: &[(u16, usize)],
+    glyph_of: &dyn Fn(char) -> Option<u16>,
+) -> Vec<Option<String>> {
+    let starts: std::collections::BTreeSet<usize> = glyphs.iter().map(|g| g.1).collect();
+    let mut whole_given = std::collections::BTreeSet::new();
+    glyphs
+        .iter()
+        .map(|&(id, cluster)| {
+            let end = starts
+                .range(cluster + 1..)
+                .next()
+                .copied()
+                .unwrap_or(text.len());
+            let span = text.get(cluster..end)?;
+            let in_cluster = glyphs.iter().filter(|g| g.1 == cluster).count();
+            if in_cluster == 1 {
+                return Some(span.to_string());
+            }
+            if let Some(c) = span.chars().find(|&c| glyph_of(c) == Some(id)) {
+                return Some(c.to_string());
+            }
+            // Nothing maps to this glyph (a ligature): it takes the cluster.
+            whole_given.insert(cluster).then(|| span.to_string())
         })
         .collect()
+}
+
+/// A character that is drawn as nothing, or that the font would draw as an
+/// empty box, and so is taken out: the default-ignorable code points.
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+        | '\u{2060}'..='\u{2064}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}')
+}
+
+/// The text ready to shape: a tab, a line break (`\r\n` as one) and the line
+/// and paragraph separators become one space; the other control and invisible
+/// characters are taken out.
+fn strip_controls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                out.push(' ');
+            }
+            '\t' | '\n' | '\u{2028}' | '\u{2029}' => out.push(' '),
+            c if c.is_control() || is_invisible(c) => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 /// Where the line starts, given the anchor the window sent.
@@ -272,9 +333,46 @@ mod tests {
         let f = fonts();
         let shape = |t: &str| f.shape_line(&inter(false), t, 24.0).unwrap();
         assert_eq!(shape("a\tb"), shape("a b"));
-        assert_eq!(shape("a\r\nb\u{0}\u{7f}\u{85}"), shape("ab"));
+        assert_eq!(shape("ab\u{0}\u{7f}\u{85}"), shape("ab"));
         assert!(shape("a\tb").glyphs.iter().all(|g| g.id != 0));
-        assert!(shape("\n").glyphs.is_empty());
+        assert!(shape("\u{0}").glyphs.is_empty());
+    }
+
+    #[test]
+    fn line_breaks_become_one_space() {
+        let f = fonts();
+        let shape = |t: &str| f.shape_line(&inter(false), t, 24.0).unwrap();
+        for brk in ["\n", "\r\n", "\r", "\u{2028}", "\u{2029}"] {
+            assert_eq!(shape(&format!("a{brk}b")), shape("a b"), "{brk:?}");
+        }
+    }
+
+    #[test]
+    fn invisible_characters_are_dropped_not_refused() {
+        let f = fonts();
+        let shape = |t: &str| f.shape_line(&inter(false), t, 24.0).unwrap();
+        assert_eq!(shape("co\u{ad}op"), shape("coop"));
+        for ch in [
+            '\u{34f}', '\u{200b}', '\u{200c}', '\u{200d}', '\u{200e}', '\u{200f}', '\u{202a}',
+            '\u{202e}', '\u{2060}', '\u{2064}', '\u{fe00}', '\u{fe0e}', '\u{fe0f}', '\u{feff}',
+        ] {
+            assert_eq!(shape(&format!("a{ch}b")), shape("ab"), "{:x}", ch as u32);
+        }
+    }
+
+    #[test]
+    fn a_base_letter_and_its_mark_each_keep_their_own_character() {
+        let l = fonts().shape_line(&inter(false), "x\u{301}", 24.0).unwrap();
+        let texts: Vec<Option<&str>> = l.glyphs.iter().map(|g| g.text.as_deref()).collect();
+        assert_eq!(texts, [Some("x"), Some("\u{301}")], "{l:?}");
+    }
+
+    #[test]
+    fn a_glyph_no_character_maps_to_gets_the_whole_cluster() {
+        // The glyph of "é" is reached from U+00E9, not from "e" or U+0301.
+        let l = fonts().shape_line(&inter(false), "e\u{301}", 24.0).unwrap();
+        let all: String = l.glyphs.iter().filter_map(|g| g.text.as_deref()).collect();
+        assert_eq!(all, "e\u{301}");
     }
 
     #[test]
@@ -301,6 +399,29 @@ mod tests {
         assert_eq!(last.cluster, "e\u{301}".len());
         assert!(before.iter().all(|g| g.cluster == 0));
         assert!(l.width > 0.0);
+    }
+
+    #[test]
+    fn a_ligature_takes_the_whole_cluster_and_a_mark_its_own_character() {
+        // Glyph 10 stands for "fi" (no character maps to it); glyph 11 is "x"
+        // and 12 the mark after it, both in x's cluster.
+        let cmap = |c: char| match c {
+            'x' => Some(11),
+            '\u{301}' => Some(12),
+            _ => None,
+        };
+        let texts = glyph_texts("fix\u{301}", &[(10, 0), (11, 2), (12, 2)], &cmap);
+        assert_eq!(
+            texts,
+            [
+                Some("fi".to_string()),
+                Some("x".into()),
+                Some("\u{301}".into())
+            ]
+        );
+        // Two glyphs in one cluster and neither mapped: only the first gets it.
+        let texts = glyph_texts("fi", &[(10, 0), (13, 0)], &|_| None);
+        assert_eq!(texts, [Some("fi".to_string()), None]);
     }
 
     #[test]

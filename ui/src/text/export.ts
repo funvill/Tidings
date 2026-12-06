@@ -55,6 +55,8 @@ export function exportProblemSentence(problem: ExportProblem): string {
       return `Couldn't write the PDF: the photo ${nameOf(f.path)} can't be read (${String(f.reason ?? "")}).`;
     case "MissingGlyph":
       return `Couldn't write the PDF: the font ${String(f.family ?? "")} has no character “${String(f.ch ?? "")}”, used on page ${String(f.page ?? "")}.`;
+    case "ProfileUnusable":
+      return `The colour profile can't be used: ${String(f.reason ?? "")}. Choose the profile Blurb gives you to download.`;
     case "FontMissing":
       return `Couldn't write the PDF: the font ${String(f.family ?? "")} is not installed with Tidings.`;
     case "Write": {
