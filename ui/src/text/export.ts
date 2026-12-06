@@ -56,7 +56,7 @@ export const exportDialogText = {
     "Blurb's colour profile is needed once. Download Blurb_ICC_Profile.icc from Blurb's website, then choose it here.",
   chooseProfile: "Choose profile…",
   profileDialogTitle: "Choose Blurb's colour profile",
-  openDownload: "Open Blurb's download page",
+  openDownload: "Download Blurb's profile",
   pdfIntro: "Writes the book as one PDF in sRGB, to read on screen or print at home.",
   bleed: "Add bleed",
   bleedHint: "9 pt more on every side, for a printer that trims.",
@@ -138,6 +138,8 @@ export function exportProblemSentence(problem: ExportProblem): string {
       return `The PDF was written but didn't pass Tidings' own check: ${String(f.reason ?? "")}.`;
     case "Cancelled":
       return "";
+    case "ExportRunning":
+      return "Another export is still running. Wait for it to finish, then try again.";
     default:
       return "Couldn't write the PDF.";
   }

@@ -135,3 +135,64 @@ pub fn resolve_photos(
     }
     Ok(temp)
 }
+
+/// How old a leftover export folder must be before the sweep removes it.
+const STALE_EXPORT: std::time::Duration = std::time::Duration::from_secs(86_400);
+
+/// Removes the folders `<data_dir>/temp/export-*` that an export left behind
+/// (the program was killed mid-export) and that were last changed more than
+/// a day before `now`. Nothing else is touched: not files, not other folders,
+/// nothing outside `temp`.
+pub fn sweep_export_temp(data_dir: &Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(data_dir.join("temp")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let named = entry.file_name().to_string_lossy().starts_with("export-");
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|m| now.duration_since(m).ok())
+            .is_some_and(|age| age > STALE_EXPORT);
+        if named && meta.is_dir() && old {
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    #[test]
+    fn the_sweep_removes_only_export_folders_older_than_a_day() {
+        let d = tempfile::tempdir().unwrap();
+        let temp = d.path().join("temp");
+        let old = temp.join("export-1234");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("pasted-0.png"), b"png").unwrap();
+        let other = temp.join("other-folder");
+        std::fs::create_dir_all(&other).unwrap();
+        let file = temp.join("export-file.txt");
+        std::fs::write(&file, b"x").unwrap();
+        let outside = d.path().join("export-outside");
+        std::fs::create_dir_all(&outside).unwrap();
+
+        // An hour on, nothing is old enough.
+        sweep_export_temp(d.path(), SystemTime::now() + Duration::from_secs(3600));
+        assert!(old.is_dir());
+        // Two days on, only the export folder in temp goes.
+        sweep_export_temp(
+            d.path(),
+            SystemTime::now() + Duration::from_secs(2 * 86_400),
+        );
+        assert!(!old.exists());
+        assert!(other.is_dir() && file.is_file() && outside.is_dir());
+        // No temp folder at all is fine.
+        sweep_export_temp(&d.path().join("nothing"), SystemTime::now());
+    }
+}

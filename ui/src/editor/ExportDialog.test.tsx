@@ -10,30 +10,48 @@ import type { Measure } from "../book/textLayout";
 import { fake, photoRecord, placed } from "../test/book";
 import { seriousFindings } from "../test/axe";
 import { BLURB_PROFILE_DOWNLOAD, BLURB_UPLOADER } from "../text/export";
+import { stopExport } from "../app/exportRun";
 import { ExportDialog } from "./ExportDialog";
 
 const PATH = "C:\\Books\\Japan 2026.tidings";
 const PROFILE = "C:\\profiles\\Blurb_ICC_Profile.icc";
 const measure: Measure = (text, style) => text.length * style.size * 0.5;
 
-/** A 20-page book with one photo on page 1 (and a caption), open in the store. */
-function openBook({ missing = [] as string[] } = {}): Book {
-  const photo = photoRecord("C:\\Photos\\IMG_0001.jpg", { id: "p1", width: 3000, height: 2000 });
+/**
+ * A 20-page book with one photo on page 1 (and a caption), open in the store.
+ * `placedToo` are further photos placed on page 2, `unplaced` ones only in
+ * the library.
+ */
+function openBook({ missing = [] as string[], placedToo = [] as string[], unplaced = [] as string[] } = {}): Book {
+  const record = (id: string) => photoRecord(`C:\\Photos\\${id}.jpg`, { id, width: 3000, height: 2000 });
   const book = newBook("Japan 2026", "premium-matte");
   book.spreads[0]!.frames.push({ ...placed("p1", 900), caption: "Kyoto" });
-  useBook.getState().open(PATH, book, [photo], missing);
+  placedToo.forEach((id, n) => book.spreads[1]!.frames.push(placed(id, 100 + 220 * n)));
+  const photos = ["p1", ...placedToo, ...unplaced].map(record);
+  useBook.getState().open(PATH, book, photos, missing);
+  // The fresh look on opening finds the same photos missing.
+  vi.mocked(fake.photosCheckMissing).mockResolvedValue(missing);
   return book;
 }
 
 function show(props: { measure?: Measure | null } = {}) {
   const onClose = vi.fn();
-  render(
+  const view = render(
     <>
       <ExportDialog open onClose={onClose} measure={props.measure === undefined ? measure : props.measure} />
       <Toasts />
     </>,
   );
-  return { onClose };
+  return { onClose, unmount: view.unmount };
+}
+
+/** Makes the next check for a file of the same name wait; returns its answer. */
+function holdTheCheck(): (there: boolean) => void {
+  let answer: (there: boolean) => void = () => {};
+  vi.mocked(fake.filesExist).mockImplementationOnce(
+    (paths) => new Promise((resolve) => (answer = (there) => resolve(paths.map(() => there)))),
+  );
+  return (there) => answer(there);
 }
 
 const exportButton = (name = "Export PDFs") => screen.getByRole("button", { name });
@@ -61,7 +79,7 @@ describe("ExportDialog, Blurb", () => {
     expect(exportButton()).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(exportButton());
     expect(fake.exportPdf).not.toHaveBeenCalled();
-    await userEvent.click(screen.getByRole("button", { name: "Open Blurb's download page" }));
+    await userEvent.click(screen.getByRole("button", { name: "Download Blurb's profile" }));
     expect(fake.openUrl).toHaveBeenCalledWith(BLURB_PROFILE_DOWNLOAD);
   });
 
@@ -125,6 +143,11 @@ describe("ExportDialog, Blurb", () => {
     expect(within(box).getByRole("button", { name: "Show in folder" })).toBeInTheDocument();
     await userEvent.click(within(box).getByRole("button", { name: "Open Blurb's uploader" }));
     expect(fake.openUrl).toHaveBeenCalledWith(BLURB_UPLOADER);
+    // The other action is still there, and the toast stays until dismissed.
+    expect(screen.getByText("Wrote 1 file to C:\\Books")).toBeInTheDocument();
+    await userEvent.click(within(box).getByRole("button", { name: "Show in folder" }));
+    expect(fake.showInFolder).toHaveBeenCalledWith("C:\\Books\\Japan 2026 pages.pdf");
+    await userEvent.click(within(box).getByRole("button", { name: "Dismiss" }));
     expect(screen.queryByText("Wrote 1 file to C:\\Books")).toBeNull();
   });
 
@@ -200,6 +223,50 @@ describe("ExportDialog, Blurb", () => {
     expect(fake.exportPdf).toHaveBeenCalledOnce();
   });
 
+  it("starts one export for a double click on Replace it", async () => {
+    openBook();
+    await remember();
+    fake.control.putFile("C:\\Books\\Japan 2026 pages.pdf");
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    await userEvent.dblClick(await screen.findByRole("button", { name: "Replace it" }));
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalled());
+    await act(async () => {});
+    expect(fake.exportPdf).toHaveBeenCalledOnce();
+    expect(fake.exportBegin).toHaveBeenCalledOnce();
+  });
+
+  it("does not close while it checks for a file of the same name", async () => {
+    openBook();
+    await remember();
+    const { onClose } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    const answer = holdTheCheck();
+    await userEvent.click(exportButton());
+    act(() => screen.getByRole("radio", { name: "Blurb" }).focus());
+    await userEvent.keyboard("{Escape}");
+    expect(onClose).not.toHaveBeenCalled();
+    const [, footerClose] = screen.getAllByRole("button", { name: "Close" });
+    expect(footerClose).toHaveAttribute("aria-disabled", "true");
+    await act(async () => answer(false));
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledOnce());
+  });
+
+  it("starts no export when the dialog has gone before the check answers", async () => {
+    openBook();
+    await remember();
+    const { unmount } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    const answer = holdTheCheck();
+    await userEvent.click(exportButton());
+    unmount();
+    await act(async () => answer(false));
+    await act(async () => {});
+    expect(fake.exportBegin).not.toHaveBeenCalled();
+    expect(fake.exportPdf).not.toHaveBeenCalled();
+  });
+
   it("says so when the folder cannot be shown", async () => {
     openBook();
     await remember();
@@ -242,6 +309,27 @@ describe("ExportDialog, Blurb", () => {
     await act(async () => finish({ kind: "Cancelled", detail: "{}" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(screen.getByText("Export cancelled")).toBeInTheDocument();
+  });
+});
+
+describe("ExportDialog, closing the window", () => {
+  it("lets a window close cancel the export and wait until it has stopped", async () => {
+    openBook();
+    await remember();
+    let finish: (e: unknown) => void = () => {};
+    vi.mocked(fake.exportPdf).mockImplementationOnce(() => new Promise((_, reject) => (finish = reject)));
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalled());
+    let stopped = false;
+    const stopping = stopExport().then(() => (stopped = true));
+    expect(fake.exportCancel).toHaveBeenCalled();
+    await act(async () => {});
+    expect(stopped).toBe(false);
+    await act(async () => finish({ kind: "Cancelled", detail: "{}" }));
+    await stopping;
+    expect(stopped).toBe(true);
   });
 });
 
@@ -300,6 +388,22 @@ describe("ExportDialog, blocks", () => {
     expect(exportButton()).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(screen.getByRole("radio", { name: "PDF" }));
     expect(exportButton("Export PDF")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("a missing photo that is not placed does not block the export", async () => {
+    openBook({ unplaced: ["p9"], missing: ["p9"] });
+    await remember();
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByText(/Find the missing photos first/)).toBeNull();
+  });
+
+  it("counts only the missing photos that are placed", async () => {
+    openBook({ placedToo: ["p2", "p3"], unplaced: ["p9"], missing: ["p1", "p2", "p3", "p9"] });
+    await remember();
+    show();
+    expect(await screen.findByText("Find the missing photos first (3 are missing)")).toBeInTheDocument();
+    expect(exportButton()).toHaveAttribute("aria-disabled", "true");
   });
 
   it("re-checks the missing photos when it opens", async () => {

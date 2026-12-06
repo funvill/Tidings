@@ -82,6 +82,30 @@ describe("Toasts", () => {
     expect(screen.queryByText("Wrote 1 file.")).toBeNull();
   });
 
+  it("keeps a toast that stays until dismissed, its actions leaving it and each other there", async () => {
+    const show = vi.fn();
+    const upload = vi.fn();
+    render(<Toasts />);
+    act(() =>
+      showToast({
+        kind: "success",
+        message: "Wrote 1 file.",
+        action: { label: "Show in folder", onAction: show },
+        more: [{ label: "Open the uploader", onAction: upload }],
+        stays: true,
+      }),
+    );
+    act(() => vi.advanceTimersByTime(60_000));
+    await user().click(screen.getByRole("button", { name: "Open the uploader" }));
+    await user().click(screen.getByRole("button", { name: "Show in folder" }));
+    expect(upload).toHaveBeenCalledOnce();
+    expect(show).toHaveBeenCalledOnce();
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(screen.getByText("Wrote 1 file.")).toBeInTheDocument();
+    await user().click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText("Wrote 1 file.")).toBeNull();
+  });
+
   it("keeps a toast with an action for 8 seconds, and runs the action", async () => {
     const undo = vi.fn();
     render(<Toasts />);

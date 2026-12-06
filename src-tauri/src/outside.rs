@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The only pages `open_url` opens: Blurb's own site, over HTTPS.
 const BLURB: &str = "https://www.blurb.com/";
@@ -47,6 +48,31 @@ impl Written {
     }
 }
 
+/// Lets one export run at a time: a second `export_pdf` while one runs is
+/// refused rather than writing beside it.
+#[derive(Default)]
+pub struct ExportSlot(AtomicBool);
+
+/// Holds the slot until dropped, however the export ends.
+#[must_use = "the slot is free again when this is dropped"]
+pub struct SlotGuard<'a>(&'a AtomicBool);
+
+impl ExportSlot {
+    /// The slot, or None while another export holds it.
+    pub fn take(&self) -> Option<SlotGuard<'_>> {
+        self.0
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| SlotGuard(&self.0))
+    }
+}
+
+impl Drop for SlotGuard<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,9 +111,26 @@ mod tests {
             "file:///C:/Windows/notepad.exe",
             "javascript:alert(1)",
             "C:\\Windows\\notepad.exe",
+            // Look-alike and international hosts.
+            "https://www.blürb.com/",
+            "https://www.xn--blrb-0ra.com/",
+            "https://www.bl\u{0430}rb.com/",
+            "https://www.blurb.com\u{3002}evil.example/",
+            "https://www\u{FF0E}blurb.com/",
+            "https://www.blurb\u{2024}com/",
+            "https://WWW.BLURB.COM/",
         ] {
             assert_eq!(blurb_url(bad), None, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn one_export_runs_at_a_time() {
+        let slot = ExportSlot::default();
+        let first = slot.take().expect("free at first");
+        assert!(slot.take().is_none(), "taken while the first runs");
+        drop(first);
+        assert!(slot.take().is_some(), "free again once it ends");
     }
 
     #[test]

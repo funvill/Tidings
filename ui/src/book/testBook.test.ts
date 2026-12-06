@@ -176,6 +176,16 @@ describe('exportProblemSentence', () => {
     expect(sentence('Write', { path: '', reason: 'boom' })).toBe("Couldn't write the PDF: boom.");
   });
 
+  it('says another export is still running, and a locked file is open elsewhere', () => {
+    expect(sentence('ExportRunning', {})).toBe('Another export is still running. Wait for it to finish, then try again.');
+    expect(
+      sentence('Write', {
+        path: 'C:\\out\\Japan pages.pdf',
+        reason: 'it is open in another program. Close it and export again',
+      }),
+    ).toBe("Couldn't write Japan pages.pdf: it is open in another program. Close it and export again.");
+  });
+
   it('still says something for a problem it does not know', () => {
     expect(exportProblemSentence({ kind: 'Strange', detail: 'not json' })).toMatch(/^Couldn't write the PDF/);
   });

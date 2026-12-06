@@ -23,6 +23,7 @@ import { forgetFailedThumbnails } from "../library/thumbnails";
 import { resetLibraryView } from "../library/view";
 import { bookText, problemReason } from "../text/book";
 import { useCloseProblem } from "./closing";
+import { stopExport } from "./exportRun";
 import { overlayOpen } from "./overlay";
 import { setShellBook, shellBook } from "./shellBook";
 
@@ -252,10 +253,12 @@ export async function handleDrop(paths: string[], at?: { x: number; y: number })
 }
 
 /**
- * The shell asks before the window closes: save what is waiting, then
- * close; if that save fails, stay open and ask whether to close anyway.
+ * The shell asks before the window closes: stop an export under way and
+ * wait for it to clear up, save what is waiting, then close; if that save
+ * fails, stay open and ask whether to close anyway.
  */
 async function answerClose(): Promise<void> {
+  await stopExport();
   await flushAutosave();
   const { saveState, saveError } = useBook.getState();
   if (saveState === "failed") {

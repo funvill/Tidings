@@ -6,7 +6,7 @@ import type { PrintJob } from "../api/bindings/PrintJob";
 import { maxPages, pageCountProblem, spinePt } from "../book/blurb";
 import { exportFileName } from "../book/fileName";
 import { visibleLibrary, visibleMissing } from "../book/library";
-import { pageCount, type Book } from "../book/model";
+import { pageCount, usedPhotoIds, type Book } from "../book/model";
 import { blurbPagesJob, plainJob, type PrintContext } from "../book/printList";
 import { flushAutosave, useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
@@ -18,6 +18,7 @@ import {
   exportDialogText as text,
   exportProblemSentence,
 } from "../text/export";
+import { exportStarted } from "../app/exportRun";
 import { useBookFonts } from "./bookFonts";
 import "./ExportDialog.css";
 
@@ -82,6 +83,16 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
   const cancelled = useRef(false);
   /** A check or an export is under way. */
   const running = useRef(false);
+  /** An export is under way: one per dialog, whatever started it. */
+  const writingNow = useRef(false);
+  /** False once the dialog has gone, so a check that answers late starts nothing. */
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // On opening: the remembered profile, if its file is still there, and a
   // fresh look at which photos are missing.
@@ -116,9 +127,15 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
 
   if (book === null) return null;
   const writing = stage === "writing";
+  // Neither closes while it checks for a file of that name or writes: the
+  // check is quick, and Cancel stops a write.
+  const closing = writing || stage === "checking";
   const pages = pageCount(book);
   const paper = paperLabels[book.settings.paper];
-  const missing = visibleMissing({ library, book, missing: missingIds }).length;
+  // Only a missing photo that is placed stops the export; one only in the
+  // library is not in the PDF.
+  const used = usedPhotoIds(book);
+  const missing = visibleMissing({ library, book, missing: missingIds }).filter((id) => used.has(id)).length;
   const countProblem = pageCountProblem(book.settings.paper, pages);
 
   const chooseProfile = async () => {
@@ -194,6 +211,10 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
       ([found]) => found === true,
       () => null,
     );
+    if (!mounted.current) {
+      running.current = false;
+      return;
+    }
     if (there === false) {
       await write(out);
       return;
@@ -210,6 +231,7 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
 
   /** Writes exactly `out`, the path checked (or agreed to be replaced). */
   const write = async (out: string) => {
+    if (writingNow.current || !mounted.current) return;
     const measure = fonts.measure;
     if (measure === null || folder === null) {
       running.current = false;
@@ -217,11 +239,14 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
       return;
     }
     running.current = true;
+    writingNow.current = true;
     setReplacing(null);
     setStage("writing");
     setProgress(null);
     cancelled.current = false;
     let stopListening: () => void = () => {};
+    // Closing the window cancels this export and waits for it to finish.
+    const finished = exportStarted(cancel);
     const blurb = kind === "blurb";
     try {
       await api.exportBegin();
@@ -242,6 +267,7 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
         message: text.wrote(folder),
         action: show,
         more: blurb ? [{ label: text.openUploader, onAction: () => openPage(BLURB_UPLOADER) }] : undefined,
+        stays: true,
       });
       onClose();
     } catch (error) {
@@ -255,6 +281,8 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
     } finally {
       stopListening();
       running.current = false;
+      writingNow.current = false;
+      finished();
     }
   };
 
@@ -272,15 +300,17 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
       open
       title={text.title}
       size="wide"
-      // Escape and the x close it, except while it writes: Cancel stops that.
-      onClose={writing ? () => {} : onClose}
+      // Escape and the x close it, except while it checks or writes.
+      onClose={closing ? () => {} : onClose}
       dirty={writing}
       actions={
         writing ? (
           <Button onClick={cancel}>{text.cancel}</Button>
         ) : (
           <>
-            <Button onClick={onClose}>{text.close}</Button>
+            <Button disabledReason={closing ? text.progressName : undefined} onClick={onClose}>
+              {text.close}
+            </Button>
             <Button
               kind="primary"
               disabledReason={

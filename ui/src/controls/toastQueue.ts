@@ -17,6 +17,11 @@ export interface ToastInput {
   action?: ToastAction;
   /** A further action or two after `action`, such as Open Blurb's uploader. */
   more?: ToastAction[];
+  /**
+   * Stays until dismissed, and its actions leave it there (and each other),
+   * such as a finished export's Show in folder and Open Blurb's uploader.
+   */
+  stays?: boolean;
 }
 
 export interface Toast extends ToastInput {

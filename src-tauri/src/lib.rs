@@ -125,9 +125,11 @@ pub fn run() {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = launch::request_from_args(&args, &cwd);
             let data = tidings_core::appdata::data_dir();
-            // Thumbnails a crash left half-written are not kept.
+            // Thumbnails a crash left half-written are not kept, nor the
+            // pasted pictures of an export the program died in.
             tauri::async_runtime::spawn_blocking(move || {
                 tidings_core::thumbs::sweep_stale(&data);
+                print_photos::sweep_export_temp(&data, std::time::SystemTime::now());
             });
             // The window is made here, not by the config, so it can carry
             // the saved theme into the page before the page runs.

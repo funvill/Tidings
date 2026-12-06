@@ -12,7 +12,7 @@ const icons: Record<ToastKind, IconName> = { info: "info", success: "check", err
 
 /** How long a toast stays, or null until it is dismissed. */
 function lifetime(toast: Toast): number | null {
-  if (toast.kind === "error") return null;
+  if (toast.kind === "error" || toast.stays === true) return null;
   return toast.action === undefined && (toast.more ?? []).length === 0 ? toastMs.plain : toastMs.withAction;
 }
 
@@ -73,7 +73,7 @@ function ToastItem({ toast }: { toast: Toast }) {
               size="sm"
               onClick={() => {
                 action.onAction();
-                dismissToast(toast.id);
+                if (toast.stays !== true) dismissToast(toast.id);
               }}
             >
               {action.label}

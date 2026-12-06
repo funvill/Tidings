@@ -4,6 +4,7 @@ import type { FakeApi } from "../api/fake";
 import { newBook } from "../book/model";
 import { flushAutosave, useBook } from "../book/store";
 import { createBook, openBook, resetSession, startSession } from "./session";
+import { exportStarted } from "./exportRun";
 import { setShellBook, shellBook } from "./shellBook";
 
 const fake = api as FakeApi;
@@ -110,5 +111,34 @@ describe("purging removed photos at open", () => {
     expect(await openBook("C:/books/p.tidings")).toBe(true);
     expect(api.photosRemove).not.toHaveBeenCalled();
     expect(useBook.getState().book!.removed).toEqual([]);
+  });
+});
+
+describe("closing the window during an export", () => {
+  it("cancels the export and waits for it to stop before the window closes", async () => {
+    resetSession();
+    await createBook("C:/books/e.tidings", "E", "standard");
+    const stop = startSession();
+    await Promise.resolve();
+    const cancel = vi.fn();
+    const finished = exportStarted(cancel);
+    fake.control.emitCloseRequested();
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(api.windowCloseNow).not.toHaveBeenCalled();
+    finished();
+    await vi.waitFor(() => expect(api.windowCloseNow).toHaveBeenCalledOnce());
+    stop();
+  });
+
+  it("closes at once when no export is running", async () => {
+    resetSession();
+    await createBook("C:/books/f.tidings", "F", "standard");
+    const stop = startSession();
+    await Promise.resolve();
+    exportStarted(vi.fn())();
+    fake.control.emitCloseRequested();
+    await vi.waitFor(() => expect(api.windowCloseNow).toHaveBeenCalledOnce());
+    stop();
   });
 });

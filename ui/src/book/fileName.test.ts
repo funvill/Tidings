@@ -33,8 +33,28 @@ describe('safeFileName', () => {
     expect(safeFileName('COM10')).toBe('COM10');
   });
 
+  it('treats the console names and the superscript ports as reserved too', () => {
+    for (const reserved of ['CONIN$', 'conout$', 'Conin$.txt', 'COM¹', 'com²', 'COM³', 'LPT¹', 'lpt²', 'LPT³.x']) {
+      const safe = safeFileName(reserved);
+      expect(safe, reserved).not.toBe(reserved);
+      expect(safe.split('.')[0]!.trim().endsWith('_'), reserved).toBe(true);
+    }
+    expect(safeFileName('CONIN')).toBe('CONIN');
+    expect(safeFileName('COM⁴')).toBe('COM⁴');
+  });
+
   it('keeps a long title to a length every file system takes', () => {
     expect(safeFileName('x'.repeat(400)).length).toBeLessThanOrEqual(150);
+  });
+
+  it('cuts a long title between characters, never inside one', () => {
+    // Each emoji is two UTF-16 code units; the limit counts code units.
+    expect(safeFileName(`${'x'.repeat(149)}${'😀'.repeat(10)}`)).toBe('x'.repeat(149));
+    expect(safeFileName(`${'x'.repeat(148)}${'😀'.repeat(10)}`)).toBe(`${'x'.repeat(148)}😀`);
+    const emoji = safeFileName('😀'.repeat(200));
+    expect(emoji).toBe('😀'.repeat(75));
+    // No lone half of a surrogate pair is left.
+    expect(Array.from(emoji).every((ch) => ch === '😀')).toBe(true);
   });
 });
 

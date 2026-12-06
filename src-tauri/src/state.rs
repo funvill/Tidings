@@ -26,6 +26,8 @@ pub struct AppState {
     pub close: crate::closing::CloseGate,
     /// The PDFs the export has written, which `show_in_folder` may show.
     pub written: crate::outside::Written,
+    /// Held by the export that is running, so a second one is refused.
+    pub exporting: crate::outside::ExportSlot,
 }
 
 impl AppState {

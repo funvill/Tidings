@@ -9,7 +9,9 @@ use tidings_core::print::{
     Align, Color, Conformance, CropFrac, FontKey, PrintItem, PrintJob, PrintPage, RectPt,
     verify_pdf,
 };
-use tidings_lib::commands::{remember_blurb_profile, run_export, run_export_checked};
+use tidings_lib::commands::{
+    check_settings_profile, remember_blurb_profile, run_export, run_export_checked,
+};
 
 fn fonts_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/fonts")
@@ -140,7 +142,7 @@ fn a_cancel_stops_the_export_and_leaves_no_file() {
 }
 
 #[test]
-fn a_file_that_is_not_a_profile_is_a_write_problem() {
+fn a_file_that_is_not_a_profile_is_refused_before_writing() {
     let dir = tempfile::tempdir().unwrap();
     let not_icc = dir.path().join("nope.icc");
     std::fs::write(&not_icc, b"not a profile").unwrap();
@@ -157,7 +159,8 @@ fn a_file_that_is_not_a_profile_is_a_write_problem() {
         &mut |_, _| {},
     )
     .unwrap_err();
-    assert_eq!(problem.kind, "Write");
+    assert_eq!(problem.kind, "ProfileUnusable");
+    assert!(!dir.path().join("book.pdf").exists());
 }
 
 #[test]
@@ -317,6 +320,143 @@ fn a_cmyk_profile_is_remembered_and_others_are_refused() {
     );
     // The refusals left the remembered profile as it was.
     assert_eq!(saved(), Some(cmyk.display().to_string()));
+}
+
+#[test]
+fn an_output_that_is_not_a_pdf_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let photos = write_test_photos(&dir.path().join("photos"), 1).unwrap();
+    let job = PrintJob {
+        title: "One".into(),
+        pages: vec![plain_page(&photos[0])],
+    };
+    for name in ["book.txt", "book", "book.pdf.exe", "book.pdf "] {
+        let out = dir.path().join(name);
+        let problem = run_export(
+            &job,
+            &fonts_dir(),
+            None,
+            &out,
+            &AtomicBool::new(false),
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert_eq!(problem.kind, "Write", "{name}");
+        assert!(problem.detail.contains(".pdf"), "{}", problem.detail);
+        assert!(!out.exists());
+    }
+    let upper = dir.path().join("BOOK.PDF");
+    run_export(
+        &job,
+        &fonts_dir(),
+        None,
+        &upper,
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_profile_given_must_be_cmyk_even_when_no_black_is_printed() {
+    let dir = tempfile::tempdir().unwrap();
+    let photos = write_test_photos(&dir.path().join("photos"), 1).unwrap();
+    let job = PrintJob {
+        title: "sRGB only".into(),
+        pages: vec![plain_page(&photos[0])],
+    };
+    let rgb = dir.path().join("sRGB.icc");
+    std::fs::write(&rgb, tidings_core::print::pdf::srgb_profile()).unwrap();
+    let out = dir.path().join("book.pdf");
+    let problem = run_export(
+        &job,
+        &fonts_dir(),
+        Some(&rgb),
+        &out,
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind, "ProfileUnusable");
+    assert!(problem.detail.contains("RGB"), "{}", problem.detail);
+    assert!(!out.exists());
+}
+
+/// A target another program holds open (as a PDF reader does on Windows)
+/// says so in words, and is left as it was.
+#[cfg(windows)]
+#[test]
+fn a_target_open_in_another_program_says_so() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let photos = write_test_photos(&dir.path().join("photos"), 1).unwrap();
+    let job = PrintJob {
+        title: "Locked".into(),
+        pages: vec![plain_page(&photos[0])],
+    };
+    let out = dir.path().join("book.pdf");
+    std::fs::write(&out, b"the earlier file").unwrap();
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1) // FILE_SHARE_READ only: no delete, no rename over it
+        .open(&out)
+        .unwrap();
+    let problem = run_export(
+        &job,
+        &fonts_dir(),
+        None,
+        &out,
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+    )
+    .unwrap_err();
+    drop(held);
+    assert_eq!(problem.kind, "Write");
+    assert!(
+        problem
+            .detail
+            .contains("it is open in another program. Close it and export again"),
+        "{}",
+        problem.detail
+    );
+    assert_eq!(std::fs::read(&out).unwrap(), b"the earlier file");
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().all(|n| !n.contains(".new")), "{names:?}");
+}
+
+#[test]
+fn settings_may_name_only_a_cmyk_blurb_profile() {
+    use tidings_core::appdata::Settings;
+    let dir = tempfile::tempdir().unwrap();
+    let cmyk = profile(dir.path());
+    let rgb = dir.path().join("sRGB.icc");
+    std::fs::write(&rgb, tidings_core::print::pdf::srgb_profile()).unwrap();
+    let with = |p: Option<&Path>| Settings {
+        blurb_profile: p.map(|p| p.display().to_string()),
+        ..Settings::default()
+    };
+    let stored = with(None);
+    assert!(check_settings_profile(&with(None), &stored).is_ok());
+    assert!(check_settings_profile(&with(Some(&cmyk)), &stored).is_ok());
+    assert_eq!(
+        check_settings_profile(&with(Some(&rgb)), &stored)
+            .unwrap_err()
+            .kind,
+        "ProfileUnusable"
+    );
+    assert_eq!(
+        check_settings_profile(&with(Some(&dir.path().join("gone.icc"))), &stored)
+            .unwrap_err()
+            .kind,
+        "ProfileUnreadable"
+    );
+    // The profile already remembered is not checked again, so a theme change
+    // still saves after its file has gone.
+    let gone = with(Some(&dir.path().join("gone.icc")));
+    assert!(check_settings_profile(&gone, &gone).is_ok());
 }
 
 // ---------------------------------------------------------- photo ids
@@ -610,19 +750,15 @@ mod by_id {
         assert!(rig.temp_left().is_empty(), "{:?}", rig.temp_left());
     }
 
-    /// The fixture book's jobs from the page's real print list builders
-    /// (`ui/src/book/exportFixture.test.ts` writes them to
-    /// `TIDINGS_EXPORT_BOOK_DIR`), written both ways through the command's
-    /// core: Blurb's with the Windows CMYK profile (skipped when it is not
-    /// there) and the plain PDF, each checked by `verify_pdf`. Skipped, with a
-    /// note, when the variable is not set.
+    /// The fixture book's jobs from the page's real print list builders,
+    /// committed in `tests/fixtures/export` (`ui/src/book/exportFixture.test.ts`
+    /// fails when they are stale), written both ways through the command's
+    /// core: Blurb's with a CMYK printer profile (the Windows one, or the
+    /// stand-in when it is not there) and the plain PDF, each checked by
+    /// `verify_pdf`. The photos are generated, never real ones.
     #[test]
     fn exports_the_fixture_book_both_ways() {
-        let Some(jobs) = std::env::var_os("TIDINGS_EXPORT_BOOK_DIR") else {
-            eprintln!("note: TIDINGS_EXPORT_BOOK_DIR is not set, this test is skipped");
-            return;
-        };
-        let jobs = PathBuf::from(jobs);
+        let jobs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/export");
         let rig = Rig::new();
         rig.open();
         let files = write_test_photos(&rig.dir.path().join("photos"), 4).unwrap();
@@ -635,18 +771,16 @@ mod by_id {
             }
             serde_json::from_str(&json).unwrap()
         };
-        let rswop = Path::new(r"C:\Windows\System32\spool\drivers\color\RSWOP.icm");
-        let mut ways: Vec<(&str, Option<&Path>, Conformance)> =
-            vec![("plain", None, Conformance::Plain)];
-        if rswop.exists() {
-            ways.push(("blurb", Some(rswop), Conformance::PdfX3));
-        } else {
-            eprintln!("note: RSWOP.icm not found, the Blurb way is skipped");
-        }
+        let icc = profile(rig.dir.path());
+        let ways: [(&str, Option<&Path>, Conformance); 2] = [
+            ("plain", None, Conformance::Plain),
+            ("blurb", Some(&icc), Conformance::PdfX3),
+        ];
         for (name, icc, conformance) in ways {
             let job = load(name);
+            assert!(!job.pages.is_empty(), "{name}");
             assert!(paths(&job).iter().all(|p| !p.contains("photo:p")), "{name}");
-            let out = jobs.join(format!("fixture {name}.pdf"));
+            let out = rig.dir.path().join(format!("fixture {name}.pdf"));
             export_book(
                 &rig.state,
                 &rig.data(),
@@ -658,8 +792,8 @@ mod by_id {
                 &mut |_, _| {},
             )
             .unwrap_or_else(|e| panic!("{name}: {e:?}"));
-            tidings_core::print::verify_pdf(&out, &job, conformance).unwrap();
-            eprintln!("wrote and verified {}", out.display());
+            tidings_core::print::verify_pdf(&out, &job, conformance)
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
         }
     }
 }

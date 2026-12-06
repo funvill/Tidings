@@ -79,14 +79,20 @@ pub fn run_export_checked(
     on_progress: &mut dyn FnMut(usize, usize),
     verify: &dyn Fn(&Path) -> Result<(), PrintError>,
 ) -> Result<(), ExportProblem> {
+    check_out_path(out)?;
     let fonts = FontSet::load(fonts_dir)?;
     let intent = match icc_path {
-        Some(icc_path) => Some(OutputIntent {
-            icc: read_profile(icc_path)?,
-            condition: icc_path
-                .file_stem()
-                .map_or_else(String::new, |s| s.to_string_lossy().into_owned()),
-        }),
+        Some(icc_path) => {
+            let icc = read_profile(icc_path)?;
+            // A profile given is Blurb's: always a whole CMYK printer profile.
+            check_printer_profile(&icc)?;
+            Some(OutputIntent {
+                icc,
+                condition: icc_path
+                    .file_stem()
+                    .map_or_else(String::new, |s| s.to_string_lossy().into_owned()),
+            })
+        }
         None => None,
     };
     let mut name = out.as_os_str().to_owned();
@@ -104,13 +110,44 @@ pub fn run_export_checked(
     .and_then(|()| {
         std::fs::rename(&temp, out).map_err(|e| PrintError::Write {
             path: out.display().to_string(),
-            reason: e.to_string(),
+            reason: rename_reason(&e, out),
         })
     });
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
     result.map_err(Into::into)
+}
+
+/// Refuses an output path whose name does not end in `.pdf` (in any case).
+fn check_out_path(out: &Path) -> Result<(), ExportProblem> {
+    let pdf = out
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+        && !out.as_os_str().to_string_lossy().ends_with(' ');
+    if pdf {
+        Ok(())
+    } else {
+        Err(PrintError::Write {
+            path: out.display().to_string(),
+            reason: "the file name must end in .pdf".into(),
+        }
+        .into())
+    }
+}
+
+/// Why the finished file could not take the place of `out`, in words: a
+/// target that is there but cannot be replaced is held open by another
+/// program (a PDF reader, on Windows).
+fn rename_reason(e: &std::io::Error, out: &Path) -> String {
+    // Windows: 5 access denied, 32 sharing violation, 33 lock violation.
+    let held = matches!(e.raw_os_error(), Some(5 | 32 | 33))
+        || e.kind() == std::io::ErrorKind::PermissionDenied;
+    if held && out.is_file() {
+        "it is open in another program. Close it and export again".into()
+    } else {
+        e.to_string()
+    }
 }
 
 /// `run_export` for a job from the page's print list: its `photo:<id>`
@@ -181,7 +218,14 @@ pub async fn export_pdf(
     let result = tauri::async_runtime::spawn_blocking(move || {
         let out = PathBuf::from(&out_path);
         let state = app.state::<AppState>();
-        export_book(
+        // One at a time; a refused second one leaves the running one's cancel alone.
+        let Some(_slot) = state.exporting.take() else {
+            return Err(ExportProblem {
+                kind: "ExportRunning".into(),
+                detail: "{}".into(),
+            });
+        };
+        let written = export_book(
             &state,
             &data,
             job,
@@ -192,15 +236,16 @@ pub async fn export_pdf(
             &mut |done, total| {
                 let _ = app.emit(PROGRESS_EVENT, ExportProgress { done, total });
             },
-        )?;
+        );
+        // A cancel is spent by the export it stopped, while that export still
+        // holds the slot. A cancel that arrives before an export starts is
+        // kept, so it stops that one.
+        CANCEL.store(false, Ordering::SeqCst);
+        written?;
         state.written.note(&out);
         Ok(())
     })
     .await;
-    // A cancel is spent by the export it stopped, whether or not the task
-    // finished. A cancel that arrives before an export starts is kept, so
-    // it stops that one.
-    CANCEL.store(false, Ordering::SeqCst);
     result.map_err(other_problem)?
 }
 
@@ -326,13 +371,37 @@ pub async fn settings_get() -> tidings_core::appdata::Settings {
     tidings_core::appdata::load_settings()
 }
 
+/// Checks the Blurb profile `new` names, when it is not the one `stored`
+/// already remembers: the file must be a whole CMYK printer profile, as
+/// `settings_set_blurb_profile` checks it. A profile already remembered is
+/// not checked again, so other settings still save once its file has gone.
+pub fn check_settings_profile(
+    new: &tidings_core::appdata::Settings,
+    stored: &tidings_core::appdata::Settings,
+) -> Result<(), ExportProblem> {
+    match &new.blurb_profile {
+        Some(path) if new.blurb_profile != stored.blurb_profile => {
+            check_printer_profile(&read_profile(Path::new(path))?).map_err(Into::into)
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Saves the settings and, so the title bar and the window colour follow at
-/// once, gives the window the theme they name.
+/// once, gives the window the theme they name. A newly named Blurb profile
+/// must be a CMYK profile (`check_settings_profile`).
 #[tauri::command]
 pub async fn settings_set(
     app: AppHandle,
     settings: tidings_core::appdata::Settings,
 ) -> Result<(), String> {
+    check_settings_profile(&settings, &tidings_core::appdata::load_settings()).map_err(|p| {
+        let reason = serde_json::from_str::<serde_json::Value>(&p.detail)
+            .ok()
+            .and_then(|d| d.get("reason").and_then(|r| r.as_str()).map(str::to_string))
+            .unwrap_or_default();
+        format!("The settings could not be saved: the Blurb profile can't be used ({reason}).")
+    })?;
     tidings_core::appdata::save_settings(&settings)
         .map_err(|e| format!("The settings could not be saved ({e})."))?;
     if let Some(window) = app.get_webview_window("main") {
