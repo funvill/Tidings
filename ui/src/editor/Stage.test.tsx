@@ -1,11 +1,12 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { moveSpread } from "../book/edit";
 import { newBook } from "../book/model";
 import { useBook } from "../book/store";
 import { seriousFindings } from "../test/axe";
 import { drawSpread } from "./drawing";
-import { anchorScroll, Stage, stepZoom, ZOOM_MIN } from "./Stage";
+import { anchorScroll, Stage, stepZoom, ZOOM_MAX, ZOOM_MIN } from "./Stage";
 
 vi.mock("./drawing", async (original) => {
   const real = await original<typeof import("./drawing")>();
@@ -109,6 +110,62 @@ describe("Stage", () => {
     expect(scroll).toEqual({ left: 109, top: 109 });
   });
 
+  describe("keeping a point still", () => {
+    // A laid-out stage: the view is 1000 x 600 at the client origin and the
+    // spread sits inside the 24 px padding, moved by the view's scroll.
+    let view: HTMLElement;
+    const scroll = { left: 0, top: 0 };
+    let rects: { mockRestore(): void } | null = null;
+    afterEach(() => rects?.mockRestore());
+    beforeEach(() => {
+      scroll.left = 0;
+      scroll.top = 0;
+      rects = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+        if (this.classList.contains("td-stage__view")) return DOMRect.fromRect({ x: 0, y: 0, width: 1000, height: 600 });
+        if (this.classList.contains("td-spread")) return DOMRect.fromRect({ x: 24 - scroll.left, y: 24 - scroll.top, width: 100, height: 100 });
+        return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+      });
+    });
+    const mount = () => {
+      render(<Stage measure={null} />);
+      view = document.querySelector(".td-stage__view")!;
+      Object.defineProperty(view, "scrollLeft", { configurable: true, get: () => scroll.left, set: (v: number) => void (scroll.left = v) });
+      Object.defineProperty(view, "scrollTop", { configurable: true, get: () => scroll.top, set: (v: number) => void (scroll.top = v) });
+    };
+
+    it("scrolls so the point under the pointer stays put through a wheel zoom", () => {
+      act(() => useBook.getState().setZoom(1));
+      mount();
+      fireEvent.wheel(view, { deltaY: -1000, ctrlKey: true, clientX: 133, clientY: 133 });
+      expect(useBook.getState().view.zoom as number).toBeCloseTo(1.25, 6);
+      // 109 px from the spread's corner at zoom 1 is 136.25 at 1.25.
+      expect(scroll.left).toBeCloseTo(27.25, 6);
+      expect(scroll.top).toBeCloseTo(27.25, 6);
+    });
+
+    it("keeps the view's centre still through Ctrl+plus and Ctrl+minus", async () => {
+      act(() => useBook.getState().setZoom(1));
+      mount();
+      await userEvent.keyboard("{Control>}={/Control}");
+      // The centre (500, 300) is 476 x 276 px into the spread: 595 x 345 at 1.25.
+      expect(scroll.left).toBeCloseTo(119, 6);
+      expect(scroll.top).toBeCloseTo(69, 6);
+      await userEvent.keyboard("{Control>}-{/Control}");
+      expect(scroll.left).toBeCloseTo(0, 6);
+      expect(scroll.top).toBeCloseTo(0, 6);
+    });
+
+    it("keeps no point from a zoom that changed nothing for a later zoom to use", async () => {
+      act(() => useBook.getState().setZoom(ZOOM_MAX));
+      mount();
+      fireEvent.wheel(view, { deltaY: -100, ctrlKey: true, clientX: 133, clientY: 133 });
+      expect(useBook.getState().view.zoom).toBe(ZOOM_MAX);
+      await userEvent.click(screen.getByRole("button", { name: "Fit to the window" }));
+      expect(useBook.getState().view.zoom).toBe("fit");
+      expect(scroll).toEqual({ left: 0, top: 0 });
+    });
+  });
+
   it("zooms out from a fit below the least zoom without jumping up to it", () => {
     expect(stepZoom(0.05, -1, 0.05)).toBe(0.05);
     expect(stepZoom(0.05, 1, 0.05)).toBeCloseTo(0.0625, 6);
@@ -122,6 +179,20 @@ describe("Stage", () => {
     act(() => useBook.getState().change("Rename", (d) => void (d.title = "Another")));
     act(() => useBook.getState().change("Edit page 5", (d) => void (d.spreads[5]!.locked = true)));
     expect(vi.mocked(drawSpread).mock.calls.length).toBe(calls);
+  });
+
+  it("draws the spread the store shows after a hand-edited spread moves in the strip", () => {
+    act(() => {
+      useBook.getState().change("Edit", (d) => void (d.spreads[2]!.editedByHand = true));
+      useBook.getState().goToSpread(2);
+    });
+    render(<Stage measure={null} />);
+    act(() => {
+      useBook.getState().change("Move", (d) => moveSpread(d, 2, 3));
+      useBook.getState().goToSpread(3);
+    });
+    const st = useBook.getState();
+    expect(document.querySelector(".td-spread")).toHaveAttribute("data-spread-id", st.book!.spreads[st.view.spreadIndex]!.id);
   });
 
   it("pads the canvas from one source", () => {

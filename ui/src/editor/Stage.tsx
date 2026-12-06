@@ -85,8 +85,10 @@ export function Stage({ measure: given }: StageProps) {
   const settings = useBook((s) => s.book?.settings);
   const removed = useBook((s) => s.book?.removed);
   const spreads = useBook((s) => s.book?.spreads.length ?? 0);
+  // The index too: a spread moved in the strip keeps its object but not its place.
+  const at = useBook((s) => s.view.spreadIndex);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- read afresh when what is drawn changes
-  const book = useMemo(() => useBook.getState().book, [spread, settings, removed, spreads]);
+  const book = useMemo(() => useBook.getState().book, [spread, settings, removed, spreads, at]);
   const view = useBook((s) => s.view);
   const library = useBook((s) => s.library);
   const missing = useBook((s) => s.missing);
@@ -125,6 +127,9 @@ export function Stage({ measure: given }: StageProps) {
 
   /** Zooms to `z`, keeping the spread point at `client` (the view's centre unless given) where it is. */
   const zoomTo = useCallback((z: number, client?: Point) => {
+    // A zoom held at its limit changes nothing: keep no point for a later change to use.
+    anchor.current = null;
+    if (Math.abs(z - zoomNow.current.zoom) < 1e-9) return;
     const el = box.current;
     const spreadEl = el?.querySelector<HTMLElement>(".td-spread");
     if (el != null && spreadEl != null) {
