@@ -141,8 +141,9 @@ fn check_out_path(out: &Path) -> Result<(), ExportProblem> {
 /// program (a PDF reader, on Windows).
 fn rename_reason(e: &std::io::Error, out: &Path) -> String {
     // Windows: 5 access denied, 32 sharing violation, 33 lock violation.
-    let held = matches!(e.raw_os_error(), Some(5 | 32 | 33))
-        || e.kind() == std::io::ErrorKind::PermissionDenied;
+    // Elsewhere those numbers mean other things, so only the kind counts.
+    let locked = cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33));
+    let held = locked || e.kind() == std::io::ErrorKind::PermissionDenied;
     if held && out.is_file() {
         "it is open in another program. Close it and export again".into()
     } else {

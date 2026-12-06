@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { PrintJob } from "../api/bindings/PrintJob";
@@ -230,7 +230,12 @@ describe("ExportDialog, Blurb", () => {
     show();
     await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
     await userEvent.click(exportButton());
-    await userEvent.dblClick(await screen.findByRole("button", { name: "Replace it" }));
+    const replace = await screen.findByRole("button", { name: "Replace it" });
+    // Two clicks with no render between them, so the button is still there.
+    act(() => {
+      fireEvent.click(replace);
+      fireEvent.click(replace);
+    });
     await waitFor(() => expect(fake.exportPdf).toHaveBeenCalled());
     await act(async () => {});
     expect(fake.exportPdf).toHaveBeenCalledOnce();
@@ -251,6 +256,23 @@ describe("ExportDialog, Blurb", () => {
     expect(footerClose).toHaveAttribute("aria-disabled", "true");
     await act(async () => answer(false));
     await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledOnce());
+  });
+
+  it("starts no export when the window closes while it checks", async () => {
+    openBook();
+    await remember();
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    const answer = holdTheCheck();
+    await userEvent.click(exportButton());
+    let stopped = false;
+    const stopping = stopExport().then(() => (stopped = true));
+    await act(async () => {});
+    expect(stopped).toBe(false);
+    await act(async () => answer(false));
+    await stopping;
+    expect(fake.exportBegin).not.toHaveBeenCalled();
+    expect(fake.exportPdf).not.toHaveBeenCalled();
   });
 
   it("starts no export when the dialog has gone before the check answers", async () => {

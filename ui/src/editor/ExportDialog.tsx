@@ -207,19 +207,33 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
     setProblem(null);
     setStage("checking");
     const out = target();
-    const there = await api.filesExist([out]).then(
-      ([found]) => found === true,
-      () => null,
-    );
-    if (!mounted.current) {
+    // A window close during the check stops it here, before anything is
+    // written; one during the write stops the write.
+    let stopped = false;
+    const finished = exportStarted(() => (stopped = true));
+    try {
+      const there = await api.filesExist([out]).then(
+        ([found]) => found === true,
+        () => null,
+      );
+      if (!mounted.current || stopped) {
+        running.current = false;
+        if (mounted.current) setStage("idle");
+        return;
+      }
+      if (there === false) {
+        await write(out);
+        return;
+      }
       running.current = false;
-      return;
+      afterCheck(out, there);
+    } finally {
+      finished();
     }
-    if (there === false) {
-      await write(out);
-      return;
-    }
-    running.current = false;
+  };
+
+  /** Says the check failed, or asks before replacing the file that is there. */
+  const afterCheck = (out: string, there: boolean | null) => {
     if (there === null) {
       setProblem(text.couldNotCheck(fileName(out)));
       setStage("idle");
