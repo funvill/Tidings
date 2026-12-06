@@ -72,7 +72,7 @@ pub enum Refused {
 }
 
 const PICTURES: &[&str] = &[
-    "jpg", "jpeg", "jpe", "png", "gif", "bmp", "tif", "tiff", "webp", "heic", "heif", "avif",
+    "jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif", "avif",
 ];
 const RAW: &[&str] = &[
     "cr2", "cr3", "crw", "nef", "nrw", "arw", "srf", "sr2", "dng", "orf", "rw2", "raf", "pef",
@@ -131,6 +131,9 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             continue;
         };
         let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with("._") {
+            continue; // macOS AppleDouble companions
+        }
         if kind.is_dir() {
             walk(&path, out);
         } else if kind.is_file() && classify(&path).is_ok() {
@@ -207,7 +210,7 @@ pub fn read_photo(path: &Path) -> Result<PhotoRecord, Refused> {
 pub fn read_info(path: &Path) -> PhotoInfo {
     let sidecar = sidecar_of(path);
     if sidecar.is_file() {
-        return info_from(&std::fs::read(&sidecar).unwrap_or_default());
+        return info_from(&read_sidecar(&sidecar));
     }
     info_of(path, &read_head(path))
 }
@@ -221,7 +224,7 @@ fn sidecar_of(path: &Path) -> PathBuf {
 fn info_of(path: &Path, head: &[u8]) -> PhotoInfo {
     let sidecar = sidecar_of(path);
     if sidecar.is_file() {
-        return info_from(&std::fs::read(&sidecar).unwrap_or_default());
+        return info_from(&read_sidecar(&sidecar));
     }
     xmp_packet(head).map_or_else(PhotoInfo::default, info_from)
 }
@@ -253,6 +256,19 @@ fn info_from(packet: &[u8]) -> PhotoInfo {
     }
 }
 
+/// A sidecar's bytes, never more than one past the packet limit (which
+/// `xmp::read` then refuses).
+fn read_sidecar(path: &Path) -> Vec<u8> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    if let Ok(file) = std::fs::File::open(path) {
+        let _ = file
+            .take(crate::xmp::MAX_PACKET as u64 + 1)
+            .read_to_end(&mut bytes);
+    }
+    bytes
+}
+
 /// The start of the file, where EXIF and XMP sit.
 fn read_head(path: &Path) -> Vec<u8> {
     use std::io::Read;
@@ -270,21 +286,16 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
         .map(|i| i + from)
 }
 
-/// The XMP packet in `head`: the text from `<x:xmpmeta` to `</x:xmpmeta>`.
-fn xmp_packet(head: &[u8]) -> Option<&[u8]> {
-    const END: &[u8] = b"</x:xmpmeta>";
-    let start = find(head, b"<x:xmpmeta", 0)?;
-    let end = find(head, END, start)? + END.len();
-    Some(&head[start..end])
-}
+const XMP_HEADER: &[u8] = b"http://ns.adobe.com/xap/1.0/\0";
 
-/// `DateTimeOriginal` from a JPEG's EXIF block, as local ISO 8601.
-fn taken_of(head: &[u8]) -> Option<String> {
+/// The body of the first JPEG APP1 segment that starts with `prefix`, after
+/// the prefix. None when `head` is not a JPEG, or the segment is not whole.
+fn jpeg_app1<'a>(head: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
     if head.get(..2)? != [0xFF, 0xD8] {
         return None;
     }
     let mut at = 2;
-    while head.get(at)? == &0xFF {
+    while *head.get(at)? == 0xFF {
         let marker = *head.get(at + 1)?;
         if marker == 0xFF {
             at += 1;
@@ -296,13 +307,83 @@ fn taken_of(head: &[u8]) -> Option<String> {
         let len = usize::from(u16::from_be_bytes([*head.get(at + 2)?, *head.get(at + 3)?]));
         let body = head.get(at + 4..at + 2 + len)?;
         if marker == 0xE1
-            && let Some(tiff) = body.strip_prefix(b"Exif\0\0")
+            && let Some(rest) = body.strip_prefix(prefix)
         {
-            return date_original(tiff);
+            return Some(rest);
         }
         at += 2 + len;
     }
     None
+}
+
+/// The body of the first PNG chunk of `kind`.
+fn png_chunk<'a>(head: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    let mut at = 8;
+    loop {
+        let len =
+            usize::try_from(u32::from_be_bytes(head.get(at..at + 4)?.try_into().ok()?)).ok()?;
+        let name = head.get(at + 4..at + 8)?;
+        let body = head.get(at + 8..at.checked_add(8)?.checked_add(len)?);
+        if name == kind {
+            return body;
+        }
+        if name == b"IEND" {
+            return None;
+        }
+        at = at.checked_add(12)?.checked_add(len)?;
+    }
+}
+
+/// The body of the first WebP (RIFF) chunk of `kind`.
+fn webp_chunk<'a>(head: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
+    let mut at = 12;
+    loop {
+        let name = head.get(at..at + 4)?;
+        let len = usize::try_from(u32::from_le_bytes(
+            head.get(at + 4..at + 8)?.try_into().ok()?,
+        ))
+        .ok()?;
+        let end = at.checked_add(8)?.checked_add(len)?;
+        if name == kind {
+            return head.get(at + 8..end);
+        }
+        at = end.checked_add(len & 1)?;
+    }
+}
+
+/// The XMP packet in `head`: from the segment of a JPEG, or else the text
+/// from `<x:xmpmeta` to `</x:xmpmeta>` found in the (bounded) start of a
+/// PNG, WebP, TIFF or other file.
+fn xmp_packet(head: &[u8]) -> Option<&[u8]> {
+    if head.starts_with(&[0xFF, 0xD8]) {
+        return jpeg_app1(head, XMP_HEADER);
+    }
+    const END: &[u8] = b"</x:xmpmeta>";
+    let start = find(head, b"<x:xmpmeta", 0)?;
+    let end = find(head, END, start)? + END.len();
+    Some(&head[start..end])
+}
+
+/// The EXIF block (a TIFF structure) of a photo: inside a JPEG's APP1, a
+/// PNG's eXIf chunk or a WebP's EXIF chunk; a TIFF file is the block.
+fn exif_block(head: &[u8]) -> Option<&[u8]> {
+    if head.starts_with(&[0xFF, 0xD8]) {
+        jpeg_app1(head, b"Exif\0\0")
+    } else if head.starts_with(b"\x89PNG\r\n\x1a\n") {
+        png_chunk(head, b"eXIf")
+    } else if head.starts_with(b"RIFF") && head.get(8..12) == Some(b"WEBP") {
+        let body = webp_chunk(head, b"EXIF")?;
+        Some(body.strip_prefix(b"Exif\0\0").unwrap_or(body))
+    } else if head.starts_with(b"II*\0") || head.starts_with(b"MM\0*") {
+        Some(head)
+    } else {
+        None
+    }
+}
+
+/// `DateTimeOriginal` from a photo's EXIF block, as local ISO 8601.
+fn taken_of(head: &[u8]) -> Option<String> {
+    date_original(exif_block(head)?)
 }
 
 fn date_original(tiff: &[u8]) -> Option<String> {
@@ -312,7 +393,7 @@ fn date_original(tiff: &[u8]) -> Option<String> {
         _ => return None,
     };
     let u16_at = |at: usize| -> Option<u16> {
-        let b: [u8; 2] = tiff.get(at..at + 2)?.try_into().ok()?;
+        let b: [u8; 2] = tiff.get(at..at.checked_add(2)?)?.try_into().ok()?;
         Some(if big {
             u16::from_be_bytes(b)
         } else {
@@ -320,7 +401,7 @@ fn date_original(tiff: &[u8]) -> Option<String> {
         })
     };
     let u32_at = |at: usize| -> Option<u32> {
-        let b: [u8; 4] = tiff.get(at..at + 4)?.try_into().ok()?;
+        let b: [u8; 4] = tiff.get(at..at.checked_add(4)?)?.try_into().ok()?;
         Some(if big {
             u32::from_be_bytes(b)
         } else {
@@ -351,7 +432,8 @@ fn date_original(tiff: &[u8]) -> Option<String> {
     iso_date(text)
 }
 
-/// `2026:04:14 09:30:00` as `2026-04-14T09:30:00`.
+/// `2026:04:14 09:30:00` as `2026-04-14T09:30:00`. A date the camera never
+/// set (`0000:00:00 00:00:00`) or one out of range gives None.
 fn iso_date(text: &str) -> Option<String> {
     let b = text.as_bytes();
     let shape = b"dddd:dd:dd dd:dd:dd";
@@ -360,6 +442,16 @@ fn iso_date(text: &str) -> Option<String> {
             b'd' => c.is_ascii_digit(),
             _ => c == s,
         })
+    {
+        return None;
+    }
+    let n = |from: usize| text[from..from + 2].parse::<u32>().ok();
+    let (month, day, hour, minute, second) = (n(5)?, n(8)?, n(11)?, n(14)?, n(17)?);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
     {
         return None;
     }
@@ -381,7 +473,9 @@ pub fn same_file(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fixtures::{exif_block, write_jpeg_with, write_test_photos};
+    use crate::fixtures::{
+        exif_block, tiff_block, write_jpeg_with, write_png_with_exif, write_test_photos,
+    };
 
     const SIDECAR: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
@@ -574,5 +668,133 @@ mod tests {
         } else {
             assert!(!same_file("/a/B.jpg", "/a/b.jpg"));
         }
+    }
+
+    #[test]
+    fn only_the_listed_picture_types_are_accepted() {
+        for no in ["a.gif", "a.bmp", "a.jpe"] {
+            assert_eq!(classify(Path::new(no)), Err(Refused::NotAPicture), "{no}");
+        }
+    }
+
+    #[test]
+    fn the_date_comes_from_a_tiff_file_and_a_png_and_a_webp() {
+        let tiff = tiff_block(false, 1, "2025:12:24 18:05:09");
+        assert_eq!(taken_of(&tiff).as_deref(), Some("2025-12-24T18:05:09"));
+        let mut webp = b"RIFF\0\0\0\0WEBPVP8X".to_vec();
+        webp.extend_from_slice(&[10, 0, 0, 0]);
+        webp.extend_from_slice(&[0; 10]);
+        webp.extend_from_slice(b"EXIF");
+        let body = [
+            b"Exif\0\0".to_vec(),
+            tiff_block(true, 1, "2024:01:02 03:04:05"),
+        ]
+        .concat();
+        webp.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        webp.extend_from_slice(&body);
+        assert_eq!(taken_of(&webp).as_deref(), Some("2024-01-02T03:04:05"));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.png");
+        let block = tiff_block(false, 6, "2023:07:08 09:10:11");
+        write_png_with_exif(&path, 40, 20, &block).unwrap();
+        let record = read_photo(&path).unwrap();
+        assert_eq!(record.taken.as_deref(), Some("2023-07-08T09:10:11"));
+        assert_eq!((record.width, record.height), (20, 40));
+    }
+
+    #[test]
+    fn a_big_endian_exif_block_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("be.jpg");
+        let exif = [
+            b"Exif\0\0".to_vec(),
+            tiff_block(true, 1, "2022:02:03 04:05:06"),
+        ]
+        .concat();
+        write_jpeg_with(&path, 90, 60, Some(&exif), None).unwrap();
+        let record = read_photo(&path).unwrap();
+        assert_eq!(record.taken.as_deref(), Some("2022-02-03T04:05:06"));
+    }
+
+    #[test]
+    fn a_truncated_exif_segment_gives_no_date_and_the_photo_still_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cut.jpg");
+        let exif = exif_block(1, "2026:04:14 09:30:00");
+        write_jpeg_with(&path, 90, 60, Some(&exif[..40]), None).unwrap();
+        let record = read_photo(&path).unwrap();
+        assert_eq!(record.taken, None);
+        assert_eq!((record.width, record.height), (90, 60));
+    }
+
+    #[test]
+    fn a_date_the_camera_never_set_is_no_date() {
+        assert_eq!(iso_date("0000:00:00 00:00:00"), None);
+        assert_eq!(iso_date("2026:13:01 00:00:00"), None);
+        assert_eq!(iso_date("2026:04:32 00:00:00"), None);
+        assert_eq!(iso_date("2026:04:14 24:00:00"), None);
+        assert_eq!(iso_date("2026:04:14 09:60:00"), None);
+        assert_eq!(
+            iso_date("2026:04:14 09:30:00").as_deref(),
+            Some("2026-04-14T09:30:00")
+        );
+    }
+
+    #[test]
+    fn rating_as_element_text_and_a_seq_of_keywords_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = jpeg(dir.path(), "IMG.jpg", None);
+        std::fs::write(
+            dir.path().join("IMG.jpg.xmp"),
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:xmp="http://ns.adobe.com/xap/1.0/">
+<xmp:Rating>4</xmp:Rating>
+<dc:subject><rdf:Seq><rdf:li>one</rdf:li><rdf:li>two</rdf:li></rdf:Seq></dc:subject>
+</rdf:Description></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        let info = read_info(&path);
+        assert_eq!(info.rating, Some(4));
+        assert_eq!(info.keywords, vec!["one".to_string(), "two".to_string()]);
+    }
+
+    #[test]
+    fn a_sidecar_with_a_utf8_bom_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = jpeg(dir.path(), "IMG.jpg", None);
+        let mut bytes = vec![0xEF, 0xBB, 0xBF];
+        bytes.extend_from_slice(sidecar("Kiyomizu", 5).as_bytes());
+        std::fs::write(dir.path().join("IMG.jpg.xmp"), bytes).unwrap();
+        assert_eq!(read_info(&path).title, "Kiyomizu");
+    }
+
+    #[test]
+    fn a_very_deep_sidecar_is_refused_not_overflowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = jpeg(dir.path(), "IMG.jpg", None);
+        let deep = format!("{}{}", "<a>".repeat(5000), "</a>".repeat(5000));
+        std::fs::write(dir.path().join("IMG.jpg.xmp"), deep).unwrap();
+        assert_eq!(read_info(&path), PhotoInfo::default());
+    }
+
+    #[test]
+    fn an_oversized_sidecar_is_empty() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = jpeg(dir.path(), "IMG.jpg", None);
+        let mut big = sidecar("Big", 5);
+        big.push_str(&" ".repeat(crate::xmp::MAX_PACKET));
+        std::fs::write(dir.path().join("IMG.jpg.xmp"), big).unwrap();
+        assert_eq!(read_info(&path), PhotoInfo::default());
+    }
+
+    #[test]
+    fn expand_skips_apple_double_files() {
+        let dir = tempfile::tempdir().unwrap();
+        write_test_photos(dir.path(), 1).unwrap();
+        std::fs::write(dir.path().join("._photo-01.jpg"), "x").unwrap();
+        assert_eq!(
+            expand(&[dir.path().to_path_buf()]),
+            vec![dir.path().join("photo-01.jpg")]
+        );
     }
 }

@@ -22,6 +22,10 @@ const XML: &str = "http://www.w3.org/XML/1998/namespace";
 /// The largest packet read: anything larger is taken to be damaged.
 pub const MAX_PACKET: usize = 4 * 1024 * 1024;
 
+/// The deepest nesting read: a deeper tree is taken to be damaged (and
+/// could overflow the stack when dropped).
+const MAX_DEPTH: usize = 64;
+
 /// A property Tidings reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Prop {
@@ -256,7 +260,12 @@ fn parse(src: &str) -> Option<Node> {
         let event = r.read_event().ok()?;
         let end = usize::try_from(r.buffer_position()).ok()?;
         match event {
-            Event::Start(e) => stack.push(node_of(&r, e.name(), src, at, end)),
+            Event::Start(e) => {
+                if stack.len() > MAX_DEPTH {
+                    return None;
+                }
+                stack.push(node_of(&r, e.name(), src, at, end));
+            }
             Event::Empty(e) => {
                 let node = node_of(&r, e.name(), src, at, end);
                 stack.last_mut()?.kids.push(node);
@@ -310,6 +319,7 @@ pub fn read(packet: &[u8]) -> Info {
     if packet.len() > MAX_PACKET {
         return info;
     }
+    let packet = packet.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(packet);
     let Ok(src) = std::str::from_utf8(packet) else {
         return info;
     };
