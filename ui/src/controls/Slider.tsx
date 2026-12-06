@@ -74,6 +74,7 @@ export function Slider({
         max={max}
         step={step}
         value={value}
+        aria-valuetext={format(value)}
         disabled={disabled}
         style={fill}
         onChange={(e) => onChange(Number(e.target.value))}

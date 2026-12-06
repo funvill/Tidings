@@ -87,7 +87,8 @@ export function ColourChoice({ label, value, inherited, onChange }: ColourChoice
   const choose = (kind: string) => {
     if (kind === "same") onChange(null, false);
     else if (kind === "white" || kind === "black") onChange({ kind }, false);
-    else if (shown.kind !== "srgb") onChange({ kind: "srgb", ...rgbOf(shown) }, false);
+    // From the colour shown: the book's, when the page or photo has none of its own.
+    else if (value?.kind !== "srgb") onChange({ kind: "srgb", ...rgbOf(shown) }, false);
   };
   return (
     <div className="td-panel__colour">
@@ -156,10 +157,12 @@ interface StyleControlsProps {
   style: TextStyle;
   /** Changes the style; `live` while a slider or colour field moves. */
   onChange: (patch: Partial<TextStyle>, live: boolean) => void;
+  /** When a run of size changes ends; the run is settled by default. */
+  onCommit?: () => void;
 }
 
 /** Font, size, bold, colour and alignment. */
-export function StyleControls({ style, onChange }: StyleControlsProps) {
+export function StyleControls({ style, onChange, onCommit = settle }: StyleControlsProps) {
   return (
     <>
       <SelectField
@@ -176,7 +179,7 @@ export function StyleControls({ style, onChange }: StyleControlsProps) {
         step={0.5}
         format={editorText.points}
         onChange={(size) => onChange({ size }, true)}
-        onCommit={settle}
+        onCommit={onCommit}
       />
       <Checkbox label={editorText.bold} checked={style.bold} onChange={(bold) => onChange({ bold }, false)} />
       <ColourChoice label={editorText.colour} value={style.color} onChange={(color, live) => color !== null && onChange({ color }, live)} />
@@ -204,6 +207,8 @@ interface LiveTextProps {
   /** Why a text can't go in the book; it is then shown, and kept out, until fixed or the field is left. */
   validate?: (text: string) => string | undefined;
   multiline?: boolean;
+  /** The text as it goes in the book once the field is left, e.g. trimmed; runs on in the same undo step. */
+  tidy?: (text: string) => string;
 }
 
 /**
@@ -212,7 +217,7 @@ interface LiveTextProps {
  * refuses, it takes the whole run back. While it has the focus it shows what
  * was typed, even text kept out of the book; otherwise the book's value.
  */
-export function LiveText({ label, runKey, value, onLive, validate, multiline = false }: LiveTextProps) {
+export function LiveText({ label, runKey, value, onLive, validate, multiline = false, tidy }: LiveTextProps) {
   const [typed, setTyped] = useState<string | null>(null);
   const shown = typed ?? value;
   const bad = typed === null ? undefined : validate?.(typed);
@@ -227,6 +232,7 @@ export function LiveText({ label, runKey, value, onLive, validate, multiline = f
     onBlur: () => {
       // Left on a text the book can't take: back to what it was before.
       if (typed !== null && validate?.(typed) !== undefined) useBook.getState().revertRun(runKey);
+      else if (typed !== null && tidy !== undefined && tidy(typed) !== typed) onLive(tidy(typed));
       setTyped(null);
       settle();
     },

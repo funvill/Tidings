@@ -16,8 +16,19 @@ export const useSavedLayouts = create<SavedLayouts>()(() => ({ layouts: [], load
 
 let loading: Promise<void> | null = null;
 
-const isFrac = (r: unknown): boolean =>
-  typeof r === "object" && r !== null && ["x", "y", "w", "h"].every((k) => Number.isFinite((r as Record<string, unknown>)[k]));
+/** The ids the shell keeps a layout under. */
+const ID = /^[A-Za-z0-9_-]{1,100}$/;
+/** How far past the page a fraction may reach, for rounding. */
+const SLACK = 1e-6;
+
+/** A rect in fractions of its box, inside the box and not empty. */
+function isFrac(r: unknown): boolean {
+  if (typeof r !== "object" || r === null) return false;
+  const v = r as Record<string, unknown>;
+  if (!["x", "y", "w", "h"].every((k) => typeof v[k] === "number" && Number.isFinite(v[k]))) return false;
+  const { x, y, w, h } = v as { x: number; y: number; w: number; h: number };
+  return x >= -SLACK && y >= -SLACK && w > 0 && h > 0 && x + w <= 1 + SLACK && y + h <= 1 + SLACK;
+}
 
 /** A saved layout from its JSON text; null when it is not one. Every field it was saved with is kept. */
 export function readLayout(json: string): LayoutDef | null {
@@ -29,14 +40,14 @@ export function readLayout(json: string): LayoutDef | null {
   }
   if (typeof value !== "object" || value === null) return null;
   const d = value as Partial<LayoutDef>;
-  if (typeof d.id !== "string" || typeof d.name !== "string") return null;
+  if (typeof d.id !== "string" || !ID.test(d.id) || typeof d.name !== "string") return null;
   if (d.scope !== "page" && d.scope !== "spread") return null;
   if (!Array.isArray(d.frames) || !d.frames.every(isFrac)) return null;
   const texts = Array.isArray(d.texts) ? d.texts.filter((t) => isFrac(t?.rect) && ["footer", "heading", "column"].includes(t?.role)) : [];
   return { ...(d as LayoutDef), bleed: d.bleed === true, captions: d.captions === true, texts, builtIn: false };
 }
 
-/** Reads the saved layouts once; a failure leaves none. */
+/** Reads the saved layouts once; a failure leaves none, and the next call tries again. */
 export function loadSavedLayouts(): Promise<void> {
   loading ??= api.layoutsList().then(
     (list) => {
@@ -52,7 +63,10 @@ export function loadSavedLayouts(): Promise<void> {
       const kept = useSavedLayouts.getState().layouts.filter((d) => !seen.has(d.id));
       useSavedLayouts.setState({ layouts: [...layouts, ...kept], loaded: true });
     },
-    () => useSavedLayouts.setState({ loaded: true }),
+    () => {
+      loading = null;
+      useSavedLayouts.setState({ loaded: true });
+    },
   );
   return loading;
 }

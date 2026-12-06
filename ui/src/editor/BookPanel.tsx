@@ -1,5 +1,6 @@
+import { useRef } from "react";
 import { BLURB_12, maxPages, type Paper } from "../book/blurb";
-import { setSpacing } from "../book/edit";
+import { setCaptionStyle, setSpacing, spacingPlan, type Relayout } from "../book/edit";
 import { pageCount, type Book, type TextStyle } from "../book/model";
 import { useBook } from "../book/store";
 import { Checkbox, SelectField, showToast, Slider } from "../controls";
@@ -35,8 +36,31 @@ export function BookPanel({ book }: { book: Book }) {
     if (p !== settings.paper) useBook.getState().change(editorText.changePaper, (d) => void (d.settings.paper = p));
   };
 
-  const style = (which: "captionStyle" | "textStyle") => (patch: Partial<TextStyle>, live: boolean) =>
-    liveChange(editorText.changeStyle, live ? which : undefined, (d) => void (d.settings[which] = { ...d.settings[which], ...patch }));
+  // The pages a run of spacing changes lays out again are found once, at its
+  // start, from the book as it was; each step after only applies them.
+  const plan = useRef<{ key: string; pages: Relayout[] } | null>(null);
+  const planFor = (key: string): Relayout[] => {
+    if (plan.current?.key !== key) {
+      const now = useBook.getState().book;
+      plan.current = { key, pages: now ? spacingPlan(now, all) : [] };
+    }
+    return plan.current.pages;
+  };
+  const endRun = () => {
+    plan.current = null;
+    settle();
+  };
+  const spacing = (key: "margin" | "gap", value: number) => {
+    const pages = planFor(key);
+    liveChange(editorText.spacingStep, key, (d) => setSpacing(d, { [key]: value }, all, pages));
+  };
+
+  const textStyle = (patch: Partial<TextStyle>, live: boolean) =>
+    liveChange(editorText.changeStyle, live ? "textStyle" : undefined, (d) => void (d.settings.textStyle = { ...d.settings.textStyle, ...patch }));
+  const captionStyle = (patch: Partial<TextStyle>, live: boolean) => {
+    const pages = live && patch.size !== undefined ? planFor("caption-size") : undefined;
+    liveChange(editorText.changeStyle, live ? "captionStyle" : undefined, (d) => setCaptionStyle(d, patch, all, pages));
+  };
 
   return (
     <>
@@ -45,6 +69,7 @@ export function BookPanel({ book }: { book: Book }) {
         runKey="title"
         value={book.title}
         validate={(t) => (t.trim() === "" ? editorText.needsTitle : undefined)}
+        tidy={(t) => t.trim()}
         onLive={(t) => liveChange(editorText.changeBook, "title", (d) => void (d.title = t))}
       />
       <LiveText
@@ -74,8 +99,8 @@ export function BookPanel({ book }: { book: Book }) {
         max={72}
         step={STEP}
         format={inches}
-        onChange={(margin) => liveChange(editorText.spacingStep, "margin", (d) => setSpacing(d, { margin }, all))}
-        onCommit={settle}
+        onChange={(margin) => spacing("margin", margin)}
+        onCommit={endRun}
       />
       <Slider
         label={editorText.gap}
@@ -84,8 +109,8 @@ export function BookPanel({ book }: { book: Book }) {
         max={36}
         step={STEP}
         format={inches}
-        onChange={(gap) => liveChange(editorText.spacingStep, "gap", (d) => setSpacing(d, { gap }, all))}
-        onCommit={settle}
+        onChange={(gap) => spacing("gap", gap)}
+        onCommit={endRun}
       />
       <Group title={editorText.border}>
         <Checkbox
@@ -111,10 +136,10 @@ export function BookPanel({ book }: { book: Book }) {
         />
       </Group>
       <Group title={editorText.captions}>
-        <StyleControls style={settings.captionStyle} onChange={style("captionStyle")} />
+        <StyleControls style={settings.captionStyle} onChange={captionStyle} onCommit={endRun} />
       </Group>
       <Group title={editorText.texts} hint={editorText.textsHint}>
-        <StyleControls style={settings.textStyle} onChange={style("textStyle")} />
+        <StyleControls style={settings.textStyle} onChange={textStyle} />
       </Group>
     </>
   );

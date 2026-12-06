@@ -1,18 +1,20 @@
 import { produce } from "immer";
 import { useState } from "react";
 import type { PhotoRecord } from "../api";
-import { clearFrame, fillFrame, moveItems, resizeItem, setCaption, setFrameBorder } from "../book/edit";
+import { BLURB_12 } from "../book/blurb";
+import { boundsFor, clearFrame, fillFrame, moveItems, resizeItem, setCaption, setFrameBorder } from "../book/edit";
 import { LOW_DPI_WARN, printedDpi } from "../book/dpi";
 import type { Book, Frame } from "../book/model";
 import { hasBorder, printedFrame } from "../book/printList";
 import { useBook } from "../book/store";
 import { Button, Chip, TextField } from "../controls";
 import { editorText, longDate } from "../text/editor";
+import { missingChars, useCoverage } from "./coverage";
 import { Choice, Group, LiveText, liveChange, Note } from "./panelParts";
 import { requestCrop } from "./requests";
 import { inchesText, pointsFromInches } from "./units";
 
-const FOLD = 846;
+const FOLD = BLURB_12.trim;
 
 /** A number of inches typed in, which changes the book when the field is left or Enter is pressed. */
 function InchField({ label, points, onCommit }: { label: string; points: number; onCommit: (points: number) => void }) {
@@ -76,7 +78,13 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
   const right = frame.rect.x + frame.rect.w / 2 >= FOLD;
   const x0 = right ? FOLD : 0;
   const r = frame.rect;
+  // A typed size reaches at most to the spread's far edge, bleed included.
+  const bounds = boundsFor(book, index);
+  const maxW = bounds.x + bounds.w - r.x;
+  const maxH = bounds.y + bounds.h - r.y;
   const st = () => useBook.getState();
+  const coverage = useCoverage();
+  const family = book.settings.captionStyle.family;
 
   const info = photo?.info;
   const chips = [
@@ -86,6 +94,8 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
     [editorText.chipPlace, info?.place],
   ] as const;
   const offered = chips.filter((c): c is readonly [(v: string) => string, string] => typeof c[1] === "string" && c[1].trim() !== "");
+  const captionMissing = missingChars(frame.caption, family, coverage);
+  const chipsMissing = missingChars(offered.map(([, v]) => v).join(" "), family, coverage);
   const add = (words: string) => {
     const now = st().book?.spreads[index]?.frames.find((f) => f.id === frame.id)?.caption ?? "";
     const next = now.trim() === "" ? words.trim() : `${now.trimEnd()} · ${words.trim()}`;
@@ -123,6 +133,7 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
         multiline
         onLive={(t) => liveChange(editorText.caption, `caption-${frame.id}`, (d) => setCaption(d, frame.id, t))}
       />
+      {captionMissing.length > 0 && <Note tone="warn">{editorText.cantPrintList(captionMissing)}</Note>}
       {offered.length > 0 && (
         <div className="td-panel__chips" role="group" aria-label={editorText.suggestions}>
           {offered.map(([name, value]) => (
@@ -130,6 +141,7 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
           ))}
         </div>
       )}
+      {chipsMissing.length > 0 && <Note tone="warn">{editorText.chipsCantPrint(chipsMissing)}</Note>}
       <Choice
         label={editorText.photoBorder}
         value={frame.border === null ? "same" : frame.border ? "on" : "off"}
@@ -145,8 +157,8 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
         <div className="td-panel__grid">
           <InchField label={editorText.fromLeft} points={r.x - x0} onCommit={(v) => changeIfAny(editorText.moveItems, index, (d) => moveItems(d, [frame.id], v + x0 - r.x, 0))} />
           <InchField label={editorText.fromTop} points={r.y} onCommit={(v) => changeIfAny(editorText.moveItems, index, (d) => moveItems(d, [frame.id], 0, v - r.y))} />
-          <InchField label={editorText.width} points={r.w} onCommit={(v) => changeIfAny(editorText.resizeItem, index, (d) => resizeItem(d, frame.id, "e", v - r.w, 0))} />
-          <InchField label={editorText.height} points={r.h} onCommit={(v) => changeIfAny(editorText.resizeItem, index, (d) => resizeItem(d, frame.id, "s", 0, v - r.h))} />
+          <InchField label={editorText.width} points={r.w} onCommit={(v) => changeIfAny(editorText.resizeItem, index, (d) => resizeItem(d, frame.id, "e", Math.min(v, maxW) - r.w, 0))} />
+          <InchField label={editorText.height} points={r.h} onCommit={(v) => changeIfAny(editorText.resizeItem, index, (d) => resizeItem(d, frame.id, "s", 0, Math.min(v, maxH) - r.h))} />
         </div>
       </Group>
       <div className="td-panel__actions">

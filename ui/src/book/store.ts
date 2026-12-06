@@ -108,6 +108,13 @@ function keepOnScreen(selection: BookState['selection'], book: Book, view: BookV
   return items.length === selection.items.length ? selection : { ...selection, items };
 }
 
+/** The picked page, while the same spread is on screen; null once that spread goes or the view moves. */
+function keepPage(page: BookState['page'], before: Book | null, view: BookView, after: Book, nextView: BookView): BookState['page'] {
+  if (page === null) return null;
+  const was = before?.spreads[view.spreadIndex]?.id;
+  return was !== undefined && after.spreads[nextView.spreadIndex]?.id === was ? page : null;
+}
+
 export const useBook = create<BookState>()((set, get) => {
   const flags = () => ({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
   /** A new book on screen: the first spread, fitted; the guides stay as they were. */
@@ -177,7 +184,8 @@ export const useBook = create<BookState>()((set, get) => {
       runKey = runOn ?? null;
       redoStack = [];
       const view = clampView(get().view, next.spreads.length);
-      set({ book: next, view, selection: keepOnScreen(get().selection, next, view), ...flags(), revision: revision + 1 });
+      const page = keepPage(get().page, book, get().view, next, view);
+      set({ book: next, view, selection: keepOnScreen(get().selection, next, view), page, ...flags(), revision: revision + 1 });
     },
     settle() {
       runKey = null;
@@ -189,7 +197,8 @@ export const useBook = create<BookState>()((set, get) => {
       const step = undoStack.pop();
       if (!step) return;
       const view = clampView(get().view, step.book.spreads.length);
-      set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), ...flags(), revision: revision + 1 });
+      const page = keepPage(get().page, book, get().view, step.book, view);
+      set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), page, ...flags(), revision: revision + 1 });
     },
     undo() {
       runKey = null;
@@ -198,7 +207,8 @@ export const useBook = create<BookState>()((set, get) => {
       if (!book || !step) return;
       redoStack.push({ label: step.label, book });
       const view = clampView(get().view, step.book.spreads.length);
-      set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), ...flags(), revision: revision + 1 });
+      const page = keepPage(get().page, book, get().view, step.book, view);
+      set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), page, ...flags(), revision: revision + 1 });
     },
     redo() {
       runKey = null;
@@ -207,7 +217,8 @@ export const useBook = create<BookState>()((set, get) => {
       if (!book || !step) return;
       undoStack.push({ label: step.label, book });
       const view = clampView(get().view, step.book.spreads.length);
-      set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), ...flags(), revision: revision + 1 });
+      const page = keepPage(get().page, book, get().view, step.book, view);
+      set({ book: step.book, view, selection: keepOnScreen(get().selection, step.book, view), page, ...flags(), revision: revision + 1 });
     },
     setLibrary(photos) {
       set({ library: photos });

@@ -8,10 +8,13 @@ export function inchesText(points: number): string {
   return (points / PER_INCH).toFixed(2);
 }
 
-/** Inches typed in (a trailing "in" is allowed) as points; null when it is not a number. */
+/** A plain decimal: an optional sign, digits, and a point or comma; no exponent, hex or separators. */
+const DECIMAL = /^[+-]?(\d+([.,]\d*)?|[.,]\d+)$/;
+
+/** Inches typed in (a trailing "in" is allowed, and a decimal comma) as points; null when it is not a plain number. */
 export function pointsFromInches(text: string): number | null {
   const cleaned = text.trim().replace(/\s*(in|inch|inches|")$/i, "");
-  if (cleaned === "") return null;
-  const value = Number(cleaned);
+  if (!DECIMAL.test(cleaned)) return null;
+  const value = Number(cleaned.replace(",", "."));
   return Number.isFinite(value) ? value * PER_INCH : null;
 }

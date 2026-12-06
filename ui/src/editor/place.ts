@@ -53,7 +53,8 @@ export function placeOn(spreadId: string, target: DropTarget, ids: readonly stri
 
 /**
  * The library's Place on this page: the photos go where a drop on the
- * first empty frame of the spread on screen would put them. With no empty
+ * first empty frame of the spread on screen would put them, starting at the
+ * selected page when one is. With no empty
  * frame, a toast says none was placed.
  */
 export function placeOnThisPage(ids: readonly string[], back: readonly string[] = []): void {
@@ -62,7 +63,8 @@ export function placeOnThisPage(ids: readonly string[], back: readonly string[] 
   const index = st.view.spreadIndex;
   const spread = book?.spreads[index];
   if (book === null || spread === undefined || ids.length === 0) return;
-  const frameId = firstEmptyFrame(book, index);
+  // From the page picked in the side panel, when one is.
+  const frameId = firstEmptyFrame(book, index, st.page ?? "left");
   if (frameId === null) {
     bringBackAlone(back);
     showToast({ kind: "info", message: editorText.notPlacedNoFrame(ids.length) });

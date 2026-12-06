@@ -17,6 +17,13 @@ describe("lengths in inches", () => {
     expect(pointsFromInches("")).toBeNull();
     expect(pointsFromInches("abc")).toBeNull();
   });
+
+  it("takes a decimal comma or point, and refuses exponents, hex and other number forms", () => {
+    expect(pointsFromInches("1,5")).toBe(108);
+    expect(pointsFromInches(",5")).toBe(36);
+    expect(pointsFromInches("2.")).toBe(144);
+    for (const bad of ["1e3", "0x10", "1_0", "Infinity", "1.2.3", "1,2,3", "+-1", ".", "1 2"]) expect(pointsFromInches(bad)).toBeNull();
+  });
 });
 
 describe("longDate", () => {

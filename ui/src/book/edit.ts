@@ -10,7 +10,7 @@
 
 import { current, isDraft } from 'immer';
 import { BLURB_12, coverSize, maxPages, spinePt } from './blurb';
-import { applyLayout, layoutsFor, shuffleLayout, type LayoutDef } from './layouts';
+import { applyLayout, layoutsFor, onSide, shuffleLayout, textOnSide, type LayoutDef } from './layouts';
 import { pageCount, usedPhotoIds, type Book, type BookSettings, type Color, type Crop, type Frame, type Rect, type Spread, type TextBox, type TextStyle } from './model';
 import type { Handle } from './snap';
 
@@ -138,6 +138,18 @@ export function fitCrop(crop: Crop, photoAspect: number, frameAspect: number, zo
     w,
     h,
   };
+}
+
+/**
+ * A crop that filled a frame of one shape, made to fill a frame of another at
+ * the same zoom and about the same centre. The photo's shape follows from the
+ * crop and the frame it filled. Never stretched.
+ */
+export function refitCrop(crop: Crop, from: Rect, to: Rect): Crop {
+  if (!sound(from) || !sound(to) || from.w <= 0 || from.h <= 0 || to.w <= 0 || to.h <= 0 || crop.w <= 0 || crop.h <= 0) return crop;
+  const photoAspect = (from.w / from.h) * (crop.h / crop.w);
+  const zoom = crop.w / maxCrop(photoAspect, from.w / from.h).w;
+  return fitCrop(crop, photoAspect, to.w / to.h, zoom);
 }
 
 /** `photoAspect` is the upright width over height. A crop wider than the photo is brought inside and given the frame's shape. */
@@ -378,13 +390,7 @@ export function resizeItem(book: Book, id: string, handle: Handle, dx: number, d
     h = Math.max(MIN_SIZE, h + dy);
   }
   Object.assign(r, keepOnSpread({ x, y, w, h }, boundsOf(book, item.spread)));
-  if (item.frame !== undefined && item.frame.crop !== null) {
-    const c = item.frame.crop;
-    // The photo's shape follows from the crop and the frame it filled.
-    const photoAspect = (before.w / before.h) * (c.h / c.w);
-    const zoom = c.w / maxCrop(photoAspect, before.w / before.h).w;
-    item.frame.crop = fitCrop(c, photoAspect, r.w / r.h, zoom);
-  }
+  if (item.frame !== undefined && item.frame.crop !== null) item.frame.crop = refitCrop(item.frame.crop, before, r);
   touch(item.spread);
 }
 
@@ -592,15 +598,7 @@ const SAME = 0.01;
 
 /** The frames on a side as a layout would count them: a spread layout's on both pages. */
 function layoutFrames(spread: Spread, side: Side): Frame[] {
-  return spread.frames.filter((f) => side === 'spread' || onPageForLayout(f.rect, side));
-}
-
-/** The same test applyLayout uses for which frames a side holds (a frame across the fold is on both). */
-function onPageForLayout(rect: Rect, side: 'left' | 'right'): boolean {
-  const fold = BLURB_12.trim;
-  const centre = rect.x + rect.w / 2;
-  if (side === 'left' ? centre < fold : centre >= fold) return true;
-  return rect.x < fold - 1 && rect.x + rect.w > fold + 1;
+  return spread.frames.filter((f) => onSide(f.rect, side));
 }
 
 /** Whether two lists of rects are the same rects, in any order, within SAME. */
@@ -625,18 +623,12 @@ function follows(spread: Spread, side: Side, def: LayoutDef, settings: BookSetti
   if (def.scope === 'page' && side === 'spread') return false;
   const have = layoutFrames(spread, target);
   if (have.length !== def.frames.length) return false;
-  const texts = spread.texts.filter((t) => t.role !== 'free' && (target === 'spread' || textOnPage(t.rect, target)));
+  const texts = spread.texts.filter((t) => t.role !== 'free' && textOnSide(t.rect, target));
   if (have.length === 0 && (def.texts.length === 0 || texts.length !== def.texts.length)) return false;
   const trial: Spread = { ...spread, frames: have.map((f) => ({ ...f, rect: { ...f.rect } })), texts: [] };
   applyLayout(trial, target, def, settings, onlyPage);
   if (!sameRects(have.map((f) => f.rect), trial.frames.map((f) => f.rect))) return false;
   return have.length > 0 || sameRects(texts.map((t) => t.rect), trial.texts.map((t) => t.rect));
-}
-
-/** The test applyLayout uses for which layout texts a page holds: their centre. */
-function textOnPage(rect: Rect, side: 'left' | 'right'): boolean {
-  const centre = rect.x + rect.w / 2;
-  return side === 'left' ? centre < BLURB_12.trim : centre >= BLURB_12.trim;
 }
 
 /**
@@ -668,13 +660,63 @@ function sidesOf(onlyPage: 'left' | 'right' | null): Array<'left' | 'right'> {
 }
 
 /**
- * Sets the book's margin or gap and lays out again, with the new spacing, each
- * page that still follows a layout on every spread that has a `layoutId`, is
- * not edited by hand and is not locked. The photos stay in their frames' order;
- * no page is marked edited by hand. A page whose frames no layout made is left.
+ * Lays a side out again with a layout, as applyLayout does, but keeps what the
+ * person did there: each photo's crop is refitted to its new frame (never
+ * stretched), and when the frame count is the same the frames and layout text
+ * boxes keep their ids and their place in the stacking order, so nothing on
+ * screen is made again.
  */
-export function setSpacing(book: Book, patch: { margin?: number; gap?: number }, all: LayoutDef[]): void {
-  const plans: Array<{ spread: Spread; side: 'left' | 'right'; def: LayoutDef; only: 'left' | 'right' | null }> = [];
+function relay(spread: Spread, side: Side, def: LayoutDef, settings: BookSettings, only: 'left' | 'right' | null): { unplaced: string[] } {
+  const target: Side = def.scope === 'spread' ? 'spread' : side;
+  const frameOrder = spread.frames.map((f) => f.id);
+  const textOrder = spread.texts.map((t) => t.id);
+  const oldFrames = spread.frames
+    .filter((f) => onSide(f.rect, target))
+    .map((f) => ({ id: f.id, photoId: f.photoId, rect: { ...f.rect }, crop: f.crop === null ? null : { ...f.crop } }));
+  const oldTexts = spread.texts.filter((t) => t.role !== 'free' && textOnSide(t.rect, target)).map((t) => ({ id: t.id, role: t.role }));
+  const result = applyLayout(spread, side, def, settings, only);
+  const frames = spread.frames.slice(spread.frames.length - def.frames.length);
+  const texts = spread.texts.slice(spread.texts.length - def.texts.length);
+
+  for (const f of frames) {
+    const was = oldFrames.find((o) => o.photoId !== null && o.photoId === f.photoId);
+    if (was?.crop) f.crop = refitCrop(was.crop, was.rect, f.rect);
+  }
+  if (oldFrames.length === frames.length) {
+    const unused = [...oldFrames];
+    const take = (test: (o: (typeof oldFrames)[number]) => boolean) => {
+      const i = unused.findIndex(test);
+      return i < 0 ? undefined : unused.splice(i, 1)[0];
+    };
+    const ids = frames.map((f) => (f.photoId === null ? undefined : take((o) => o.photoId === f.photoId)));
+    frames.forEach((f, i) => {
+      f.id = (ids[i] ?? take((o) => o.photoId === null) ?? take(() => true))!.id;
+    });
+    const byId = new Map(spread.frames.map((f) => [f.id, f]));
+    spread.frames = frameOrder.map((id) => byId.get(id)!);
+  }
+  if (oldTexts.length === texts.length && texts.every((t, i) => t.role === oldTexts[i]!.role)) {
+    texts.forEach((t, i) => (t.id = oldTexts[i]!.id));
+    const byId = new Map(spread.texts.map((t) => [t.id, t]));
+    spread.texts = textOrder.map((id) => byId.get(id)!);
+  }
+  return result;
+}
+
+/** A page, or a spread layout's two pages, to lay out again with its layout once a setting changes. */
+export interface Relayout {
+  spreadId: string;
+  side: 'left' | 'right';
+  layoutId: string;
+}
+
+/**
+ * The pages that follow a layout with the settings as they are now, on every
+ * spread that has a `layoutId`, is not edited by hand and is not locked. Take
+ * it before a spacing setting changes, and once for a run of changes.
+ */
+export function spacingPlan(book: Book, all: LayoutDef[]): Relayout[] {
+  const plan: Relayout[] = [];
   for (const spread of book.spreads) {
     if (spread.layoutId === null || spread.editedByHand || spread.locked) continue;
     const only = onlyPageOf(book, spread);
@@ -686,26 +728,67 @@ export function setSpacing(book: Book, patch: { margin?: number; gap?: number },
       const key = def.scope === 'spread' ? 'spread' : side;
       if (done.has(key)) continue;
       done.add(key);
-      plans.push({ spread, side, def, only });
+      plan.push({ spreadId: spread.id, side, layoutId: def.id });
     }
   }
-  if (patch.margin !== undefined && Number.isFinite(patch.margin)) book.settings.margin = Math.max(0, patch.margin);
-  if (patch.gap !== undefined && Number.isFinite(patch.gap)) book.settings.gap = Math.max(0, patch.gap);
-  for (const { spread, side, def, only } of plans) {
-    const layoutId = spread.layoutId;
-    applyLayout(spread, side, def, book.settings, only);
-    spread.layoutId = layoutId;
+  return plan;
+}
+
+/** Lays out again, with the book's settings now, each page of a plan. The spreads keep their `layoutId`. */
+function followPlan(book: Book, plan: Relayout[], all: LayoutDef[]): void {
+  const spreads = new Map(book.spreads.map((s) => [s.id, s]));
+  const defs = new Map(all.map((d) => [d.id, d]));
+  for (const { spreadId, side, layoutId } of plan) {
+    const spread = spreads.get(spreadId);
+    const def = defs.get(layoutId);
+    if (spread === undefined || def === undefined) continue;
+    const kept = spread.layoutId;
+    relay(spread, side, def, book.settings, onlyPageOf(book, spread));
+    spread.layoutId = kept;
   }
 }
 
 /**
+ * Sets the book's margin or gap and lays out again, with the new spacing, the
+ * pages in `plan` (by default, the pages that follow a layout now). Photos stay
+ * in their frames' order with their crops; no page is marked edited by hand. A
+ * page whose frames no layout made is left.
+ */
+export function setSpacing(book: Book, patch: { margin?: number; gap?: number }, all: LayoutDef[], plan?: Relayout[]): void {
+  const todo = plan ?? spacingPlan(book, all);
+  if (patch.margin !== undefined && Number.isFinite(patch.margin)) book.settings.margin = Math.max(0, patch.margin);
+  if (patch.gap !== undefined && Number.isFinite(patch.gap)) book.settings.gap = Math.max(0, patch.gap);
+  followPlan(book, todo, all);
+}
+
+/**
+ * Changes the Captions style. Every layout caption line in the book (the
+ * footer boxes, on every spread and the cover) takes it; free text boxes keep
+ * theirs. The caption size sets the room under captions and the height of the
+ * caption line, so a size change lays out again the pages in `plan` (by
+ * default, the pages that follow a layout before the change), as setSpacing
+ * does.
+ */
+export function setCaptionStyle(book: Book, patch: Partial<TextStyle>, all: LayoutDef[], plan?: Relayout[]): void {
+  const next = { ...book.settings.captionStyle, ...patch };
+  if (!Number.isFinite(next.size) || next.size <= 0) next.size = book.settings.captionStyle.size;
+  const todo = next.size !== book.settings.captionStyle.size ? (plan ?? spacingPlan(book, all)) : [];
+  book.settings.captionStyle = next;
+  for (const spread of everySpread(book)) {
+    for (const t of spread.texts) if (t.role === 'footer') t.style = { ...next };
+  }
+  followPlan(book, todo, all);
+}
+
+/**
  * Applies a layout to a page side (a spread layout to both pages) as the
- * person's own choice. Returns the photos the book still has that found no
- * frame, which go to Not placed.
+ * person's own choice. A photo that stays placed keeps its crop, refitted.
+ * Returns the photos the book still has that found no frame, which go to Not
+ * placed.
  */
 export function chooseLayout(book: Book, spreadId: string, side: 'left' | 'right', def: LayoutDef): string[] {
   const spread = findSpread(book, spreadId);
-  const { unplaced } = applyLayout(spread, side, def, book.settings, onlyPageOf(book, spread));
+  const { unplaced } = relay(spread, side, def, book.settings, onlyPageOf(book, spread));
   touch(spread);
   return unplaced.filter((id) => !book.removed.includes(id));
 }
@@ -729,21 +812,37 @@ export function shufflePage(book: Book, spreadId: string, side: 'left' | 'right'
 }
 
 /**
- * Lays a page out edge to edge (no margin, so frames at the trim bleed when
- * printed) or back inside the book's margin, with the layout it follows, or
- * else the first with as many frames as it has.
+ * Whether a page can be laid out edge to edge, and whether it is: the layout
+ * it follows inside the book's margin or with none. A page that follows no
+ * layout, or whose layout runs to the edge already, has nothing to change.
  */
-export function setEdgeToEdge(book: Book, spreadId: string, side: 'left' | 'right', on: boolean, all: LayoutDef[]): void {
-  const spread = findSpread(book, spreadId);
+export function edgeToEdgeOf(
+  book: Book,
+  spread: Spread,
+  side: 'left' | 'right',
+  all: LayoutDef[],
+): { layout: LayoutDef | null; on: boolean; why: 'no-layout' | 'full-bleed' | 'no-margin' | null } {
   const only = onlyPageOf(book, spread);
-  const flush = { ...book.settings, margin: 0 };
-  const def =
-    layoutOn(spread, side, book.settings, all, only) ??
-    layoutOn(spread, side, flush, all, only) ??
-    layoutsFor(spread.frames.filter((f) => onPageForLayout(f.rect, side)).length, 'page', all, only)[0];
-  if (def === undefined) return;
-  applyLayout(spread, side, def, on ? flush : book.settings, only);
+  const inMargin = layoutOn(spread, side, book.settings, all, only);
+  const flush = inMargin === null ? layoutOn(spread, side, { ...book.settings, margin: 0 }, all, only) : null;
+  const layout = inMargin ?? flush;
+  const why = layout === null ? 'no-layout' : layout.bleed ? 'full-bleed' : book.settings.margin <= 0 ? 'no-margin' : null;
+  return { layout, on: why === null && flush !== null, why };
+}
+
+/**
+ * Lays a page out edge to edge (no margin, so frames at the trim bleed when
+ * printed) or back inside the book's margin, with the layout it follows.
+ * Crops are kept, refitted. False, and nothing changed, when edgeToEdgeOf
+ * gives a reason it cannot.
+ */
+export function setEdgeToEdge(book: Book, spreadId: string, side: 'left' | 'right', on: boolean, all: LayoutDef[]): boolean {
+  const spread = findSpread(book, spreadId);
+  const { layout, why } = edgeToEdgeOf(book, spread, side, all);
+  if (layout === null || why !== null) return false;
+  relay(spread, side, layout, on ? { ...book.settings, margin: 0 } : book.settings, onlyPageOf(book, spread));
   touch(spread);
+  return true;
 }
 
 /** Zooms a frame's crop out to the cover fit about its centre. A null crop already fills it. */

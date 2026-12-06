@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { chooseLayout, layoutOn, onlyPageOf, setEdgeToEdge, setLocked, setPagePaper, shufflePage, shuffleTarget, tidyPage } from "../book/edit";
-import { layoutFromPage, layoutsFor, type LayoutDef } from "../book/layouts";
-import type { Book, Frame, Spread } from "../book/model";
+import { chooseLayout, edgeToEdgeOf, framesOn, layoutOn, onlyPageOf, setEdgeToEdge, setLocked, setPagePaper, shufflePage, shuffleTarget, tidyPage } from "../book/edit";
+import { layoutFromPage, layoutsFor, onSide, type LayoutDef } from "../book/layouts";
+import type { Book, Spread } from "../book/model";
 import { useBook } from "../book/store";
 import { Button, Checkbox, Dialog, showToast, TextField } from "../controls";
 import { bookText, problemReason } from "../text/book";
@@ -10,37 +10,53 @@ import { LayoutGallery } from "./LayoutGallery";
 import { ColourChoice, liveChange } from "./panelParts";
 import { deleteLayout, saveLayout, useAllLayouts } from "./savedLayouts";
 
-const FOLD = 846;
-
-/** Whether a frame is on a page for a layout: its centre is there, or it runs across the fold. */
-function onPage(f: Frame, side: "left" | "right"): boolean {
-  const centre = f.rect.x + f.rect.w / 2;
-  if (side === "left" ? centre < FOLD : centre >= FOLD) return true;
-  return f.rect.x < FOLD - 1 && f.rect.x + f.rect.w > FOLD + 1;
-}
+/** The longest name a saved layout takes. */
+const NAME_MAX = 60;
 
 /** The layouts that can go on this page: page layouts, and spread layouts unless it is a first or last page alone. */
 function layoutsHere(all: LayoutDef[], only: "left" | "right" | null): LayoutDef[] {
   return all.filter((d) => d.scope === "page" || layoutsFor(d.frames.length, "spread", [d], only).length > 0);
 }
 
-function SaveLayoutDialog({ onSave, onClose }: { onSave: (name: string) => void; onClose: () => void }) {
+interface SaveLayoutDialogProps {
+  /** The names taken already, any case. */
+  taken: string[];
+  /** Saves under the trimmed name; the dialog stays open until it settles, and shows a failure. */
+  onSave: (name: string) => Promise<void>;
+  onClose: () => void;
+}
+
+function SaveLayoutDialog({ taken, onSave, onClose }: SaveLayoutDialogProps) {
   const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const trimmed = name.trim();
+  const clash = taken.some((t) => t.trim().toLowerCase() === trimmed.toLowerCase());
+  const why = trimmed === "" ? editorText.needsLayoutName : clash ? editorText.layoutNameTaken(trimmed) : undefined;
   const save = () => {
-    if (trimmed !== "") onSave(trimmed);
+    if (why !== undefined || busy) return;
+    setBusy(true);
+    setFailed(null);
+    onSave(trimmed).then(onClose, (e: unknown) => {
+      setBusy(false);
+      setFailed(editorText.couldNotSaveLayout(problemReason(e)));
+    });
   };
   return (
     <Dialog
       open
       title={editorText.saveLayoutTitle}
-      onClose={onClose}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
       dirty={name !== ""}
       actions={
         <>
-          <Button onClick={onClose}>{bookText.cancel}</Button>
-          <Button kind="primary" disabledReason={trimmed === "" ? editorText.needsLayoutName : undefined} onClick={save}>
-            {editorText.saveLayout}
+          <Button onClick={onClose} disabledReason={busy ? editorText.savingLayout : undefined}>
+            {bookText.cancel}
+          </Button>
+          <Button kind="primary" busy={busy} disabledReason={why} onClick={save}>
+            {busy ? editorText.savingLayout : editorText.saveLayout}
           </Button>
         </>
       }
@@ -51,7 +67,20 @@ function SaveLayoutDialog({ onSave, onClose }: { onSave: (name: string) => void;
           save();
         }}
       >
-        <TextField label={editorText.layoutName} value={name} onChange={setName} autoComplete="off" />
+        <TextField
+          label={editorText.layoutName}
+          value={name}
+          onChange={(v) => setName(v.slice(0, NAME_MAX))}
+          maxLength={NAME_MAX}
+          autoComplete="off"
+          {...(clash ? { error: editorText.layoutNameTaken(trimmed) } : {})}
+        />
+        <p className="td-panel__hint">{editorText.layoutNameLimit(NAME_MAX)}</p>
+        {failed !== null && (
+          <p className="td-panel__note td-panel__note--warn" role="alert">
+            {failed}
+          </p>
+        )}
       </form>
     </Dialog>
   );
@@ -64,38 +93,39 @@ function SaveLayoutDialog({ onSave, onClose }: { onSave: (name: string) => void;
 export function PagePanel({ book, index, side }: { book: Book; index: number; side: "left" | "right" }) {
   const all = useAllLayouts();
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState<LayoutDef | null>(null);
   const spread = book.spreads[index] as Spread;
   const only = onlyPageOf(book, spread);
   const here = useMemo(() => layoutsHere(all, only), [all, only]);
-  const flush = { ...book.settings, margin: 0 };
-  const inMargin = layoutOn(spread, side, book.settings, all, only);
-  const edge = inMargin === null ? layoutOn(spread, side, flush, all, only) : null;
-  const current = inMargin ?? edge;
-  const frames = spread.frames.filter((f) => onPage(f, side));
-  const photos = frames.filter((f) => f.photoId !== null && !book.removed.includes(f.photoId)).length;
+  const edge = edgeToEdgeOf(book, spread, side, all);
+  const current = edge.layout;
+  const frames = spread.frames.filter((f) => onSide(f.rect, side));
+  // The same count Tidy makes: the photos the book has, in frames whose centre is on this page.
+  const photos = framesOn(spread, side).filter((f) => f.photoId !== null && !book.removed.includes(f.photoId)).length;
+  const edgeNote =
+    edge.why === "no-layout" ? editorText.noLayoutForEdge : edge.why === "full-bleed" ? editorText.edgeAlready : edge.why === "no-margin" ? editorText.noMargin : editorText.edgeToEdgeHint;
   const canShuffle = shuffleTarget(book, spread, side, all) !== null;
   const st = () => useBook.getState();
 
   const choose = (def: LayoutDef) => {
+    // The layout the page has already, inside the margin: nothing to do, and no undo step.
+    if (layoutOn(spread, side, book.settings, all, only)?.id === def.id) return;
     let out: string[] = [];
     st().change(editorText.chooseLayout, (d) => void (out = chooseLayout(d, spread.id, side, def)));
     if (out.length > 0) showToast({ kind: "info", message: editorText.movedToNotPlaced(out.length) });
   };
 
   const remove = (def: LayoutDef) => {
+    setDeleting(null);
     deleteLayout(def.id).then(
       () => showToast({ kind: "success", message: editorText.layoutDeleted(def.name) }),
       (e: unknown) => showToast({ kind: "error", message: editorText.couldNotDeleteLayout(problemReason(e)) }),
     );
   };
 
-  const save = (name: string) => {
-    setSaving(false);
-    const def = layoutFromPage(spread, side, name, book.settings, only);
-    saveLayout(def).then(
-      () => showToast({ kind: "success", message: editorText.layoutSaved(name) }),
-      (e: unknown) => showToast({ kind: "error", message: editorText.couldNotSaveLayout(problemReason(e)) }),
-    );
+  const save = async (name: string) => {
+    await saveLayout(layoutFromPage(spread, side, name, book.settings, only));
+    showToast({ kind: "success", message: editorText.layoutSaved(name) });
   };
 
   return (
@@ -126,9 +156,9 @@ export function PagePanel({ book, index, side }: { book: Book; index: number; si
       />
       <Checkbox
         label={editorText.edgeToEdge}
-        description={frames.length === 0 ? editorText.noLayoutForEdge : book.settings.margin === 0 ? editorText.noMargin : editorText.edgeToEdgeHint}
-        checked={edge !== null && book.settings.margin > 0}
-        disabled={frames.length === 0 || book.settings.margin === 0}
+        description={edgeNote}
+        checked={edge.on}
+        disabled={edge.why !== null}
         onChange={(on) => st().change(editorText.edgeToEdge, (d) => setEdgeToEdge(d, spread.id, side, on, all))}
       />
       <Checkbox
@@ -147,8 +177,26 @@ export function PagePanel({ book, index, side }: { book: Book; index: number; si
           {editorText.saveAsLayout}
         </Button>
       </div>
-      <LayoutGallery layouts={here} current={current?.id ?? null} onChoose={choose} onDelete={remove} />
-      {saving && <SaveLayoutDialog onSave={save} onClose={() => setSaving(false)} />}
+      <LayoutGallery layouts={here} current={current?.id ?? null} onChoose={choose} onDelete={setDeleting} />
+      {saving && <SaveLayoutDialog taken={all.map((d) => d.name)} onSave={save} onClose={() => setSaving(false)} />}
+      <Dialog
+        open={deleting !== null}
+        alert
+        title={editorText.deleteLayoutTitle(deleting?.name ?? "")}
+        onClose={() => setDeleting(null)}
+        actions={
+          <>
+            <Button data-autofocus onClick={() => setDeleting(null)}>
+              {editorText.keepLayout}
+            </Button>
+            <Button danger icon="trash" onClick={() => deleting !== null && remove(deleting)}>
+              {editorText.deleteLayout}
+            </Button>
+          </>
+        }
+      >
+        <p>{editorText.deleteLayoutBody}</p>
+      </Dialog>
     </>
   );
 }

@@ -2,13 +2,15 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
-import { applyLayout, BUILT_IN_LAYOUTS, type LayoutDef } from "../book/layouts";
+import { boundsFor, layoutOn } from "../book/edit";
+import { applyLayout, BUILT_IN_LAYOUTS, layoutFromPage, type LayoutDef } from "../book/layouts";
 import { newBook, type Book, type Frame, type TextBox } from "../book/model";
 import { useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
 import { Toasts } from "../controls";
 import { seriousFindings } from "../test/axe";
 import { fake, makeBook, openInApp, photoPaths, photoRecord } from "../test/book";
+import { useSavedLayouts } from "./savedLayouts";
 import { SidePanel } from "./SidePanel";
 import { Stage } from "./Stage";
 
@@ -27,6 +29,10 @@ const lib = [
   photoRecord("C:\\Photos\\c.jpg", { id: "c" }),
   photoRecord("C:\\Photos\\d.jpg", { id: "d" }),
   photoRecord("C:\\Photos\\small.jpg", { id: "small", width: 250, height: 250 }),
+  photoRecord("C:\\Photos\\e.jpg", {
+    id: "e",
+    info: { title: "Flight ✈ home", notes: "", keywords: [], people: [], place: "", alt_text: "", rating: null },
+  }),
 ];
 
 function frame(id: string, rect: Frame["rect"], photoId: string | null = null): Frame {
@@ -140,6 +146,50 @@ describe("the Book panel", () => {
     expect(book().settings.margin).toBe(36);
   });
 
+  it("lays out again the caption-line pages when the caption size moves, restyles their caption line, in one undo step", () => {
+    openWith((b) => laidOut(b, 2, "grid-3x2-text", ["a", "b", "c", "d", "e", "small"]));
+    renderPanel();
+    const captions = within(panel()).getByRole("group", { name: "Captions" });
+    const size = within(captions).getByRole("slider", { name: "Size" });
+    fireEvent.input(size, { target: { value: "14" } });
+    fireEvent.input(size, { target: { value: "18" } });
+    fireEvent.change(size, { target: { value: "18" } });
+    const s = book().spreads[2]!;
+    const footer = s.texts.find((t) => t.role === "footer")!;
+    expect(footer.style.size).toBe(18);
+    expect(footer.rect.h).toBeCloseTo(18 * 1.6);
+    expect(layoutOn(s, "left", book().settings, BUILT_IN_LAYOUTS, null)?.id).toBe("grid-3x2-text");
+    act(() => useBook.getState().undo());
+    expect(book().settings.captionStyle.size).toBe(9);
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("keeps the frames (their ids) while the margin moves", () => {
+    openWith((b) => laidOut(b, 2, "grid-2x2", ["a", "b", "c", "d"]));
+    const ids = book().spreads[2]!.frames.map((f) => f.id);
+    renderPanel();
+    const slider = screen.getByRole("slider", { name: "Margin" });
+    expect(slider).toHaveAttribute("aria-valuetext", "0.50 in");
+    fireEvent.input(slider, { target: { value: "45" } });
+    fireEvent.input(slider, { target: { value: "54" } });
+    fireEvent.change(slider, { target: { value: "54" } });
+    expect(book().spreads[2]!.frames.map((f) => f.id)).toEqual(ids);
+    expect(slider).toHaveAttribute("aria-valuetext", "0.75 in");
+  });
+
+  it("trims the title when the field is left", async () => {
+    openWith();
+    renderPanel();
+    const field = screen.getByRole("textbox", { name: "Title" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "  Kyoto  ");
+    await userEvent.tab();
+    expect(book().title).toBe("Kyoto");
+    expect(field).toHaveValue("Kyoto");
+    act(() => useBook.getState().undo());
+    expect(book().title).toBe("T");
+  });
+
   it("shows the paper's page limit", () => {
     openWith();
     renderPanel();
@@ -210,8 +260,100 @@ describe("the Page panel", () => {
 
     await userEvent.click(within(gallery).getByRole("button", { name: "Layout menu for Our pair" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Delete layout" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete layout" }));
     await waitFor(() => expect(within(gallery).queryByRole("button", { name: "Our pair" })).toBeNull());
     expect(api.layoutsDelete).toHaveBeenCalledWith(id);
+  });
+
+  it("sets the page's own colour from the book's custom one when Custom is chosen", async () => {
+    openWith((b) => void (b.settings.paperColor = { kind: "srgb", r: 10, g: 20, b: 30 }));
+    act(() => useBook.getState().selectPage("left"));
+    renderPanel();
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Paper colour for this page" }), "custom");
+    expect(book().spreads[2]!.paper.left).toEqual({ kind: "srgb", r: 10, g: 20, b: 30 });
+  });
+
+  it("says why Edge to edge can't be used on a page arranged by hand or already full-bleed", () => {
+    openWith((b) => void (b.spreads[2]!.frames = [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]));
+    act(() => useBook.getState().selectPage("left"));
+    const { unmount } = renderPanel();
+    expect(screen.getByRole("checkbox", { name: "Edge to edge" })).toBeDisabled();
+    expect(screen.getByText("Edge to edge works on a page that follows a layout; this one was arranged by hand.")).toBeInTheDocument();
+    unmount();
+    openWith((b) => laidOut(b, 2, "full-page", ["a"]));
+    act(() => useBook.getState().selectPage("left"));
+    renderPanel();
+    expect(screen.getByRole("checkbox", { name: "Edge to edge" })).toBeDisabled();
+    expect(screen.getByText("This page's layout already runs to the edge of the paper.")).toBeInTheDocument();
+  });
+
+  it("does nothing when the layout the page has is chosen again", async () => {
+    openWith((b) => laidOut(b, 2, "grid-2x2", ["a", "b", "c", "d"]));
+    act(() => useBook.getState().selectPage("left"));
+    renderPanel();
+    await userEvent.click(within(panel()).getByRole("button", { name: "2 × 2 grid" }));
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("counts for Tidy only the photos whose centre is on the page, as Tidy does", () => {
+    openWith((b) => void (b.spreads[2]!.frames = [frame("f1", { x: 800, y: 100, w: 200, h: 200 }, "a")]));
+    act(() => useBook.getState().selectPage("left"));
+    renderPanel();
+    expect(screen.getByRole("button", { name: "Tidy page" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("trims a new layout's name, holds it to 60 characters and refuses a name in use", async () => {
+    openWith((b) => laidOut(b, 2, "side-by-side", ["a", "b"]));
+    act(() => {
+      useSavedLayouts.setState({ layouts: [{ ...layoutFromPage(book().spreads[2]!, "left", "Our pair", book().settings, null), id: "saved-1" }], loaded: true });
+      useBook.getState().selectPage("left");
+    });
+    renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Save as layout…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save as layout" });
+    const name = within(dialog).getByRole("textbox", { name: "Layout name" });
+    await userEvent.type(name, "  our pair ");
+    expect(within(dialog).getByText("There is already a layout called our pair. Choose another name.")).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save layout" }));
+    expect(api.layoutsSave).not.toHaveBeenCalled();
+    await userEvent.clear(name);
+    await userEvent.type(name, "x".repeat(70));
+    expect(name).toHaveValue("x".repeat(60));
+  });
+
+  it("keeps the save dialog open until the save is done, and shows a failure in it", async () => {
+    openWith((b) => laidOut(b, 2, "side-by-side", ["a", "b"]));
+    act(() => useBook.getState().selectPage("left"));
+    vi.mocked(api.layoutsSave).mockRejectedValueOnce(new Error("The disk is full"));
+    renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Save as layout…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save as layout" });
+    await userEvent.type(within(dialog).getByRole("textbox", { name: "Layout name" }), " Pair ");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save layout" }));
+    expect(await within(dialog).findByText(/Couldn't save the layout/)).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: "Save as layout" })).toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save layout" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Save as layout" })).toBeNull());
+    expect(JSON.parse(vi.mocked(api.layoutsSave).mock.calls[1]![1])).toMatchObject({ name: "Pair" });
+  });
+
+  it("asks before deleting a saved layout, naming it", async () => {
+    openWith((b) => laidOut(b, 2, "side-by-side", ["a", "b"]));
+    act(() => {
+      useSavedLayouts.setState({ layouts: [{ ...layoutFromPage(book().spreads[2]!, "left", "Our pair", book().settings, null), id: "saved-1" }], loaded: true });
+      useBook.getState().selectPage("left");
+    });
+    renderPanel();
+    await userEvent.click(screen.getByRole("button", { name: "Layout menu for Our pair" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete layout" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Delete the layout Our pair?" });
+    expect(api.layoutsDelete).not.toHaveBeenCalled();
+    await userEvent.click(within(ask).getByRole("button", { name: "Keep" }));
+    expect(api.layoutsDelete).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Layout menu for Our pair" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Delete layout" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete layout" }));
+    expect(api.layoutsDelete).toHaveBeenCalledWith("saved-1");
   });
 
   it("has no serious accessibility findings", async () => {
@@ -290,6 +432,29 @@ describe("the Photo panel", () => {
     act(() => useBook.getState().selectItems(["f1"]));
     renderPanel();
     expect(within(panel()).getByText("A photo that reaches the edge of the page prints no border.")).toBeInTheDocument();
+  });
+
+  it("flags the characters the caption font can't print, in the caption and in the suggestions", async () => {
+    openWith((b) => void (b.spreads[2]!.frames = [{ ...frame("f1", { x: 100, y: 100, w: 300, h: 200 }, "e"), caption: "Up 😀" }]));
+    act(() => useBook.getState().selectItems(["f1"]));
+    renderPanel();
+    expect(await within(panel()).findByText("The font can't print these characters: 😀")).toBeInTheDocument();
+    expect(within(panel()).getByText("Some suggestions hold characters the font can't print: ✈")).toBeInTheDocument();
+  });
+
+  it("refuses an exponent in an inch field, and holds the width to the spread", async () => {
+    openWith((b) => void (b.spreads[2]!.frames = [frame("f1", { x: 900, y: 100, w: 300, h: 200 }, "a")]));
+    act(() => useBook.getState().selectItems(["f1"]));
+    renderPanel();
+    const width = screen.getByRole("textbox", { name: "Width" });
+    await userEvent.clear(width);
+    await userEvent.type(width, "1e3");
+    expect(screen.getByText("Type a number of inches.")).toBeInTheDocument();
+    await userEvent.clear(width);
+    await userEvent.type(width, "100");
+    await userEvent.tab();
+    const bounds = boundsFor(book(), 2);
+    expect(book().spreads[2]!.frames[0]!.rect.w).toBeCloseTo(bounds.x + bounds.w - 900);
   });
 
   it("has no serious accessibility findings", async () => {

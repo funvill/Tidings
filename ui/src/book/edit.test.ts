@@ -6,10 +6,10 @@ import {
   insertPhoto, keepOnSpread, moveItems, moveSpread, panZoomCrop, placePhoto, removePhotoEverywhere,
   bringToFront, resizeItem, sendToBack, setCaption, setCrop, setFrameBorder, setLocked, setPagePaper, setText, setTextStyle,
   swapPhotos, tidyPage,
-  chooseLayout, fillFrame, layoutOn, setEdgeToEdge, setSpacing, shufflePage,
+  chooseLayout, fillFrame, layoutOn, setCaptionStyle, setEdgeToEdge, setSpacing, shufflePage, spacingPlan,
 } from './edit';
 import { applyLayout, BUILT_IN_LAYOUTS, layoutBox, type LayoutDef } from './layouts';
-import { newBook, type Book } from './model';
+import { newBook, type Book, type Frame } from './model';
 
 const photo = (id: string, width = 4000, height = 3000) => ({ id, width, height });
 const R = (x: number, y: number, w = 100, h = 100) => ({ x, y, w, h });
@@ -744,11 +744,121 @@ describe('setEdgeToEdge', () => {
     expect(layoutOn(b.spreads[3]!, 'right', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('side-by-side');
   });
 
-  it('picks a layout for the frames there when the page follows none', () => {
+  it('changes nothing on a page that follows no layout, or whose layout already runs to the edge', () => {
     const b = bookOf12();
     addFrame(b, spreadId(b), R(100, 100), photo('a'));
-    setEdgeToEdge(b, spreadId(b), 'left', true, BUILT_IN_LAYOUTS);
-    expect(b.spreads[3]!.frames[0]!.rect).toEqual({ x: 0, y: 0, w: 846, h: 846 });
+    b.spreads[3]!.editedByHand = false;
+    expect(setEdgeToEdge(b, spreadId(b), 'left', true, BUILT_IN_LAYOUTS)).toBe(false);
+    expect(b.spreads[3]!.frames[0]!.rect).toEqual(R(100, 100));
+    expect(b.spreads[3]!.editedByHand).toBe(false);
+    const c = bookOf12();
+    laidOut(c, 3, 'left', 'full-page', ['a']);
+    const before = c.spreads[3]!.frames.map((f) => ({ ...f.rect }));
+    expect(setEdgeToEdge(c, spreadId(c), 'left', true, BUILT_IN_LAYOUTS)).toBe(false);
+    expect(c.spreads[3]!.frames.map((f) => f.rect)).toEqual(before);
+  });
+
+  it('keeps each photo\'s crop, refitted to its new frame, on and off', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'right', 'side-by-side', ['a', 'b']);
+    const s = b.spreads[3]!;
+    const a = () => s.frames.find((f) => f.photoId === 'a')!;
+    setCrop(b, a().id, { x: 0.3, y: 0.2, w: 0.2, h: 0.4 }, 4 / 3);
+    s.editedByHand = false;
+    const zoomOf = (f: Frame) => f.crop!.w / maxCropW(4 / 3, f.rect.w / f.rect.h);
+    const zoom = zoomOf(a());
+    const centre = { x: a().crop!.x + a().crop!.w / 2, y: a().crop!.y + a().crop!.h / 2 };
+    for (const on of [true, false]) {
+      expect(setEdgeToEdge(b, spreadId(b), 'right', on, BUILT_IN_LAYOUTS)).toBe(true);
+      const c = a().crop!;
+      expect(c).not.toBeNull();
+      expect(((c.w / c.h) * 4) / 3).toBeCloseTo(a().rect.w / a().rect.h, 6);
+      expect(zoomOf(a())).toBeCloseTo(zoom, 6);
+      expect(c.x + c.w / 2).toBeCloseTo(centre.x, 6);
+      expect(c.y + c.h / 2).toBeCloseTo(centre.y, 6);
+    }
+  });
+});
+
+/** The width of the cover-fit crop, as a share of the photo's width. */
+function maxCropW(photoAspect: number, frameAspect: number): number {
+  const ratio = frameAspect / photoAspect;
+  return ratio >= 1 ? 1 : ratio;
+}
+
+describe('chooseLayout keeps crops', () => {
+  it('refits the crop of a photo that stays placed', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'left', 'grid-2x2');
+    const s = b.spreads[3]!;
+    const a = () => s.frames.find((f) => f.photoId === 'a')!;
+    setCrop(b, a().id, { x: 0.1, y: 0.1, w: 0.3, h: 0.3 }, 4 / 3);
+    const centre = a().crop!.x + a().crop!.w / 2;
+    chooseLayout(b, spreadId(b), 'left', def('mixed-2x2-text'));
+    const c = a().crop!;
+    expect(c).not.toBeNull();
+    expect(((c.w / c.h) * 4) / 3).toBeCloseTo(a().rect.w / a().rect.h, 6);
+    expect(c.x + c.w / 2).toBeCloseTo(centre, 6);
+  });
+});
+
+describe('a caption size change', () => {
+  it('lays out again the pages whose layouts have caption room or a caption line, with the plan from before', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'left', 'grid-3x2-text', ['a', 'b', 'c', 'd', 'e', 'f']);
+    laidOut(b, 4, 'left', 'captions-5x4', Array.from({ length: 20 }, (_, i) => `p${i}`));
+    const size = b.settings.captionStyle.size * 2;
+    setCaptionStyle(b, { size }, BUILT_IN_LAYOUTS);
+    expect(b.settings.captionStyle.size).toBe(size);
+    expect(layoutOn(b.spreads[3]!, 'left', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('grid-3x2-text');
+    expect(layoutOn(b.spreads[4]!, 'left', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('captions-5x4');
+    const footer = b.spreads[3]!.texts.find((t) => t.role === 'footer')!;
+    expect(footer.rect.h).toBeCloseTo(size * 1.6);
+    expect(b.spreads[4]!.frames[0]!.captionSpace).toBeCloseTo(size * 1.6);
+    expect(b.spreads[3]!.editedByHand).toBe(false);
+  });
+
+  it('restyles every layout caption line in the book, and leaves free text boxes', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'left', 'grid-3x2-text', ['a', 'b', 'c', 'd', 'e', 'f']);
+    laidOut(b, 5, 'left', 'grid-3x2-text', ['g', 'h', 'i', 'j', 'k', 'l']);
+    b.spreads[5]!.editedByHand = true;
+    const free = addTextBox(b, spreadId(b, 4), R(100, 100));
+    const freeStyle = { ...b.spreads[4]!.texts[0]!.style };
+    setCaptionStyle(b, { bold: true, family: 'Caveat' }, BUILT_IN_LAYOUTS);
+    for (const i of [3, 5]) {
+      expect(b.spreads[i]!.texts.find((t) => t.role === 'footer')!.style).toMatchObject({ bold: true, family: 'Caveat' });
+    }
+    expect(b.spreads[4]!.texts.find((t) => t.id === free)!.style).toEqual(freeStyle);
+  });
+});
+
+describe('laying out again keeps ids', () => {
+  it('keeps frame and text ids, and their order, when the frame count is the same', () => {
+    const b = bookOf12();
+    laidOut(b, 3, 'left', 'grid-3x2-text', ['a', 'b', 'c', 'd', 'e', 'f']);
+    const s = b.spreads[3]!;
+    const frames = s.frames.map((f) => f.id);
+    const texts = s.texts.map((t) => t.id);
+    setSpacing(b, { margin: 60 }, BUILT_IN_LAYOUTS);
+    expect(s.frames.map((f) => f.id)).toEqual(frames);
+    expect(s.texts.map((t) => t.id)).toEqual(texts);
+    expect(s.frames[0]!.rect.x).not.toBeCloseTo(36);
+  });
+
+  it('takes the plan once and applies it again on each step of a run', () => {
+    const b = bookOf12();
+    laidOut(b, 3);
+    laidOut(b, 4, 'right', 'side-by-side', ['e', 'f']);
+    const plan = spacingPlan(b, BUILT_IN_LAYOUTS);
+    expect(plan).toEqual([
+      { spreadId: spreadId(b, 3), side: 'left', layoutId: 'grid-2x2' },
+      { spreadId: spreadId(b, 4), side: 'right', layoutId: 'side-by-side' },
+    ]);
+    let d = b;
+    for (const margin of [40, 50, 60]) d = produce(d, (x) => setSpacing(x, { margin }, BUILT_IN_LAYOUTS, plan));
+    expect(layoutOn(d.spreads[3]!, 'left', d.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('grid-2x2');
+    expect(layoutOn(d.spreads[4]!, 'right', d.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('side-by-side');
   });
 });
 

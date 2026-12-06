@@ -119,6 +119,17 @@ function pageMenu(book: Book, index: number): MenuEntry[] {
   };
   return [
     {
+      id: "page",
+      label: editorText.pageSettings,
+      icon: "settings",
+      onSelect: () => {
+        const { left } = spreadPages(book, index);
+        useBook.getState().goToSpread(index);
+        useBook.getState().selectPage(left !== null ? "left" : "right");
+      },
+    },
+    "separator",
+    {
       id: "add",
       label: editorText.addAfter,
       icon: "plus",

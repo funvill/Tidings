@@ -2,7 +2,10 @@ import { produce } from "immer";
 import { describe, expect, it } from "vitest";
 import { addFrame } from "../book/edit";
 import { newBook, type Book } from "../book/model";
-import { dropPhotos, movePhotoToPaper } from "./drop";
+import { useBook } from "../book/store";
+import { photoRecord } from "../test/book";
+import { dropPhotos, firstEmptyFrame, movePhotoToPaper } from "./drop";
+import { placeOnThisPage } from "./place";
 
 const photo = (id: string) => ({ id, width: 600, height: 400 });
 const R = (x: number, y: number, w = 200, h = 200) => ({ x, y, w, h });
@@ -51,5 +54,32 @@ describe("movePhotoToPaper", () => {
     const [old, made] = next.spreads[2]!.frames;
     expect(old!.photoId).toBeNull();
     expect(made).toMatchObject({ photoId: "a", caption: "Kyoto", rect: { x: 1059, y: 306, w: 282, h: 188 } });
+  });
+});
+
+describe("Place on this page", () => {
+  /** Spread 2 with an empty frame on each page. */
+  function bothPages(): { book: Book; left: string; right: string } {
+    const book = newBook("t", "premium-matte");
+    const left = addFrame(book, book.spreads[2]!.id, R(100, 100), null);
+    const right = addFrame(book, book.spreads[2]!.id, R(1000, 100), null);
+    return { book, left, right };
+  }
+
+  it("finds the first empty frame from the page asked for, then the other", () => {
+    const { book, left, right } = bothPages();
+    expect(firstEmptyFrame(book, 2)).toBe(left);
+    expect(firstEmptyFrame(book, 2, "right")).toBe(right);
+    const full = produce(book, (d) => void (d.spreads[2]!.frames.find((f) => f.id === right)!.photoId = "a"));
+    expect(firstEmptyFrame(full, 2, "right")).toBe(left);
+  });
+
+  it("starts at the selected page", () => {
+    const { book, right } = bothPages();
+    useBook.getState().open("C:/Books/t.tidings", book, [photoRecord("C:/Photos/x.jpg", { id: "x" })]);
+    useBook.getState().goToSpread(2);
+    useBook.getState().selectPage("right");
+    placeOnThisPage(["x"]);
+    expect(useBook.getState().book!.spreads[2]!.frames.find((f) => f.id === right)!.photoId).toBe("x");
   });
 });

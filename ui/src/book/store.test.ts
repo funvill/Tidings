@@ -412,6 +412,25 @@ describe('book store page selection and run-on changes', () => {
     expect(useBook.getState().canUndo).toBe(false);
   });
 
+  it('forgets the page when the spread on screen goes or the view moves, and keeps it through an edit there', () => {
+    const st = () => useBook.getState();
+    st().goToSpread(2);
+    st().selectPage('left');
+    st().change('Rename', (d) => void (d.title = 'Kept'));
+    expect(st().page).toBe('left');
+    st().change('Delete', (d) => void d.spreads.splice(2, 1));
+    expect(st().page).toBeNull();
+    st().selectPage('right');
+    st().undo();
+    expect(st().page).toBeNull();
+    const last = st().book!.spreads.length - 1;
+    st().goToSpread(last);
+    st().selectPage('left');
+    st().change('Delete last', (d) => void d.spreads.splice(last, 1));
+    expect(st().view.spreadIndex).toBe(last - 1);
+    expect(st().page).toBeNull();
+  });
+
   it('makes one undo step of changes with the same key until settled', () => {
     for (const t of ['K', 'Ky', 'Kyo']) useBook.getState().change('Title', (d) => void (d.title = t), 'title');
     expect(title()).toBe('Kyo');

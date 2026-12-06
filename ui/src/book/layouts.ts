@@ -147,14 +147,15 @@ export function layoutBox(side: Side, def: LayoutDef, settings: BookSettings, on
 }
 
 /** Is this frame or text on that side of the fold? Spread layouts' frames that cross the fold are on both pages. */
-function onSide(rect: Rect, side: Side): boolean {
+export function onSide(rect: Rect, side: Side): boolean {
   if (side === 'spread') return true;
   const centre = rect.x + rect.w / 2;
   if (side === 'left' ? centre < FOLD : centre >= FOLD) return true;
   return rect.x < FOLD - 1 && rect.x + rect.w > FOLD + 1;
 }
 
-function textOnSide(rect: Rect, side: Side): boolean {
+/** Is this layout text on that side? Its centre decides. */
+export function textOnSide(rect: Rect, side: Side): boolean {
   if (side === 'spread') return true;
   const centre = rect.x + rect.w / 2;
   return side === 'left' ? centre < FOLD : centre >= FOLD;
@@ -180,6 +181,15 @@ function frameRect(cell: FracRect, box: Rect, gap: number, captionSpace: number,
 
 function fracRect(r: Rect, box: Rect): FracRect {
   return { x: (r.x - box.x) / box.w, y: (r.y - box.y) / box.h, w: r.w / box.w, h: r.h / box.h };
+}
+
+/** The part of a cell inside its box (a frame placed partly in the margin is pulled in); null when none is. */
+function insideBox(c: FracRect): FracRect | null {
+  const x = Math.max(0, c.x);
+  const y = Math.max(0, c.y);
+  const w = Math.min(1, c.x + c.w) - x;
+  const h = Math.min(1, c.y + c.h) - y;
+  return w > EDGE && h > EDGE ? { x, y, w, h } : null;
 }
 
 /** The inverse of frameRect, in the cell's own box. An edge off the box's edge was shrunk by half the gap. */
@@ -402,16 +412,19 @@ export function layoutFromPage(
     Math.abs(footer.rect.w - whole.w) < 1e-4;
   if (hasStrip) draft.footerLines = 1;
 
-  draft.frames = frames.map((f) => {
-    if (!halves) return cellOf(f, whole, settings.gap, footerScale(draft, whole, settings));
-    const rightHalf = f.rect.x + f.rect.w / 2 >= FOLD;
-    const page = layoutBox(rightHalf ? 'right' : 'left', draft, settings, null);
-    const local = cellOf(f, page, settings.gap, 1);
-    return { x: local.x / 2 + (rightHalf ? 0.5 : 0), y: local.y, w: local.w / 2, h: local.h };
+  draft.frames = frames
+    .map((f) => {
+      if (!halves) return cellOf(f, whole, settings.gap, footerScale(draft, whole, settings));
+      const rightHalf = f.rect.x + f.rect.w / 2 >= FOLD;
+      const page = layoutBox(rightHalf ? 'right' : 'left', draft, settings, null);
+      const local = cellOf(f, page, settings.gap, 1);
+      return { x: local.x / 2 + (rightHalf ? 0.5 : 0), y: local.y, w: local.w / 2, h: local.h };
+    })
+    .map(insideBox)
+    .filter((c): c is FracRect => c !== null);
+  draft.texts = texts.flatMap((t) => {
+    const rect = hasStrip && t === footer ? FOOTER_NOMINAL : insideBox(fracRect(t.rect, whole));
+    return rect === null ? [] : [{ rect, role: t.role as LayoutText['role'] }];
   });
-  draft.texts = texts.map((t) => ({
-    rect: hasStrip && t === footer ? FOOTER_NOMINAL : fracRect(t.rect, whole),
-    role: t.role as LayoutText['role'],
-  }));
   return draft;
 }

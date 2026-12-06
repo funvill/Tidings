@@ -16,6 +16,8 @@ export interface MenuActions {
   /** At a spread point. */
   addText(at: Point): void;
   paste(at: Point): void;
+  /** Shows the page's settings in the side panel. */
+  pageSettings(side: "left" | "right"): void;
 }
 
 const change = (label: string, fn: (d: Book) => void) => useBook.getState().change(label, fn);
@@ -121,9 +123,10 @@ export function textMenu(text: TextBox, actions: MenuActions, ids: readonly stri
   ];
 }
 
-/** The commands for empty paper, at a spread point. */
-export function paperMenu(at: Point, actions: MenuActions): MenuEntry[] {
+/** The commands for empty paper of a page, at a spread point. */
+export function paperMenu(at: Point, side: "left" | "right", actions: MenuActions): MenuEntry[] {
   return [
+    { id: "page", label: editorText.pageSettings, icon: "settings", shortcut: "P", onSelect: () => actions.pageSettings(side) },
     { id: "text", label: editorText.addText, icon: "plus", shortcut: "T", onSelect: () => actions.addText(at) },
     { id: "paste", label: editorText.paste, icon: "copy", shortcut: "Ctrl+V", onSelect: () => actions.paste(at) },
   ];

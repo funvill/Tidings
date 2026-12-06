@@ -156,6 +156,14 @@ describe("PageStrip", () => {
     expect(useBook.getState().book!.spreads[2]!.locked).toBe(false);
   });
 
+  it("goes to a tile's spread and shows its page settings with Page settings", async () => {
+    render(<PageStrip />);
+    fireEvent.contextMenu(tiles()[5]!);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Page settings" }));
+    expect(useBook.getState().view.spreadIndex).toBe(4);
+    expect(useBook.getState().page).toBe("left");
+  });
+
   it("opens the same menu for a tile with a right-click, on that tile's spread", async () => {
     render(<PageStrip />);
     fireEvent.contextMenu(tiles()[5]!);

@@ -78,6 +78,23 @@ describe("selecting", () => {
     expect(selected()).toEqual([]);
   });
 
+  it("picks a page with P: the one under the pointer, else the left; P again switches side, Escape goes back", () => {
+    openWith([]);
+    render(<Stage measure={five} />);
+    spreadEl().focus();
+    fireEvent.keyDown(spreadEl(), { key: "p" });
+    expect(useBook.getState().page).toBe("left");
+    fireEvent.keyDown(spreadEl(), { key: "p" });
+    expect(useBook.getState().page).toBe("right");
+    fireEvent.keyDown(spreadEl(), { key: "P" });
+    expect(useBook.getState().page).toBe("left");
+    fireEvent.keyDown(spreadEl(), { key: "Escape" });
+    expect(useBook.getState().page).toBeNull();
+    fireEvent.pointerMove(spreadEl(), { pointerId: 1, isPrimary: true, buttons: 0, ...client(1200, 400) });
+    fireEvent.keyDown(spreadEl(), { key: "p" });
+    expect(useBook.getState().page).toBe("right");
+  });
+
   it("selects a frame with a click, adds a second with Shift, and clears on empty paper", () => {
     openWith([frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a"), frame("f2", { x: 400, y: 100, w: 200, h: 200 })]);
     render(<Stage measure={five} />);
@@ -369,12 +386,15 @@ describe("the context menu", () => {
     expect(useBook.getState().book!.spreads[2]!.frames[0]!.photoId).toBeNull();
   });
 
-  it("offers Add text and Paste on the paper", async () => {
+  it("offers Page settings, Add text and Paste on the paper", async () => {
     openWith([]);
     render(<Stage measure={five} />);
     fireEvent.contextMenu(spreadEl(), client(1200, 400));
     const names = within(screen.getByRole("menu")).getAllByRole("menuitem").map((m) => m.querySelector(".td-menu__label")!.textContent);
-    expect(names).toEqual(["Add text", "Paste"]);
+    expect(names).toEqual(["Page settings", "Add text", "Paste"]);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Page settings" }));
+    expect(useBook.getState().page).toBe("right");
+    fireEvent.contextMenu(spreadEl(), client(1200, 400));
     await userEvent.click(screen.getByRole("menuitem", { name: "Add text" }));
     await waitFor(() => expect(screen.getByRole("textbox", { name: "Text" })).toBeInTheDocument());
   });

@@ -16,6 +16,7 @@ import {
   swapPhotos,
   type PhotoInfo,
 } from "../book/edit";
+import { BLURB_12 } from "../book/blurb";
 import { spreadPages, type Book, type Crop, type Rect, type TextBox } from "../book/model";
 import { frameParts } from "../book/printList";
 import type { Handle, SnapLine } from "../book/snap";
@@ -502,6 +503,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
     editText: (id) => setEditing({ kind: "text", id }),
     addText: (pt) => addTextAt(pt),
     paste: (pt) => pasteAt(pt),
+    pageSettings: (side) => useBook.getState().selectPage(side),
   };
 
   const menuFor = (pt: Point, hit: ReturnType<typeof hitTest>): MenuEntry[] | null => {
@@ -518,7 +520,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       const t = s.texts.find((x) => x.id === hit.id);
       return t === undefined ? null : textMenu(t, actions, useBook.getState().selection.items);
     }
-    if (hit.kind === "paper") return paperMenu(pt, actions);
+    if (hit.kind === "paper") return paperMenu(pt, hit.side, actions);
     return null;
   };
 
@@ -603,6 +605,14 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
         else startCrop(id);
       } else if ((key === "t" || key === "T") && !e.shiftKey) {
         addTextAt(lastPt.current);
+      } else if ((key === "p" || key === "P") && !e.shiftKey) {
+        // The page under the pointer, else the left; again, the other page.
+        const { left, right } = spreadPages(b, st.view.spreadIndex);
+        const sides = [...(left !== null ? ["left" as const] : []), ...(right !== null ? ["right" as const] : [])];
+        const under = lastPt.current === null ? null : lastPt.current.x < BLURB_12.trim ? "left" : "right";
+        const wanted = st.page !== null ? (st.page === "left" ? "right" : "left") : (under ?? "left");
+        const side = sides.includes(wanted) ? wanted : sides[0];
+        if (side !== undefined) st.selectPage(side);
       } else if ((key === "l" || key === "L") && !e.shiftKey) {
         st.change(s.locked ? editorText.unlockSpread : editorText.lockSpread, (d) => setLocked(d, s.id, !s.locked));
       } else {

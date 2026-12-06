@@ -52,11 +52,12 @@ export function dropPhotos(book: Book, index: number, target: DropTarget, photos
   return { pushedOut, placed: photos.length };
 }
 
-/** The first empty frame on the spread, left page then right, in reading order; null when every frame holds a photo. */
-export function firstEmptyFrame(book: Book, index: number): string | null {
+/** The first empty frame on the spread, from the page `from` (the left by default) then the other, in reading order; null when every frame holds a photo. */
+export function firstEmptyFrame(book: Book, index: number, from: "left" | "right" = "left"): string | null {
   const spread = book.spreads[index];
   if (spread === undefined) return null;
-  return [...readingOrder(spread, "left"), ...readingOrder(spread, "right")].find((f) => isEmpty(book, f))?.id ?? null;
+  const other = from === "left" ? "right" : "left";
+  return [...readingOrder(spread, from), ...readingOrder(spread, other)].find((f) => isEmpty(book, f))?.id ?? null;
 }
 
 /** A frame's photo dragged to empty paper: a new frame there takes the photo and its caption; the old frame stays, empty. */
