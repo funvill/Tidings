@@ -382,6 +382,17 @@ describe('bleed', () => {
     expectUnstretched(p!);
   });
 
+  it('a picture with nothing spare on the bleed side but room on the other is slid, not zoomed', () => {
+    const b = book();
+    // the crop starts at the photo's left edge: no picture left of the frame
+    b.spreads[1]!.frames.push(frame({ x: 0, y: 0, w: 400, h: 300 }, 'p1', { crop: { x: 0, y: 0.1, w: 0.8, h: 0.8 } }));
+    const [p] = photos(blurbPage(b, 2));
+    expectRect(p!.rect, { x: 0, y: 0, w: 409, h: 309 });
+    // same scale (0.818 of the photo for 409 pt), slid 9 pt so the crop stays in the photo
+    expectRect(p!.crop, { x: 0, y: 0.076, w: 0.818, h: 0.824 });
+    expectUnstretched(p!);
+  });
+
   it('a frame off the bottom of a page is extended to the bottom bleed', () => {
     const b = book();
     b.spreads[1]!.frames.push(frame({ x: 100, y: 546, w: 400, h: 300 }, 'p1', { crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } }));

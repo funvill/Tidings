@@ -14,8 +14,10 @@
 //    pushed out to the bleed) takes its crop from that, so the picture is cut
 //    or uncovered but never moved, scaled or stretched. The one exception: a
 //    frame pushed out to the bleed where the picture has nothing left beyond
-//    the frame is zoomed in, uniformly and just enough, so the crop stays
-//    inside the photo (the writer would stretch it otherwise).
+//    the frame on that side is slid (up to the 9 pt of bleed) when the photo
+//    has room on the other side, or else zoomed in, uniformly and just
+//    enough, so the crop stays inside the photo (the writer would stretch it
+//    otherwise). Never stretched.
 //  - A frame edge on or past the top, bottom or outside trim edge is pushed
 //    out to the bleed edge; one already past it stays where it is. The fold is
 //    never extended.
@@ -135,8 +137,9 @@ function extend(r: Rect, t: OuterTrim, bleed: number): Rect {
 
 /**
  * The crop that shows `shown` of a picture placed by `crop` in `frame`. The
- * picture keeps its place and scale; if `shown` runs past the picture's edge,
- * the crop is shrunk uniformly about its centre and slid inside the photo.
+ * picture keeps its place and scale; if `shown` is larger than the photo the
+ * crop is shrunk uniformly about its centre, and if it runs past an edge it
+ * is slid back inside the photo.
  */
 function cropFor(frame: Rect, crop: Crop, shown: Rect): CropFrac {
   const pw = frame.w / crop.w;
