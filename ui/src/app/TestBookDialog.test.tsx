@@ -117,6 +117,33 @@ describe("TestBookDialog", () => {
     expect(write()).not.toHaveAttribute("aria-disabled");
   });
 
+  it("does not say Wrote 2 files when Cancel was pressed during the cover", async () => {
+    let finishCover: () => void = () => {};
+    const exportPdf = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (finishCover = resolve)));
+    const { api } = fakeApi({ exportPdf });
+    const { onClose } = open(api);
+    await choose();
+    await userEvent.click(write());
+    await waitFor(() => expect(exportPdf).toHaveBeenCalledTimes(2));
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => finishCover());
+    expect(await screen.findByText("Export cancelled")).toBeInTheDocument();
+    expect(screen.queryByText(/Wrote 2 files/)).not.toBeInTheDocument();
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("shows a problem when listening for progress fails", async () => {
+    const { api } = fakeApi({ onExportProgress: vi.fn().mockRejectedValue(new Error("no events")) });
+    open(api);
+    await choose();
+    await userEvent.click(write());
+    expect(await screen.findByText(/no events/)).toBeInTheDocument();
+    expect(write()).not.toHaveAttribute("aria-disabled");
+  });
+
   it("has no serious accessibility findings, idle or writing", async () => {
     const { api } = fakeApi({ exportPdf: vi.fn(() => new Promise<void>(() => {})) });
     open(api);

@@ -4,25 +4,17 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tidings_core::fixtures::write_test_photos;
 use tidings_core::print::{Flow, FontSet, OutputIntent, PrintJob, verify_pdf, write_pdf};
-use tidings_core::{ExportProblem, PrintError};
+use tidings_core::{ExportProblem, ExportProgress, PrintError};
 
 /// Set by `export_cancel`; the running export looks at it after each page.
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
 /// The event the page listens to while a PDF is being written.
 const PROGRESS_EVENT: &str = "export-progress";
-
-/// What the page is told after each finished page.
-#[derive(Serialize, Clone)]
-struct Progress {
-    done: usize,
-    total: usize,
-}
 
 /// Writes `job` to `out` with the profile at `icc_path`, then re-opens the
 /// file and checks it. Calls `on_progress(done, total)` after each page and
@@ -36,29 +28,65 @@ pub fn run_export(
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(), ExportProblem> {
+    run_export_checked(
+        job,
+        fonts_dir,
+        icc_path,
+        out,
+        cancel,
+        on_progress,
+        &|file| verify_pdf(file, job),
+    )
+}
+
+/// `run_export` with the check made by `verify`. The PDF is written to a
+/// sibling temporary name and checked there; only a file that passes is
+/// renamed to `out`. On any failure the temporary is removed and an
+/// earlier `out` is left as it was.
+pub fn run_export_checked(
+    job: &PrintJob,
+    fonts_dir: &Path,
+    icc_path: &Path,
+    out: &Path,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(usize, usize),
+    verify: &dyn Fn(&Path) -> Result<(), PrintError>,
+) -> Result<(), ExportProblem> {
     let fonts = FontSet::load(fonts_dir)?;
-    let icc = std::fs::read(icc_path).map_err(|e| PrintError::Write {
-        path: icc_path.display().to_string(),
-        reason: e.to_string(),
+    let icc = std::fs::read(icc_path).map_err(|e| ExportProblem {
+        kind: "ProfileUnreadable".into(),
+        detail: serde_json::json!({
+            "path": icc_path.display().to_string(),
+            "reason": e.to_string(),
+        })
+        .to_string(),
     })?;
     let condition = icc_path
         .file_stem()
         .map_or_else(String::new, |s| s.to_string_lossy().into_owned());
     let intent = OutputIntent { icc, condition };
-    write_pdf(job, &fonts, &intent, out, &mut |done, total| {
+    let mut name = out.as_os_str().to_owned();
+    name.push(".new");
+    let temp = PathBuf::from(name);
+    let result = write_pdf(job, &fonts, &intent, &temp, &mut |done, total| {
         on_progress(done, total);
         if cancel.load(Ordering::SeqCst) {
             Flow::Cancel
         } else {
             Flow::Continue
         }
-    })?;
-    if let Err(e) = verify_pdf(out, job) {
-        // A file that failed its check is not left to be uploaded by mistake.
-        let _ = std::fs::remove_file(out);
-        return Err(e.into());
+    })
+    .and_then(|()| verify(&temp))
+    .and_then(|()| {
+        std::fs::rename(&temp, out).map_err(|e| PrintError::Write {
+            path: out.display().to_string(),
+            reason: e.to_string(),
+        })
+    });
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
     }
-    Ok(())
+    result.map_err(Into::into)
 }
 
 /// Where the book fonts are: the app's bundled resources, or in `tauri dev`
@@ -67,7 +95,13 @@ fn fonts_dir(app: &AppHandle) -> PathBuf {
     let bundled = app.path().resource_dir().ok().map(|d| d.join("fonts"));
     match bundled {
         Some(dir) if dir.join("Inter-Regular.ttf").exists() => dir,
+        // Only a development build may look in the repository.
+        #[cfg(debug_assertions)]
         _ => Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/fonts"),
+        #[cfg(not(debug_assertions))]
+        Some(dir) => dir,
+        #[cfg(not(debug_assertions))]
+        None => PathBuf::from("fonts"),
     }
 }
 
@@ -79,6 +113,14 @@ fn io_problem(path: &Path, e: impl std::fmt::Display) -> ExportProblem {
     .into()
 }
 
+/// A failure with no file to name, such as a task that did not finish.
+fn other_problem(e: impl std::fmt::Display) -> ExportProblem {
+    ExportProblem {
+        kind: "Other".into(),
+        detail: serde_json::json!({ "reason": e.to_string() }).to_string(),
+    }
+}
+
 /// Writes the job as a PDF at `out_path`, with the printer's profile at
 /// `icc_path`. Emits `export-progress` after each page.
 #[tauri::command]
@@ -88,9 +130,8 @@ pub async fn export_pdf(
     out_path: String,
     icc_path: String,
 ) -> Result<(), ExportProblem> {
-    CANCEL.store(false, Ordering::SeqCst);
     let fonts = fonts_dir(&app);
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         run_export(
             &job,
             &fonts,
@@ -98,12 +139,16 @@ pub async fn export_pdf(
             Path::new(&out_path),
             &CANCEL,
             &mut |done, total| {
-                let _ = app.emit(PROGRESS_EVENT, Progress { done, total });
+                let _ = app.emit(PROGRESS_EVENT, ExportProgress { done, total });
             },
         )
     })
     .await
-    .map_err(|e| io_problem(Path::new(""), e))?
+    .map_err(other_problem)?;
+    // A cancel is spent by the export it stopped. A cancel that arrives
+    // before an export starts is kept, so it stops that one.
+    CANCEL.store(false, Ordering::SeqCst);
+    result
 }
 
 /// Stops the export that is running, if any.
@@ -118,7 +163,7 @@ pub async fn make_test_photos(app: AppHandle, count: usize) -> Result<Vec<String
     let dir = app
         .path()
         .app_local_data_dir()
-        .map_err(|e| io_problem(Path::new(""), e))?
+        .map_err(other_problem)?
         .join("test-photos");
     tauri::async_runtime::spawn_blocking(move || {
         write_test_photos(&dir, count)
@@ -126,7 +171,7 @@ pub async fn make_test_photos(app: AppHandle, count: usize) -> Result<Vec<String
             .map_err(|e| io_problem(&dir, e))
     })
     .await
-    .map_err(|e| io_problem(Path::new(""), e))?
+    .map_err(other_problem)?
 }
 
 /// Asks for a folder. None when the person closes the dialog.

@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use ts_rs::{Config, TS, TypeVisitor};
 
 use crate::appdata::Settings;
-use crate::error::ExportProblem;
+use crate::error::{ExportProblem, ExportProgress};
 use crate::import::PhotoRecord;
 use crate::print::PrintJob;
 
@@ -51,6 +51,7 @@ pub fn render() -> BTreeMap<String, String> {
     };
     c.visit::<PrintJob>();
     c.visit::<ExportProblem>();
+    c.visit::<ExportProgress>();
     c.visit::<PhotoRecord>();
     c.visit::<Settings>();
     c.files

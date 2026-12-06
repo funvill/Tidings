@@ -162,6 +162,14 @@ describe('exportProblemSentence', () => {
     expect(sentence('Cancelled', {})).toBe('');
   });
 
+  it('says the profile could not be read, and does not name an empty file', () => {
+    expect(sentence('ProfileUnreadable', { path: 'C:/p/Blurb_ICC_Profile.icc', reason: 'access denied' })).toBe(
+      "Couldn't read the colour profile Blurb_ICC_Profile.icc: access denied.",
+    );
+    expect(sentence('Other', { reason: 'task failed' })).toBe("Couldn't write the PDF: task failed.");
+    expect(sentence('Write', { path: '', reason: 'boom' })).toBe("Couldn't write the PDF: boom.");
+  });
+
   it('still says something for a problem it does not know', () => {
     expect(exportProblemSentence({ kind: 'Strange', detail: 'not json' })).toMatch(/^Couldn't write the PDF/);
   });

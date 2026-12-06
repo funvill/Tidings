@@ -57,8 +57,16 @@ export function exportProblemSentence(problem: ExportProblem): string {
       return `Couldn't write the PDF: the font ${String(f.family ?? "")} has no character “${String(f.ch ?? "")}”, used on page ${String(f.page ?? "")}.`;
     case "FontMissing":
       return `Couldn't write the PDF: the font ${String(f.family ?? "")} is not installed with Tidings.`;
-    case "Write":
-      return `Couldn't write ${nameOf(f.path)}: ${String(f.reason ?? "")}.`;
+    case "Write": {
+      const name = nameOf(f.path);
+      return name === ""
+        ? `Couldn't write the PDF: ${String(f.reason ?? "")}.`
+        : `Couldn't write ${name}: ${String(f.reason ?? "")}.`;
+    }
+    case "ProfileUnreadable":
+      return `Couldn't read the colour profile ${nameOf(f.path)}: ${String(f.reason ?? "")}.`;
+    case "Other":
+      return `Couldn't write the PDF: ${String(f.reason ?? "")}.`;
     case "Verify":
       return `The PDF was written but didn't pass Tidings' own check: ${String(f.reason ?? "")}.`;
     case "Cancelled":

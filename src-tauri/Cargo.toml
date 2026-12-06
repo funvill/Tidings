@@ -22,12 +22,11 @@ tauri-build.workspace = true
 
 [dependencies]
 tidings-core.workspace = true
-serde.workspace = true
+serde_json.workspace = true
 tauri.workspace = true
 tauri-plugin-dialog.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

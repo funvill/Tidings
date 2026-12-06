@@ -3,12 +3,13 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use tidings_core::PrintError;
 use tidings_core::fixtures::write_test_photos;
 use tidings_core::print::pdf::srgb_profile;
 use tidings_core::print::{
     Align, Color, CropFrac, FontKey, PrintItem, PrintJob, PrintPage, RectPt,
 };
-use tidings_lib::commands::run_export;
+use tidings_lib::commands::{run_export, run_export_checked};
 
 fn fonts_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/fonts")
@@ -152,6 +153,59 @@ fn a_file_that_is_not_a_profile_is_a_write_problem() {
     )
     .unwrap_err();
     assert_eq!(problem.kind, "Write");
+}
+
+#[test]
+fn a_profile_that_cannot_be_read_is_its_own_problem() {
+    let dir = tempfile::tempdir().unwrap();
+    let job = PrintJob {
+        title: "Empty".into(),
+        pages: vec![],
+    };
+    let problem = run_export(
+        &job,
+        &fonts_dir(),
+        &dir.path().join("missing.icc"),
+        &dir.path().join("book.pdf"),
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind, "ProfileUnreadable");
+    assert!(problem.detail.contains("missing.icc"));
+}
+
+#[test]
+fn a_failed_check_leaves_an_earlier_file_untouched_and_no_temporary() {
+    let dir = tempfile::tempdir().unwrap();
+    let photos = write_test_photos(&dir.path().join("photos"), 1).unwrap();
+    let job = PrintJob {
+        title: "One page".into(),
+        pages: vec![page(&photos[0])],
+    };
+    let out = dir.path().join("book.pdf");
+    std::fs::write(&out, b"the earlier file").unwrap();
+    let problem = run_export_checked(
+        &job,
+        &fonts_dir(),
+        &profile(dir.path()),
+        &out,
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+        &|_| {
+            Err(PrintError::Verify {
+                reason: "no".into(),
+            })
+        },
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind, "Verify");
+    assert_eq!(std::fs::read(&out).unwrap(), b"the earlier file");
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().all(|n| !n.contains(".new")), "{names:?}");
 }
 
 /// Writes the two test-book PDFs from the jobs the page's own code made

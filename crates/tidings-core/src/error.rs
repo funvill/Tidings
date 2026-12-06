@@ -66,6 +66,15 @@ pub struct ExportProblem {
     pub detail: String,
 }
 
+/// What the page is told after each finished page of a PDF.
+#[derive(serde::Serialize, serde::Deserialize, ts_rs::TS, Clone, Debug, PartialEq)]
+pub struct ExportProgress {
+    /// Pages written so far.
+    pub done: usize,
+    /// Pages in the book.
+    pub total: usize,
+}
+
 impl From<&PrintError> for ExportProblem {
     fn from(e: &PrintError) -> Self {
         use serde_json::json;

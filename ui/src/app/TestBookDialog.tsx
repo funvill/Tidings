@@ -66,8 +66,9 @@ function OpenTestBookDialog({ onClose, api = tauriApi }: TestBookDialogProps) {
     cancelled.current = false;
     setProblem(null);
     setProgress(null);
-    const stopListening = await api.onExportProgress(setProgress);
+    let stopListening: () => void = () => {};
     try {
+      stopListening = await api.onExportProgress(setProgress);
       setStage("photos");
       const photos = await api.makeTestPhotos(PHOTO_COUNT);
       if (cancelled.current) throw { kind: "Cancelled", detail: "{}" } satisfies ExportProblem;
@@ -79,6 +80,7 @@ function OpenTestBookDialog({ onClose, api = tauriApi }: TestBookDialogProps) {
       setProgress(null);
       setStage("cover");
       await api.exportPdf(testBookCover(photos), inFolder(folder, exportText.coverFile), profile);
+      if (cancelled.current) throw { kind: "Cancelled", detail: "{}" } satisfies ExportProblem;
       showToast({ kind: "success", message: exportText.wrote(folder) });
       onClose();
     } catch (error) {

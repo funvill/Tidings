@@ -4,13 +4,10 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { ExportProblem } from "./bindings/ExportProblem";
+import type { ExportProgress } from "./bindings/ExportProgress";
 import type { PrintJob } from "./bindings/PrintJob";
 
-/** What the shell sends after each page of a PDF. */
-export interface ExportProgress {
-  done: number;
-  total: number;
-}
+export type { ExportProgress };
 
 /** The shell's commands for writing a PDF. */
 export interface ExportApi {
@@ -33,7 +30,7 @@ function asProblem(error: unknown): ExportProblem {
   if (typeof error === "object" && error !== null && "kind" in error && "detail" in error) {
     return error as ExportProblem;
   }
-  return { kind: "Write", detail: JSON.stringify({ path: "", reason: String(error) }) };
+  return { kind: "Other", detail: JSON.stringify({ reason: String(error) }) };
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
