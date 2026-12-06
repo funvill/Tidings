@@ -31,6 +31,8 @@ fast_image_resize = { version = "6.2", default-features = false, features = ["st
 jpeg-encoder = { version = "0.7.1", features = ["simd"] }
 # Colour profiles to sRGB. The same version `image` already depends on.
 moxcms = "0.8.1"
+# Shaping text lines for the PDF: kerning and ligatures, as a browser does.
+rustybuzz = "0.20.1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

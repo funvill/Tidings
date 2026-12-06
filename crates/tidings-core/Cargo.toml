@@ -14,6 +14,7 @@ fast_image_resize.workspace = true
 image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 jpeg-encoder.workspace = true
 moxcms.workspace = true
+rustybuzz.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 ts-rs.workspace = true
