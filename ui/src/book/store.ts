@@ -3,12 +3,11 @@
 
 import { produce } from 'immer';
 import { create } from 'zustand';
+import type { PhotoRecord } from '../api/bindings/PhotoRecord';
 import type { Book } from './model';
 
-/** The photo library entry. Task 3 replaces this with the generated PhotoRecord binding. */
-export interface LibraryPhoto {
-  id: string;
-}
+/** One photo in the book's library, as the shell reads it. */
+export type LibraryPhoto = PhotoRecord;
 
 export type SaveState = 'saved' | 'waiting' | 'saving' | 'failed';
 
@@ -19,19 +18,26 @@ export interface BookState {
   path: string | null;
   book: Book | null;
   library: LibraryPhoto[];
+  /** Ids of library photos whose file is not where it was. */
+  missing: string[];
   selection: { photos: string[] };
   canUndo: boolean;
   canRedo: boolean;
   saveState: SaveState;
+  /** Why the last save failed, as the save function rejected; null unless `failed`. */
+  saveError: unknown;
   /** Counts book edits (change, undo, redo) so autosave can tell them from open and close. */
   revision: number;
-  open(path: string, book: Book, library: LibraryPhoto[]): void;
+  open(path: string, book: Book, library: LibraryPhoto[], missing?: string[]): void;
   close(): void;
   /** One undo step. */
   change(label: string, fn: (draft: Book) => void): void;
   undo(): void;
   redo(): void;
   setLibrary(photos: LibraryPhoto[]): void;
+  setMissing(ids: string[]): void;
+  /** Selects these library photos, in this order. */
+  select(ids: string[]): void;
 }
 
 // History lives outside the state: it is large and nothing renders it. The
@@ -46,6 +52,8 @@ let redoStack: Step[] = [];
 let generation = 0;
 // Set by startAutosave: saves the current book now, if it has unsaved edits.
 let flushHook: (() => Promise<void>) | null = null;
+// Set by startAutosave: saves the current book now, edited or not.
+let retryHook: (() => Promise<void>) | null = null;
 
 export const useBook = create<BookState>()((set, get) => {
   const flags = () => ({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
@@ -53,25 +61,45 @@ export const useBook = create<BookState>()((set, get) => {
     path: null,
     book: null,
     library: [],
+    missing: [],
     selection: { photos: [] },
     canUndo: false,
     canRedo: false,
     saveState: 'saved',
+    saveError: null,
     revision: 0,
 
-    open(path, book, library) {
+    open(path, book, library, missing = []) {
       void flushHook?.();
       generation++;
       undoStack = [];
       redoStack = [];
-      set({ path, book, library, selection: { photos: [] }, ...flags(), saveState: 'saved' });
+      set({
+        path,
+        book,
+        library,
+        missing,
+        selection: { photos: [] },
+        ...flags(),
+        saveState: 'saved',
+        saveError: null,
+      });
     },
     close() {
       void flushHook?.();
       generation++;
       undoStack = [];
       redoStack = [];
-      set({ path: null, book: null, library: [], selection: { photos: [] }, ...flags(), saveState: 'saved' });
+      set({
+        path: null,
+        book: null,
+        library: [],
+        missing: [],
+        selection: { photos: [] },
+        ...flags(),
+        saveState: 'saved',
+        saveError: null,
+      });
     },
     change(label, fn) {
       const { book, revision } = get();
@@ -100,6 +128,12 @@ export const useBook = create<BookState>()((set, get) => {
     setLibrary(photos) {
       set({ library: photos });
     },
+    setMissing(ids) {
+      set({ missing: ids });
+    },
+    select(ids) {
+      set({ selection: { photos: ids } });
+    },
   };
 });
 
@@ -108,15 +142,28 @@ export function flushAutosave(): Promise<void> {
   return flushHook?.() ?? Promise.resolve();
 }
 
+/** Saves the open book now, even with no edit since a save failed (the Try again button). */
+export function retrySave(): Promise<void> {
+  return retryHook?.() ?? Promise.resolve();
+}
+
+export interface AutosaveOptions {
+  /** A save failed after its book was closed or another opened: that edit is lost. */
+  onLost?: (path: string, error: unknown) => void;
+}
+
 /**
  * Saves the book `delayMs` after the last edit, to the path it was opened from.
  * Closing or opening a book first saves the edits still waiting. Saves run one
- * at a time, in order. A failed save sets `failed`; the next edit schedules
- * another try. Returns a function that stops it.
+ * at a time, in order. A failed save sets `failed` with its reason and keeps
+ * the book unsaved: the next edit, `retrySave`, or closing tries again. A save
+ * that fails once its book is gone is handed to `onLost`. Returns a function
+ * that stops it.
  */
 export function startAutosave(
   save: (path: string, bookJson: string) => Promise<void>,
   delayMs = AUTOSAVE_DELAY_MS,
+  options: AutosaveOptions = {},
 ): () => void {
   interface Snapshot {
     path: string;
@@ -132,15 +179,24 @@ export function startAutosave(
   const queue: Snapshot[] = [];
 
   const write = async (snap: Snapshot): Promise<void> => {
-    let next: 'saved' | 'failed' = 'saved';
+    let failed = false;
+    let error: unknown = null;
     try {
       await save(snap.path, snap.json);
-    } catch {
-      next = 'failed';
+    } catch (e) {
+      failed = true;
+      error = e;
     }
-    // Only touch the state if the same book is still open and unedited since.
-    if (!stopped && snap.generation === generation && useBook.getState().revision === snap.revision) {
-      useBook.setState({ saveState: next });
+    if (stopped) return;
+    if (snap.generation !== generation) {
+      if (failed) options.onLost?.(snap.path, error);
+      return;
+    }
+    // The same book is open: a failed save leaves it unsaved, to be tried again.
+    if (failed) dirty = true;
+    // Only show the result if the book is unedited since.
+    if (useBook.getState().revision === snap.revision) {
+      useBook.setState(failed ? { saveState: 'failed', saveError: error } : { saveState: 'saved', saveError: null });
     }
   };
 
@@ -187,11 +243,18 @@ export function startAutosave(
     timer = setTimeout(() => void flush(), delayMs);
   });
 
+  const retry = (): Promise<void> => {
+    if (useBook.getState().book) dirty = true;
+    return flush();
+  };
+
   flushHook = flush;
+  retryHook = retry;
   return () => {
     stopped = true;
     unsubscribe();
     if (timer !== undefined) clearTimeout(timer);
     if (flushHook === flush) flushHook = null;
+    if (retryHook === retry) retryHook = null;
   };
 }

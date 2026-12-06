@@ -3,6 +3,10 @@ import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { api } from "../api";
 import type { FakeApi } from "../api/fake";
+import { resetSession } from "../app/session";
+import { useBook } from "../book/store";
+import { useToasts } from "../controls/toastQueue";
+import { resetLibraryView } from "../library/view";
 
 // Testing Library waits with setTimeout and advances fake timers only when
 // it sees Jest's; hand it Vitest's, so tests can use vi.useFakeTimers().
@@ -12,6 +16,11 @@ import type { FakeApi } from "../api/fake";
 
 afterEach(() => {
   cleanup();
+  // The app's own state starts every test empty too: no book, no toasts.
+  useBook.getState().close();
+  resetSession();
+  resetLibraryView();
+  useToasts.setState({ toasts: [] });
   // The shared fake shell starts every test empty.
   (api as FakeApi).control.reset();
 });

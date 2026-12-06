@@ -16,6 +16,10 @@ export interface SettingsApi {
   set(settings: Settings): Promise<void>;
   /** Changes only the theme, so nothing else saved at the same moment is lost. */
   setTheme(theme: string): Promise<void>;
+  /** Changes only the book window's column widths, in CSS pixels. */
+  setColumns(library: number, side: number): Promise<void>;
+  /** Takes one book off the recent list, changing nothing else. */
+  forgetRecent(path: string): Promise<void>;
 }
 
 /** The shell's commands for writing a PDF, and the settings. */
@@ -55,6 +59,8 @@ export interface BookApi {
   photosSetFavourite(id: string, favourite: boolean): Promise<void>;
   /** Re-reads the XMP info of photos; resolves to their new records. */
   photosReadInfoAgain(ids: string[]): Promise<PhotoRecord[]>;
+  /** Whether each path names a file that is there (for the recent books). */
+  filesExist(paths: string[]): Promise<boolean[]>;
   /** Asks for photos; empty when the person closes the dialog. */
   pickPhotos(): Promise<string[]>;
   /** Asks for a book; null when the person closes the dialog. */

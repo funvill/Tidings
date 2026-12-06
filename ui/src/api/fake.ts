@@ -42,6 +42,8 @@ export interface FakeControls {
   deleteFile(path: string): void;
   /** Forgets every book, queue, listener and recorded call. */
   reset(): void;
+  /** A book as the "disk" holds it, open or not. */
+  readBook(path: string): { docJson: string; photos: PhotoRecord[] } | null;
   /** The book that is open, if any, as the "disk" holds it. */
   openBook(): { path: string; docJson: string; photos: PhotoRecord[] } | null;
 }
@@ -69,7 +71,14 @@ function sameFile(a: string, b: string): boolean {
 
 /** A fresh fake with nothing in it. */
 export function createFakeApi(): FakeApi {
-  let settings: Settings = { theme: "system", recent_books: [], last_folder: null };
+  const freshSettings = (): Settings => ({
+    theme: "system",
+    recent_books: [],
+    last_folder: null,
+    library_width: null,
+    side_width: null,
+  });
+  let settings: Settings = freshSettings();
   const disk = new Map<string, Stored>();
   const gone = new Set<string>();
   let current: string | null = null;
@@ -120,6 +129,12 @@ export function createFakeApi(): FakeApi {
       }),
       setTheme: vi.fn(async (theme: string) => {
         settings = { ...settings, theme };
+      }),
+      setColumns: vi.fn(async (library: number, side: number) => {
+        settings = { ...settings, library_width: library, side_width: side };
+      }),
+      forgetRecent: vi.fn(async (path: string) => {
+        settings = { ...settings, recent_books: settings.recent_books.filter((p) => p !== path) };
       }),
     },
     makeTestPhotos: vi.fn(async (count: number) =>
@@ -206,6 +221,10 @@ export function createFakeApi(): FakeApi {
     photosReadInfoAgain: vi.fn(async (ids: string[]) =>
       stored().photos.filter((p) => ids.includes(p.id)),
     ),
+    // A file is there if it is a book on the "disk" or a file not taken away.
+    filesExist: vi.fn(async (paths: string[]) =>
+      paths.map((p) => !gone.has(p) && (disk.has(p) || extension(p) !== "tidings")),
+    ),
     pickPhotos: vi.fn(async () => photoPicks.shift() ?? []),
     pickBook: vi.fn(async () => bookPicks.shift() ?? null),
     pickNewBook: vi.fn(async () => newBookPicks.shift() ?? null),
@@ -231,6 +250,10 @@ export function createFakeApi(): FakeApi {
     emitOpenRequest: (request) => opened.forEach((h) => h(request)),
     emitExportProgress: (p) => progress.forEach((h) => h(p)),
     deleteFile: (path) => void gone.add(path),
+    readBook: (path) => {
+      const book = disk.get(path);
+      return book ? { docJson: book.docJson, photos: [...book.photos] } : null;
+    },
     openBook: () => {
       const book = current === null ? undefined : disk.get(current);
       return current !== null && book ? { path: current, ...book } : null;
@@ -238,7 +261,7 @@ export function createFakeApi(): FakeApi {
   };
 
   control.reset = () => {
-    settings = { theme: "system", recent_books: [], last_folder: null };
+    settings = freshSettings();
     disk.clear();
     gone.clear();
     current = null;
@@ -251,8 +274,10 @@ export function createFakeApi(): FakeApi {
     dropped.clear();
     opened.clear();
     progress.clear();
-    for (const method of Object.values(api)) {
-      if (vi.isMockFunction(method)) method.mockClear();
+    // mockReset also drops what a test put in place of a method, and puts
+    // back the fake's own.
+    for (const method of [...Object.values(api), ...Object.values(api.settings)]) {
+      if (vi.isMockFunction(method)) method.mockReset();
     }
   };
   return { ...api, control };

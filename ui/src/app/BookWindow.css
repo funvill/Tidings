@@ -1,0 +1,108 @@
+/* The book window: a top bar over three columns parted by splitters. */
+
+.td-book {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+}
+
+.td-book__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--size-bar);
+  padding: 0 var(--space-3) 0 var(--space-5);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.td-book__app {
+  flex: none;
+  color: var(--muted);
+  font: var(--text-sm);
+  font-weight: var(--weight-heading);
+}
+
+.td-book__title {
+  min-width: 0;
+  overflow: hidden;
+  font: var(--text-lg);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-book__tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.td-save {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+  color: var(--muted);
+  font: var(--text-sm);
+}
+
+.td-save__text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* A failed save: the error colour on its words and icon, with Try again beside it. */
+.td-save--failed {
+  flex: 0 1 auto;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  background: var(--error-soft);
+  border: 1px solid var(--error);
+  border-radius: var(--radius-md);
+  color: var(--text);
+}
+
+.td-save--failed .td-icon {
+  color: var(--error);
+}
+
+.td-book__columns {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The library and the side panel each hold their splitter at the inner edge. */
+.td-book__library,
+.td-book__side {
+  display: flex;
+  flex: none;
+  min-height: 0;
+}
+
+.td-book__column {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+}
+
+.td-book__stage {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  background: var(--stage);
+}
+
+.td-book__side-empty {
+  padding: var(--space-5);
+  color: var(--muted);
+}

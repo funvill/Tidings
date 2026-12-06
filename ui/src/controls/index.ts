@@ -16,6 +16,7 @@ export { placeWithin } from "./place";
 export { ProgressBar } from "./ProgressBar";
 export { Segmented, type SegmentOption } from "./Segmented";
 export { Slider } from "./Slider";
+export { Splitter, type SplitterProps } from "./Splitter";
 export { Tabs, type TabOption } from "./Tabs";
 export { dismissToast, showToast, useToasts, type ToastInput, type ToastKind } from "./toastQueue";
 export { Toasts } from "./Toasts";

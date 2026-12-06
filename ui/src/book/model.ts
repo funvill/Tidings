@@ -146,3 +146,19 @@ export function usedPhotoIds(book: Book): Map<string, number> {
   }
   return used;
 }
+
+/** Where a photo is placed: the page numbers, in order and once each, and whether it is on the cover. */
+export function photoPlaces(book: Book, photoId: string): { pages: number[]; cover: boolean } {
+  const fold = BLURB_12.trim;
+  const pages = new Set<number>();
+  book.spreads.forEach((spread, index) => {
+    const { left, right } = spreadPages(book, index);
+    for (const frame of spread.frames) {
+      if (frame.photoId !== photoId) continue;
+      if (left !== null && frame.rect.x < fold) pages.add(left);
+      if (right !== null && frame.rect.x + frame.rect.w > fold) pages.add(right);
+    }
+  });
+  const cover = book.cover.frames.some((f) => f.photoId === photoId);
+  return { pages: [...pages].sort((a, b) => a - b), cover };
+}

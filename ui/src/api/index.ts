@@ -12,6 +12,8 @@ export type { OpenedBook } from "./bindings/OpenedBook";
 export type { PhotoRecord } from "./bindings/PhotoRecord";
 export type { Problem } from "./bindings/Problem";
 export type { RefusedFile } from "./bindings/RefusedFile";
+export type { Settings } from "./bindings/Settings";
+export { mediaPlatform, previewUrl, thumbUrl, type MediaPlatform } from "./media";
 
 // The build replaces `import.meta.env.MODE`, so the fake is not shipped.
 export const api: Api =

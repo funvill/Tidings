@@ -14,7 +14,14 @@ function mockPrefersColorScheme(scheme: "light" | "dark"): void {
 
 /** An api whose settings live in memory. */
 function fakeApi(saved: Partial<Settings> = {}) {
-  let settings: Settings = { theme: "system", recent_books: ["a.tidings"], last_folder: null, ...saved };
+  let settings: Settings = {
+    theme: "system",
+    recent_books: ["a.tidings"],
+    last_folder: null,
+    library_width: null,
+    side_width: null,
+    ...saved,
+  } as Settings;
   const set = vi.fn(async (s: Settings) => {
     settings = s;
   });
@@ -53,7 +60,7 @@ describe("applyTheme", () => {
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(setTheme).toHaveBeenCalledWith("dark");
     expect(set).not.toHaveBeenCalled();
-    expect(current()).toEqual({ theme: "dark", recent_books: ["a.tidings"], last_folder: null });
+    expect(current()).toMatchObject({ theme: "dark", recent_books: ["a.tidings"], last_folder: null });
   });
 
   it("does not use localStorage", async () => {

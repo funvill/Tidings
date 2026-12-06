@@ -1,6 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { PhotoRecord } from '../api/bindings/PhotoRecord';
 import { newBook } from './model';
-import { flushAutosave, startAutosave, useBook } from './store';
+import { flushAutosave, retrySave, startAutosave, useBook } from './store';
+
+function photo(id: string): PhotoRecord {
+  return {
+    id,
+    source: { kind: 'File', path: `C:/p/${id}.jpg` },
+    file_name: `${id}.jpg`,
+    bytes: 1,
+    modified: 0,
+    width: 10,
+    height: 10,
+    taken: null,
+    info: { title: '', notes: '', keywords: [], people: [], place: '', alt_text: '', rating: null },
+    favourite: false,
+  };
+}
 
 function openFresh() {
   useBook.getState().close();
@@ -54,9 +70,19 @@ describe('book store history', () => {
   });
 
   it('does not make library changes undo steps', () => {
-    useBook.getState().setLibrary([{ id: 'p1' }]);
-    expect(useBook.getState().library).toEqual([{ id: 'p1' }]);
+    useBook.getState().setLibrary([photo('p1')]);
+    expect(useBook.getState().library).toEqual([photo('p1')]);
     expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it('keeps the selection and the missing photos, and forgets them on close', () => {
+    useBook.getState().open('C:/books/m.tidings', newBook('M', 'premium-matte'), [photo('p1'), photo('p2')], ['p2']);
+    expect(useBook.getState().missing).toEqual(['p2']);
+    useBook.getState().select(['p1', 'p2']);
+    expect(useBook.getState().selection.photos).toEqual(['p1', 'p2']);
+    useBook.getState().close();
+    expect(useBook.getState().selection.photos).toEqual([]);
+    expect(useBook.getState().missing).toEqual([]);
   });
 
   it('close forgets the book and history', () => {
@@ -106,6 +132,60 @@ describe('autosave', () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(save).toHaveBeenCalledTimes(2);
     expect(useBook.getState().saveState).toBe('saved');
+  });
+
+  it('keeps the reason a save failed', async () => {
+    const save = vi.fn().mockRejectedValueOnce({ kind: 'Io', detail: '{}' });
+    stop = startAutosave(save, 100);
+    rename('A');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(useBook.getState().saveError).toEqual({ kind: 'Io', detail: '{}' });
+  });
+
+  it('retries a failed save with no further edit', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
+    stop = startAutosave(save, 100);
+    rename('A');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(useBook.getState().saveState).toBe('failed');
+    await retrySave();
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(save.mock.calls[1]![1] as string).title).toBe('A');
+    expect(useBook.getState().saveState).toBe('saved');
+    expect(useBook.getState().saveError).toBeNull();
+  });
+
+  it('tries a failed save again when the book closes', async () => {
+    const save = vi.fn().mockRejectedValueOnce(new Error('disk')).mockResolvedValue(undefined);
+    stop = startAutosave(save, 100);
+    rename('A');
+    await vi.advanceTimersByTimeAsync(100);
+    useBook.getState().close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(save.mock.calls[1]![0]).toBe('C:/books/a.tidings');
+  });
+
+  it('reports a save that fails after its book has closed', async () => {
+    const lost = vi.fn();
+    let fail: (e: unknown) => void = () => {};
+    const save = vi.fn(() => new Promise<void>((_, reject) => (fail = reject)));
+    stop = startAutosave(save, 100, { onLost: lost });
+    rename('A');
+    await vi.advanceTimersByTimeAsync(100);
+    useBook.getState().close();
+    fail({ kind: 'Io', detail: '{}' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(lost).toHaveBeenCalledWith('C:/books/a.tidings', { kind: 'Io', detail: '{}' });
+  });
+
+  it('does not report a failed save of the open book as lost', async () => {
+    const lost = vi.fn();
+    const save = vi.fn().mockRejectedValue(new Error('disk'));
+    stop = startAutosave(save, 100, { onLost: lost });
+    rename('A');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(lost).not.toHaveBeenCalled();
   });
 
   it('does not save after stop', async () => {

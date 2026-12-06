@@ -255,6 +255,30 @@ pub async fn settings_set_theme(app: AppHandle, theme: String) -> Result<(), Str
     Ok(())
 }
 
+/// Remembers the book window's column widths, changing nothing else.
+#[tauri::command]
+pub async fn settings_set_columns(library: u32, side: u32) -> Result<(), String> {
+    tidings_core::appdata::set_columns(library, side)
+        .map_err(|e| format!("The settings could not be saved ({e})."))
+}
+
+/// Takes a book off the recent list, changing nothing else.
+#[tauri::command]
+pub async fn settings_forget_recent(path: String) -> Result<(), String> {
+    tidings_core::appdata::forget_recent(&path)
+        .map_err(|e| format!("The settings could not be saved ({e})."))
+}
+
+/// Whether each path names a file that is there, for the recent books list.
+#[tauri::command]
+pub async fn files_exist(paths: Vec<String>) -> Vec<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        paths.iter().map(|p| Path::new(p).is_file()).collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// Runs slow work off the UI thread.
 async fn blocking<T: Send + 'static>(
     app: AppHandle,

@@ -5,4 +5,12 @@
 /**
  * What the program remembers between runs.
  */
-export type Settings = { theme: string, recent_books: Array<string>, last_folder: string | null, };
+export type Settings = { theme: string, recent_books: Array<string>, last_folder: string | null, 
+/**
+ * The book window's library column, in CSS pixels; unset until moved.
+ */
+library_width: number | null, 
+/**
+ * The book window's side panel, in CSS pixels; unset until moved.
+ */
+side_width: number | null, };

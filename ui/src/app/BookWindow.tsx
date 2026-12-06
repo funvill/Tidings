@@ -1,0 +1,297 @@
+import { useEffect, useRef, useState } from "react";
+import { api } from "../api";
+import { retrySave, useBook } from "../book/store";
+import {
+  Button,
+  Dialog,
+  EmptyState,
+  IconButton,
+  MenuButton,
+  showToast,
+  Splitter,
+  TextField,
+  type MenuEntry,
+} from "../controls";
+import { focusableIn } from "../controls/focus";
+import { Icon } from "../icons";
+import { Library } from "../library/Library";
+import { pastePhotos } from "../library/adding";
+import { appText } from "../text/app";
+import { bookText, problemReason } from "../text/book";
+import { closeBook, saveCopy } from "./session";
+import { applyTheme, currentThemeSetting, type ThemeSetting } from "./theme";
+import "./BookWindow.css";
+
+const LIBRARY = { initial: 280, min: 220, max: 520 };
+const SIDE = { initial: 280, min: 220, max: 440 };
+
+/** Whether a key press is typing into a field, which keeps its keys. */
+function typing(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("input, textarea, select, [contenteditable='true']") !== null;
+}
+
+/** Whether a dialog or menu is open over the window, which keeps the keys. */
+function overlayOpen(): boolean {
+  return document.querySelector(".td-dialog-layer, [role='menu']") !== null;
+}
+
+/** "Saved", "Saving…", or why the last save failed with Try again. */
+function SaveState() {
+  const state = useBook((s) => s.saveState);
+  const error = useBook((s) => s.saveError);
+  const failed = state === "failed";
+  return (
+    <div className={failed ? "td-save td-save--failed" : "td-save"}>
+      <span role="status" className="td-save__text">
+        {failed && <Icon name="alert" size="sm" />}
+        {failed ? bookText.couldNotSave(problemReason(error)) : state === "saved" ? bookText.saved : bookText.saving}
+      </span>
+      {failed && (
+        <Button size="sm" onClick={() => void retrySave()}>
+          {bookText.tryAgain}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function RenameDialog({ title, onClose }: { title: string; onClose: () => void }) {
+  const [name, setName] = useState(title);
+  const trimmed = name.trim();
+  const rename = () => {
+    if (trimmed === "") return;
+    if (trimmed !== title) useBook.getState().change(bookText.renameButton, (d) => void (d.title = trimmed));
+    onClose();
+  };
+  return (
+    <Dialog
+      open
+      title={bookText.renameTitle}
+      onClose={onClose}
+      dirty={name !== title}
+      actions={
+        <>
+          <Button onClick={onClose}>{bookText.cancel}</Button>
+          <Button
+            kind="primary"
+            disabledReason={trimmed === "" ? bookText.needsName : undefined}
+            onClick={rename}
+          >
+            {bookText.renameButton}
+          </Button>
+        </>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          rename();
+        }}
+      >
+        <TextField label={bookText.renameField} value={name} onChange={setName} autoComplete="off" spellCheck={false} />
+      </form>
+    </Dialog>
+  );
+}
+
+/** Remembered column widths, read once from the settings and saved after a move. */
+function useColumns() {
+  const [library, setLibrary] = useState(LIBRARY.initial);
+  const [side, setSide] = useState(SIDE.initial);
+  const widths = useRef({ library, side });
+  useEffect(() => {
+    let live = true;
+    void api.settings
+      .get()
+      .then((s) => {
+        if (!live) return;
+        if (s.library_width !== null) setLibrary(s.library_width);
+        if (s.side_width !== null) setSide(s.side_width);
+        widths.current = { library: s.library_width ?? LIBRARY.initial, side: s.side_width ?? SIDE.initial };
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  const save = (next: { library?: number; side?: number }) => {
+    widths.current = { ...widths.current, ...next };
+    void api.settings.setColumns(widths.current.library, widths.current.side).catch(() => {});
+  };
+  return { library, side, setLibrary, setSide, save };
+}
+
+/**
+ * The open book: the top bar with its title, save state, undo and menu, and
+ * three columns parted by splitters: the library, the pages, the side panel.
+ */
+export function BookWindow() {
+  const title = useBook((s) => s.book?.title ?? "");
+  const canUndo = useBook((s) => s.canUndo);
+  const canRedo = useBook((s) => s.canRedo);
+  const [renaming, setRenaming] = useState(false);
+  const [theme, setTheme] = useState<ThemeSetting>(currentThemeSetting);
+  const columns = useColumns();
+  const regions = useRef<(HTMLElement | null)[]>([]);
+
+  // Keys for the whole window: undo, redo, paste and F6 between the regions.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || overlayOpen()) return;
+      if (e.key === "F6") {
+        e.preventDefault();
+        const list = regions.current.filter((r): r is HTMLElement => r !== null);
+        const at = list.findIndex((r) => r.contains(document.activeElement));
+        const step = e.shiftKey ? -1 : 1;
+        const next = list[at < 0 ? (e.shiftKey ? list.length - 1 : 0) : (at + step + list.length) % list.length];
+        if (next === undefined) return;
+        const target = next.querySelector<HTMLElement>("[role='listbox']") ?? focusableIn(next)[0] ?? next;
+        target.focus();
+        return;
+      }
+      if (typing(e.target)) return;
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "z" && !e.shiftKey) useBook.getState().undo();
+      else if (key === "y" || (key === "z" && e.shiftKey)) useBook.getState().redo();
+      else if (key === "v" && !e.shiftKey) void pastePhotos();
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const copy = async () => {
+    const to = await api.pickNewBook(bookText.copySuggestion(title));
+    if (to === null) return;
+    const [exists] = await api.filesExist([to]).catch(() => [false]);
+    if (exists === true) {
+      showToast({ kind: "error", message: bookText.copyTaken(to) });
+      return;
+    }
+    try {
+      await saveCopy(to);
+      showToast({ kind: "success", message: bookText.copied(to) });
+    } catch (error) {
+      showToast({ kind: "error", message: bookText.couldNotCopy(problemReason(error)) });
+    }
+  };
+
+  const chooseTheme = (setting: ThemeSetting) => {
+    setTheme(setting);
+    void applyTheme(setting, api);
+  };
+  const themes: [ThemeSetting, string][] = [
+    ["system", appText.themeSystem],
+    ["dark", appText.themeDark],
+    ["light", appText.themeLight],
+  ];
+  const menu: MenuEntry[] = [
+    { id: "copy", label: bookText.saveCopy, icon: "copy", onSelect: () => void copy() },
+    { id: "rename", label: bookText.rename, icon: "pencil", onSelect: () => setRenaming(true) },
+    "separator",
+    {
+      id: "theme",
+      label: bookText.theme,
+      submenu: themes.map(([value, label]) => ({
+        id: `theme-${value}`,
+        label,
+        checked: theme === value,
+        onSelect: () => chooseTheme(value),
+      })),
+    },
+    "separator",
+    { id: "close", label: bookText.closeBook, icon: "close-album", onSelect: () => void closeBook() },
+  ];
+
+  return (
+    <div className="td-book">
+      <header
+        className="td-book__bar"
+        tabIndex={-1}
+        ref={(el) => {
+          regions.current[3] = el;
+        }}
+      >
+        <span className="td-book__app">{bookText.appName}</span>
+        <h1 className="td-book__title">{title}</h1>
+        <SaveState />
+        <div className="td-book__tools">
+          <IconButton
+            icon="undo"
+            label={bookText.undo}
+            shortcut="Ctrl+Z"
+            disabledReason={canUndo ? undefined : bookText.nothingToUndo}
+            onClick={() => useBook.getState().undo()}
+          />
+          <IconButton
+            icon="redo"
+            label={bookText.redo}
+            shortcut="Ctrl+Y"
+            disabledReason={canRedo ? undefined : bookText.nothingToRedo}
+            onClick={() => useBook.getState().redo()}
+          />
+          <MenuButton label={bookText.menu} icon="more" entries={menu} />
+        </div>
+      </header>
+      <div className="td-book__columns">
+        <section
+          className="td-book__library"
+          aria-label={bookText.library}
+          tabIndex={-1}
+          ref={(el) => {
+            regions.current[0] = el;
+          }}
+        >
+          <div className="td-book__column" style={{ width: columns.library }}>
+            <Library width={columns.library} />
+          </div>
+          <Splitter
+            label={bookText.resizeLibrary}
+            value={columns.library}
+            min={LIBRARY.min}
+            max={LIBRARY.max}
+            dir={1}
+            reset={LIBRARY.initial}
+            onMove={columns.setLibrary}
+            onSave={(library) => columns.save({ library })}
+          />
+        </section>
+        <main
+          className="td-book__stage"
+          aria-label={bookText.stage}
+          tabIndex={-1}
+          ref={(el) => {
+            regions.current[1] = el;
+          }}
+        >
+          <EmptyState heading={bookText.stageSoon}>{bookText.stageHint}</EmptyState>
+        </main>
+        <aside
+          className="td-book__side"
+          aria-label={bookText.sidePanel}
+          tabIndex={-1}
+          ref={(el) => {
+            regions.current[2] = el;
+          }}
+        >
+          <Splitter
+            label={bookText.resizeSide}
+            value={columns.side}
+            min={SIDE.min}
+            max={SIDE.max}
+            dir={-1}
+            reset={SIDE.initial}
+            onMove={columns.setSide}
+            onSave={(side) => columns.save({ side })}
+          />
+          <div className="td-book__column" style={{ width: columns.side }}>
+            <p className="td-book__side-empty">{bookText.sideSoon}</p>
+          </div>
+        </aside>
+      </div>
+      {renaming && <RenameDialog title={title} onClose={() => setRenaming(false)} />}
+    </div>
+  );
+}
