@@ -1,4 +1,4 @@
-// docs/09-visual-design.md, "Layering": popovers, the viewer, dialogs, menus,
+// the visual design guide, "Layering": popovers, the viewer, dialogs, menus,
 // toasts and tooltips are drawn in one layer root at the end of the page, so
 // no parent's clipping or stacking can trap them. Each sets its own z-index
 // from the --z-* tokens.

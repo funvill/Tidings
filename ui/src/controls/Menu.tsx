@@ -68,7 +68,7 @@ export function besideRow(row: DOMRect, size: Size, view: Size): Point {
  * or a click, closed with Escape, Tab or a click outside. It opens where it
  * is asked to and moves to stay inside the window. A row with a submenu
  * shows a chevron and opens it beside itself; Left or Escape goes back.
- * docs/09-visual-design.md, "Menus".
+ * the visual design guide, "Menus".
  */
 export function Menu(props: MenuProps) {
   return <MenuLayer {...props} />;

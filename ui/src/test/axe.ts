@@ -1,4 +1,4 @@
-// docs/09-visual-design.md, "Accessibility baseline": page tests run axe and
+// the visual design guide, "Accessibility baseline": page tests run axe and
 // fail on any serious finding. jsdom does no layout, so the colour-contrast
 // rule cannot run here; the token tests check contrast from the values.
 

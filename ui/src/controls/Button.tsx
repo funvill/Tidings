@@ -17,7 +17,7 @@ interface ButtonProps extends NativeProps {
   busy?: boolean;
   /**
    * Why the button cannot be used now. A disabled button stays focusable so
-   * that its tooltip can say why. docs/09-visual-design.md, "Contrast".
+   * that its tooltip can say why. the visual design guide, "Contrast".
    */
   disabledReason?: string;
   type?: "button" | "submit";
@@ -44,7 +44,7 @@ function guard(blocked: boolean, onClick: NativeProps["onClick"]) {
   };
 }
 
-/** A text button. docs/09-visual-design.md, "Buttons". */
+/** A text button. the visual design guide, "Buttons". */
 export function Button({
   kind = "default",
   size = "md",

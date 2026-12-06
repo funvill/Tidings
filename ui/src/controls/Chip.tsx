@@ -14,7 +14,7 @@ interface ChipProps {
   onRemove?: () => void;
 }
 
-/** A small rounded label. docs/09-visual-design.md, "Chips". */
+/** A small rounded label. the visual design guide, "Chips". */
 export function Chip({ label, count, active = false, onClick, onRemove }: ChipProps) {
   const text = count === undefined ? label : controlsText.count(label, count);
   const classes = `td-chip ${active ? "td-chip--active" : "td-chip--plain"}`;
@@ -46,7 +46,7 @@ interface PillProps {
 
 /**
  * A pill drawn on or near a photo: a count, a video's
- * duration. docs/09-visual-design.md, "Badges on tiles".
+ * duration. the visual design guide, "Badges on tiles".
  */
 export function Pill({ tone = "badge", children }: PillProps) {
   return <span className={`td-pill td-pill--${tone} td-num`}>{children}</span>;

@@ -1,5 +1,5 @@
-// Helpers for tests that read the page's own source files and the design
-// documents, rather than rendering anything.
+// Helpers for tests that read the page's own source files, rather than
+// rendering anything.
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
@@ -16,11 +16,6 @@ export const tokenFile = join(srcDir, "styles", "tokens.css");
 /** Reads a file as UTF-8. */
 export function read(path: string): string {
   return readFileSync(path, "utf8");
-}
-
-/** Reads a design document from `docs/`. */
-export function readDoc(name: string): string {
-  return read(join(repoDir, "docs", name));
 }
 
 /** Every file under `ui/src` with one of the extensions, as paths relative to it with `/`. */

@@ -19,7 +19,7 @@ export function splitForEllipsis(text: string): [string, string] {
 /**
  * A file name or path that, when it does not fit, is cut with an ellipsis
  * in the middle so the extension stays readable. The full text is in the
- * tooltip. docs/09-visual-design.md, "Typography".
+ * tooltip. the visual design guide, "Typography".
  */
 export function MiddleEllipsis({ text }: { text: string }) {
   const [start, end] = splitForEllipsis(text);

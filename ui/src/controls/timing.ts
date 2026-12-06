@@ -1,6 +1,6 @@
 // How long things wait or stay, in milliseconds. These are behaviour, not
 // animation; animation durations are the --motion-* tokens.
-// docs/09-visual-design.md, "Tooltips" and "Toasts".
+// the visual design guide, "Tooltips" and "Toasts".
 
 /** The pointer rests this long on a control before its tooltip shows. */
 export const tooltipDelayMs = 500;

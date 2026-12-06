@@ -21,7 +21,7 @@ interface TabsProps {
  * narrow window the list becomes a row above the panel. The WAI-ARIA tabs
  * pattern: the list is one Tab stop (roving tabindex); the arrow keys move
  * and choose, Home and End go to the first and the last.
- * docs/09-visual-design.md, "Tabs".
+ * the visual design guide, "Tabs".
  */
 export function Tabs({ label, tabs, value, onChange, children }: TabsProps) {
   const base = useId();

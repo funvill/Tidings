@@ -1,4 +1,4 @@
-// docs/09-visual-design.md: "No component may write a colour, a z-index or a
+// the visual design guide: "No component may write a colour, a z-index or a
 // duration as a literal. A page test fails if a style outside the token file
 // contains a hex colour, `rgb(` or `hsl(`." And from "Focus": no style sets
 // `outline: none` without drawing the ring in its place.

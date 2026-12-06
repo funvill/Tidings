@@ -1,5 +1,5 @@
 // The toast queue. Any part of the page may call showToast; <Toasts /> draws
-// the queue. docs/09-visual-design.md, "Toasts".
+// the queue. the visual design guide, "Toasts".
 
 import { create } from "zustand";
 

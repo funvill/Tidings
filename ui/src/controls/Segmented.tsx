@@ -20,7 +20,7 @@ interface SegmentedProps {
 
 /**
  * A row of choices where exactly one is on. It is one Tab stop; the arrow
- * keys, Home and End move and choose. docs/09-visual-design.md,
+ * keys, Home and End move and choose. the visual design guide,
  * "Segmented control".
  */
 export function Segmented({ label, value, options, onChange, as = "radiogroup" }: SegmentedProps) {

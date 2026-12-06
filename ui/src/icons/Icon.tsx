@@ -23,7 +23,7 @@ interface IconProps {
 /**
  * One icon from the set, drawn inline in the text colour and hidden from
  * assistive technology: the control around it carries the name.
- * docs/09-visual-design.md, "Icons".
+ * the visual design guide, "Icons".
  */
 export function Icon({ name, size = "md", className }: IconProps) {
   const d: string | undefined = iconPaths[name];

@@ -24,7 +24,7 @@ interface BannerProps {
 
 /**
  * A full-width strip between the bars and the columns. A status, or an
- * alert when it reports an error. docs/09-visual-design.md, "Banners".
+ * alert when it reports an error. the visual design guide, "Banners".
  */
 export function Banner({ tone, icon, children, actions, onDismiss, dismissLabel }: BannerProps) {
   return (

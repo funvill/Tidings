@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * Below 1100 px the bars give up room (docs/09-visual-design.md, "The
+ * Below 1100 px the bars give up room (the visual design guide, "The
  * bars"): the top bar's buttons become icon buttons, and the filter bar
  * hides its hint row and shows the photo count as the number alone.
  */

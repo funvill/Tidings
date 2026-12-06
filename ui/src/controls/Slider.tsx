@@ -19,7 +19,7 @@ interface SliderProps {
   disabled?: boolean;
 }
 
-/** A slider with its value shown as a number beside it. docs/09-visual-design.md, "Slider". */
+/** A slider with its value shown as a number beside it. the visual design guide, "Slider". */
 export function Slider({
   label,
   hideLabel = false,

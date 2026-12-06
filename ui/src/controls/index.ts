@@ -1,5 +1,5 @@
 // The base controls: built once and used everywhere.
-// docs/09-visual-design.md, "Components".
+// the visual design guide, "Components".
 
 export { Banner, type BannerTone } from "./Banner";
 export { Button, IconButton, Spinner } from "./Button";

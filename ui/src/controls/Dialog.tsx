@@ -25,7 +25,7 @@ interface DialogProps {
  * `data-autofocus` (the safest one), else on its first control. It keeps focus inside, makes the rest
  * of the page inert, closes on Escape, its x, or a click on the backdrop
  * (unless it holds unsaved input), and returns focus to what opened it.
- * docs/09-visual-design.md, "Dialogs" and "Accessibility baseline".
+ * the visual design guide, "Dialogs" and "Accessibility baseline".
  */
 export function Dialog(props: DialogProps) {
   if (!props.open) return null;

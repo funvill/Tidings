@@ -36,7 +36,7 @@ interface TooltipProps {
 /**
  * A short explanation that appears after the pointer rests on an element
  * for 500 ms, or at once on keyboard focus, and goes when the pointer leaves,
- * on blur, on Escape or on any key press. docs/09-visual-design.md, "Tooltips".
+ * on blur, on Escape or on any key press. the visual design guide, "Tooltips".
  */
 export function Tooltip({ text, children, describe = true }: TooltipProps) {
   const id = useId();

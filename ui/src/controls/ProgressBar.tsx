@@ -16,7 +16,7 @@ interface ProgressBarProps {
   description?: string;
 }
 
-/** A 6 px bar with a label. docs/09-visual-design.md, "Progress bars". */
+/** A 6 px bar with a label. the visual design guide, "Progress bars". */
 export function ProgressBar({ label, value, max, failed = false, name, description }: ProgressBarProps) {
   const labelId = useId();
   const known = value !== undefined && max !== undefined && max > 0;

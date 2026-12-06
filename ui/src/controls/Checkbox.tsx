@@ -13,7 +13,7 @@ interface CheckboxProps {
 
 /**
  * A 16 px checkbox whose label is part of the click target.
- * docs/09-visual-design.md, "Checkboxes and radio buttons".
+ * the visual design guide, "Checkboxes and radio buttons".
  */
 export function Checkbox({ label, checked, onChange, disabled, description }: CheckboxProps) {
   const ref = useRef<HTMLInputElement>(null);

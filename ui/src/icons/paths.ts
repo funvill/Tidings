@@ -1,6 +1,6 @@
 // Generated from Lucide 1.81.0 (lucide-static, ISC licence; see
 // notices/lucide.txt). Each icon's elements are joined into one path.
-// docs/09-visual-design.md, "Icons", lists the names and the Lucide
+// the visual design guide, "Icons", lists the names and the Lucide
 // drawing each one uses is named in the comment after it.
 
 export const iconPaths = {

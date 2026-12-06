@@ -42,7 +42,7 @@ interface TextFieldProps extends InputProps {
   type?: "text" | "number" | "date";
 }
 
-/** A one-line text input. docs/09-visual-design.md, "Inputs". */
+/** A one-line text input. the visual design guide, "Inputs". */
 export function TextField({ label, hideLabel, value, onChange, error, type = "text", className, ...rest }: TextFieldProps) {
   const id = useId();
   const errorId = `${id}-error`;

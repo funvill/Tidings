@@ -8,7 +8,7 @@ const fs = require("fs");
 const nodes = require("../node_modules/lucide-static/icon-nodes.json");
 const version = require("../node_modules/lucide-static/package.json").version;
 
-// Owlbum name -> Lucide name. Order follows docs/09-visual-design.md, "Icons".
+// Owlbum name -> Lucide name. Order follows the visual design guide, "Icons".
 const map = [
   // Carried over
   ["star", "star"], ["eye", "eye"], ["eye-off", "eye-off"], ["x", "x"], ["check", "check"],
@@ -79,7 +79,7 @@ function toPath([tag, a]) {
 
 let out = `// Generated from Lucide ${version} (lucide-static, ISC licence; see
 // notices/lucide.txt). Each icon's elements are joined into one path.
-// docs/09-visual-design.md, "Icons", lists the names and the Lucide
+// the visual design guide, "Icons", lists the names and the Lucide
 // drawing each one uses is named in the comment after it.
 
 export const iconPaths = {\n`;

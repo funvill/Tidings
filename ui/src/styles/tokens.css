@@ -1,6 +1,6 @@
 /*
  * Design tokens: the one file that holds colours, type, spacing, sizes,
- * radii, motion and layers. See docs/09-visual-design.md. Every other style
+ * radii, motion and layers. See the visual design guide. Every other style
  * refers to these by name; a page test fails if it writes a colour, a
  * z-index or a duration of its own (src/styles/literals.test.ts), and
  * another checks these values against the document (tokens.test.ts).
@@ -147,7 +147,7 @@
 
 /*
  * The light theme (issue 75): the colour tokens again, with the values of
- * the Light column of docs/09-visual-design.md. Everything that is not a
+ * the Light column of the visual design guide. Everything that is not a
  * colour is shared, from the block above.
  */
 :root[data-theme="light"] {

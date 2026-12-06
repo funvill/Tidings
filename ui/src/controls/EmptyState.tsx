@@ -9,7 +9,7 @@ interface EmptyStateProps {
   action?: ReactNode;
 }
 
-/** A centred block for a place with nothing to show. docs/09-visual-design.md, "Empty states". */
+/** A centred block for a place with nothing to show. the visual design guide, "Empty states". */
 export function EmptyState({ heading, children, action }: EmptyStateProps) {
   return (
     <div className="td-empty">
