@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { checkSentence, withText } from '../text/checks';
-import { checkBook, stopsInBleed, type CheckPhoto, type Finding, type FontCoverage } from './checks';
-import { coverDesign } from './cover';
+import { checkBook, stopsShortOfTrim, type CheckPhoto, type Finding, type FontCoverage } from './checks';
+import { coverDesign, spineTextBox } from './cover';
 import { DEFAULT_DRAFT, makeDraft, type DraftPhoto } from './draft';
 import { BUILT_IN_LAYOUTS } from './layouts';
 import { framedPhotoIds, newBook, type Book, type Frame, type TextBox, type TextStyle } from './model';
-import { printedFrame } from './printList';
 import type { Measure } from './textLayout';
 
 const measure: Measure = (text, style) => text.length * style.size * 0.5;
@@ -68,6 +67,7 @@ describe('checkBook, a book with nothing wrong', () => {
     const library = [photo('cover'), ...photos.map((p) => photo(p.id, { width: p.width, height: p.height }))];
     const checks = run(b, library);
     expect(checks.filter((c) => c.level === 'error')).toEqual([]);
+    expect(checks.filter((c) => c.level === 'warning')).toEqual([]);
   });
 });
 
@@ -135,27 +135,46 @@ describe('checkBook, one test per code', () => {
     expect(run(b, [photo('cover'), photo('p1', { width: 1500, height: 1000 })])).toEqual([]);
   });
 
-  it('bleed-gap: a printed edge between the trim and the bleed edge', () => {
-    const outer = { top: 0, bottom: 846, left: 0, right: 1692, bleed: 9 };
-    expect(stopsInBleed({ x: 100, y: 100, w: 100, h: 750 }, outer)).toBe(true);
-    expect(stopsInBleed({ x: 100, y: 100, w: 100, h: 746 }, outer)).toBe(false);
-    expect(stopsInBleed({ x: 100, y: 100, w: 100, h: 755 }, outer)).toBe(false);
-    expect(stopsInBleed({ x: 100, y: 100, w: 100, h: 700 }, outer)).toBe(false);
-    expect(stopsInBleed({ x: -4, y: 100, w: 100, h: 100 }, outer)).toBe(true);
+  it('bleed-gap: a printed edge just inside an outer trim edge', () => {
+    const outer = { top: 0, bottom: 846, left: 0, right: 1692 };
+    expect(stopsShortOfTrim({ x: 100, y: 0.5, w: 100, h: 100 }, outer)).toBe(true);
+    expect(stopsShortOfTrim({ x: 100, y: 0, w: 100, h: 100 }, outer)).toBe(false);
+    expect(stopsShortOfTrim({ x: 100, y: 9, w: 100, h: 100 }, outer)).toBe(true);
+    expect(stopsShortOfTrim({ x: 100, y: 12, w: 100, h: 100 }, outer)).toBe(false);
+    expect(stopsShortOfTrim({ x: 100, y: 100, w: 100, h: 742 }, outer)).toBe(true);
+    expect(stopsShortOfTrim({ x: 1590, y: 100, w: 100, h: 100 }, outer)).toBe(true);
+    // No outside edge at the fold.
+    expect(stopsShortOfTrim({ x: 700, y: 100, w: 144, h: 100 }, { ...outer, right: null })).toBe(false);
   });
 
-  it('bleed-gap: a page frame past the trim is pushed out to the bleed when it prints, so it is fine', () => {
+  it('bleed-gap: a frame 0.5 pt inside the trim warns; at the trim or 12 pt inside it does not', () => {
     const b = book();
-    const f = frame('p1', { x: 900, y: 100, w: 300, h: 750 });
-    b.spreads[1]!.frames.push(f);
-    expect(printedFrame(b, 1, f, photo('p1'))!.photo!.rect.y + printedFrame(b, 1, f, photo('p1'))!.photo!.rect.h).toBe(855);
+    const f = frame('p1', { x: 900, y: 0.5, w: 300, h: 200 }, { border: false });
+    b.spreads[6]!.frames.push(f);
+    expect(run(b)).toEqual([
+      { level: 'warning', code: 'bleed-gap', spreadIndex: 6, itemId: f.id, text: 'A photo on page 13 stops between the trim and the bleed edge; a sliver of paper may show.' },
+    ]);
+    f.rect = { ...f.rect, y: 0 };
+    expect(run(b)).toEqual([]);
+    f.rect = { ...f.rect, y: 12 };
+    expect(run(b)).toEqual([]);
+  });
+
+  it('bleed-gap: a bordered frame 2 pt from the trim warns, and the fold never counts', () => {
+    const b = book();
+    const f = frame('p1', { x: 1692 - 302, y: 300, w: 300, h: 200 });
+    b.spreads[6]!.frames.push(f);
+    expect(only(run(b), 'bleed-gap').map((c) => c.itemId)).toEqual([f.id]);
+    f.rect = { x: 846 - 301, y: 300, w: 300, h: 200 };
     expect(only(run(b), 'bleed-gap')).toEqual([]);
   });
 
-  it('bleed-gap: a cover photo past the trim is run out into the wrap when it prints, so it is fine', () => {
+  it('bleed-gap: a cover photo just inside the trim warns; one at the trim runs into the wrap', () => {
     const b = book();
     const f = b.cover.frames[0]!;
-    f.rect = { ...f.rect, y: -10, h: f.rect.h + 10 };
+    f.rect = { ...f.rect, y: 3 };
+    expect(only(run(b), 'bleed-gap').map((c) => c.text)).toEqual(['A photo on the cover stops between the trim and the bleed edge; a sliver of paper may show.']);
+    f.rect = { ...f.rect, y: -10 };
     expect(only(run(b), 'bleed-gap')).toEqual([]);
   });
 
@@ -169,11 +188,28 @@ describe('checkBook, one test per code', () => {
     expect(run(b)).toEqual([]);
   });
 
-  it('text-near-edge: a line inside the 45 pt fold inset', () => {
+  it('text-near-edge: 36 pt from the fold; a caption at the default margin is fine, text 30 pt from the fold is not', () => {
     const b = book();
-    const t = text('Kyoto', { x: 860, y: 400, w: 200, h: 40 });
+    const f = frame('p1', { x: 846 + 36, y: 400, w: 300, h: 200 }, { caption: 'Kyoto' });
+    b.spreads[6]!.frames.push(f);
+    expect(run(b)).toEqual([]);
+    const t = text('Kyoto', { x: 846 + 30, y: 100, w: 200, h: 40 });
     b.spreads[6]!.texts.push(t);
-    expect(only(run(b), 'text-near-edge').map((c) => c.text)).toEqual(['Text on page 13 is outside the safe area.']);
+    expect(only(run(b), 'text-near-edge')).toEqual([{ level: 'warning', code: 'text-near-edge', spreadIndex: 6, itemId: t.id, text: 'Text on page 13 is outside the safe area.' }]);
+  });
+
+  it('text-near-edge on the cover: inside the back and front panels by the cover safe line, never across a spine fold', () => {
+    const b = book();
+    const title = b.cover.texts[0]!;
+    expect(run(b)).toEqual([]);
+    const near = text('Back cover words', { x: 5, y: 400, w: 300, h: 40 });
+    const across = text('Across the spine', { x: 858 - 20, y: 400, w: 200, h: 40 });
+    b.cover.texts.push(near, across);
+    expect(only(run(b), 'text-near-edge')).toEqual([
+      { level: 'warning', code: 'text-near-edge', spreadIndex: 'cover', itemId: near.id, text: 'Text on the cover is outside the safe area.' },
+      { level: 'warning', code: 'text-near-edge', spreadIndex: 'cover', itemId: across.id, text: 'Text on the cover is outside the safe area.' },
+    ]);
+    expect(title.id).toBeTruthy();
   });
 
   it('text-overflow: text that needs more height than its box', () => {
@@ -235,9 +271,29 @@ describe('checkBook, one test per code', () => {
     ]);
   });
 
+  it('spine-text that will not print gives only spine-text, so it can never block an export', () => {
+    const b = book();
+    const t = text('Japan 😀 2026 with a long long long long long long long title', { x: 858 + 4, y: 100, w: 25, h: 60 }, { role: 'heading' });
+    b.cover.texts.push(t);
+    expect(run(b).filter((c) => c.itemId === t.id).map((c) => c.code)).toEqual(['spine-text']);
+  });
+
+  it('spine text that fits is laid out along the spine, so a title that fits is not said to overflow', () => {
+    const b = book();
+    b.settings.spineOverride = 66;
+    const t = spineTextBox(b, 66);
+    b.cover.texts.push(t);
+    expect(run(b).filter((c) => c.itemId === t.id)).toEqual([]);
+    t.text = 'A title much longer than the spine. '.repeat(4);
+    expect(run(b).filter((c) => c.itemId === t.id).map((c) => c.code)).toEqual(['text-overflow']);
+  });
+
   it('spine-override: a spine typed in by hand', () => {
     const b = book();
     b.settings.spineOverride = 41;
+    // The cover as it is laid out for that spine (the editor reflows it when the spine changes).
+    b.cover = coverDesign('front-photo-band', b);
+    b.cover.frames[0]!.photoId = 'cover';
     expect(run(b)).toEqual([{ level: 'note', code: 'spine-override', spreadIndex: 'cover', itemId: null, text: 'The spine width was typed in by hand (41 pt).' }]);
   });
 
@@ -258,12 +314,25 @@ describe('checkBook, one test per code', () => {
     expect(run(b, many).map((c) => c.text)).toEqual(["13 photos are in the book's library but on no page."]);
   });
 
+  it('not-placed: a photo only in a frame that does not print counts as not placed', () => {
+    const b = book();
+    b.spreads[0]!.frames.push(frame('inside', { x: 100, y: 100, w: 300, h: 200 }));
+    expect(run(b, [photo('cover'), photo('inside')]).map((c) => c.text)).toEqual(["1 photo is in the book's library but on no page."]);
+  });
+
   it('cover-empty: no photo and no title on the cover', () => {
     const b = newBook('Japan 2026', 'premium-matte');
     b.cover.frames = [];
     b.cover.texts = [];
     b.spreads[0]!.frames.push(frame('p1'));
     expect(run(b, [photo('p1')])).toEqual([{ level: 'warning', code: 'cover-empty', spreadIndex: 'cover', itemId: null, text: 'The cover has no photo or title.' }]);
+  });
+
+  it('cover-empty replaces the empty-frame warning for the cover', () => {
+    const b = newBook('Japan 2026', 'premium-matte');
+    b.cover.texts = [];
+    b.spreads[0]!.frames.push(frame('p1'));
+    expect(run(b, [photo('p1')]).map((c) => c.code)).toEqual(['cover-empty']);
   });
 });
 

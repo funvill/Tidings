@@ -14,9 +14,9 @@
 // the same number the stage and the Photo panel show.
 
 import { BLURB_12, pageCountProblem, maxPages, SPINE_TABLE_DATE, type Paper, type Rect } from './blurb';
-import { bookSpine, COVER_INDEX, coverGeometry, isSpineText, spineTextFits } from './cover';
+import { bookSpine, COVER_INDEX, COVER_SAFE, coverGeometry, isSpineText, spineLayoutRect, spineTextFits } from './cover';
 import { LOW_DPI_ERROR, LOW_DPI_WARN, printedDpi } from './dpi';
-import { pageCount, spreadPages, usedPhotoIds, type Book, type Frame, type TextStyle } from './model';
+import { pageCount, spreadPages, type Book, type Frame, type TextStyle } from './model';
 import { frameParts, printedFrame } from './printList';
 import { ASCENT, cleanText, layoutText, LINE_HEIGHT, unsupportedChars, type Measure, type PlacedLine } from './textLayout';
 
@@ -75,7 +75,15 @@ export interface CheckPhoto {
 /** The characters each font family can draw (inclusive, sorted code point ranges). A family not here is unknown and not checked. */
 export type FontCoverage = Readonly<Record<string, Array<[number, number]>>>;
 
-const { trim: TRIM, bleed: BLEED, safe: SAFE, fold: FOLD_INSET, minPages: MIN_PAGES } = BLURB_12;
+const { trim: TRIM, safe: SAFE, minPages: MIN_PAGES } = BLURB_12;
+/**
+ * Text keeps this far from the fold. Blurb's calculator gives 36 pt in its
+ * table and 45 pt in a paragraph (docs/print-facts.md); 36 pt is the table's
+ * figure and the default margin, so a caption at the margin is not flagged.
+ */
+export const BINDING_SAFE = 36;
+/** A printed photo edge this close inside an outer trim edge (but not on it) leaves a sliver of paper. */
+export const TRIM_GAP = 9;
 const FOLD = TRIM;
 /** Within this of an edge counts as on it (points), as in printList.ts. */
 const EDGE = 1e-3;
@@ -94,28 +102,27 @@ interface Box {
 const inside = (r: Box, area: Box): boolean =>
   r.x0 >= area.x0 - EDGE && r.y0 >= area.y0 - EDGE && r.x1 <= area.x1 + EDGE && r.y1 <= area.y1 + EDGE;
 
-/** The trim edges a photo can bleed off and how far the bleed goes; null where there is none (the fold, a missing page). */
+/** The outer trim edges (top, bottom, outside); null where there is none (the fold, a missing page). */
 interface Outer {
   top: number;
   bottom: number;
   left: number | null;
   right: number | null;
-  bleed: number;
 }
 
 /**
- * Whether a printed photo rect has an edge strictly between the trim and the
- * bleed edge: past the trim by more than a hair but short of the bleed edge,
- * so the trim may leave a sliver of paper showing. An edge on the trim, on
- * the bleed edge or beyond it, or inside the trim, does not count.
+ * Whether a printed photo rect has an edge just inside an outer trim edge:
+ * more than a hair and up to TRIM_GAP inside it. The print builder runs an
+ * edge on or past the trim out into the bleed, but leaves one just inside
+ * it, so a sliver of paper prints there and trim drift makes it uneven.
  */
-export function stopsInBleed(r: Rect, outer: Outer): boolean {
-  const between = (d: number) => d > EDGE && d < outer.bleed - EDGE;
+export function stopsShortOfTrim(r: Rect, outer: Outer): boolean {
+  const short = (d: number) => d > EDGE && d <= TRIM_GAP + EDGE;
   return (
-    between(outer.top - r.y) ||
-    between(r.y + r.h - outer.bottom) ||
-    (outer.left !== null && between(outer.left - r.x)) ||
-    (outer.right !== null && between(r.x + r.w - outer.right))
+    short(r.y - outer.top) ||
+    short(outer.bottom - (r.y + r.h)) ||
+    (outer.left !== null && short(r.x - outer.left)) ||
+    (outer.right !== null && short(outer.right - (r.x + r.w)))
   );
 }
 
@@ -139,6 +146,8 @@ interface Context {
   removed: ReadonlySet<string>;
   measure: Measure | null;
   coverage: FontCoverage | null;
+  /** Photos in frames that print, filled in as the spreads and the cover are checked. */
+  printed: Set<string>;
 }
 
 /** What a frame shows: a photo the library has, or nothing (empty, removed, or no record). */
@@ -213,10 +222,10 @@ function spreadFindings(ctx: Context, spreadIndex: number, out: Finding[]): void
   };
   const printed = (line: Box) => (hasLeft && line.x0 < FOLD - EDGE) || (hasRight && line.x1 > FOLD + EDGE);
   const safeAreas: Box[] = [];
-  if (hasLeft) safeAreas.push({ x0: SAFE, y0: SAFE, x1: FOLD - FOLD_INSET, y1: TRIM - SAFE });
-  if (hasRight) safeAreas.push({ x0: FOLD + FOLD_INSET, y0: SAFE, x1: 2 * TRIM - SAFE, y1: TRIM - SAFE });
+  if (hasLeft) safeAreas.push({ x0: SAFE, y0: SAFE, x1: FOLD - BINDING_SAFE, y1: TRIM - SAFE });
+  if (hasRight) safeAreas.push({ x0: FOLD + BINDING_SAFE, y0: SAFE, x1: 2 * TRIM - SAFE, y1: TRIM - SAFE });
   const safe = (line: Box) => safeAreas.some((area) => inside(line, area));
-  const outer: Outer = { top: 0, bottom: TRIM, left: hasLeft ? 0 : null, right: hasRight ? 2 * TRIM : null, bleed: BLEED };
+  const outer: Outer = { top: 0, bottom: TRIM, left: hasLeft ? 0 : null, right: hasRight ? 2 * TRIM : null };
 
   const empty = new Map<number, string[]>();
   for (const frame of spread.frames) {
@@ -225,13 +234,14 @@ function spreadFindings(ctx: Context, spreadIndex: number, out: Finding[]): void
     const page = pageOf(r.x, r.x + r.w);
     if (page === null) continue;
     const photo = photoOf(ctx, frame);
+    if (photo !== undefined) ctx.printed.add(photo.id);
     if (photo === undefined) {
       empty.set(page, [...(empty.get(page) ?? []), frame.id]);
     } else {
       photoFindings(ctx, frame, photo, spreadIndex, page, out);
       if (!photo.missing && finite(photo.width, photo.height) && photo.width > 0 && photo.height > 0) {
         const got = printedFrame(book, spreadIndex, frame, photo).photo;
-        if (got !== null && stopsInBleed(got.rect, outer)) {
+        if (got !== null && stopsShortOfTrim(got.rect, outer)) {
           out.push({ level: 'warning', code: 'bleed-gap', spreadIndex, itemId: frame.id, place: page });
         }
       }
@@ -261,9 +271,13 @@ function coverFindings(ctx: Context, out: Finding[]): void {
   const cover = book.cover;
   const spine = bookSpine(book).pt;
   const g = coverGeometry(spine);
-  const outer: Outer = { top: g.trim.y, bottom: g.trim.y + g.trim.h, left: g.trim.x, right: g.trim.x + g.trim.w, bleed: g.wrap };
+  const outer: Outer = { top: g.trim.y, bottom: g.trim.y + g.trim.h, left: g.trim.x, right: g.trim.x + g.trim.w };
   const at = { spreadIndex: 'cover' as const, place: 'cover' as const };
-  const none = () => true;
+  // Text keeps inside the back or the front panel by the cover's safe line: never near the trim, never across a spine fold.
+  const areas: Box[] = [g.back, g.front].map((r) => ({ x0: r.x + COVER_SAFE, y0: r.y + COVER_SAFE, x1: r.x + r.w - COVER_SAFE, y1: r.y + r.h - COVER_SAFE }));
+  const safe = (line: Box) => areas.some((area) => inside(line, area));
+  const all = () => true;
+  const found: Finding[] = [];
   let filled = false;
   const empty: string[] = [];
   for (const frame of cover.frames) {
@@ -272,26 +286,33 @@ function coverFindings(ctx: Context, out: Finding[]): void {
     if (photo === undefined) empty.push(frame.id);
     else {
       filled = true;
-      photoFindings(ctx, frame, photo, 'cover', 'cover', out);
+      ctx.printed.add(photo.id);
+      photoFindings(ctx, frame, photo, 'cover', 'cover', found);
       const got = photo.missing ? null : printedFrame(book, COVER_INDEX, frame, photo).photo;
-      if (got !== null && stopsInBleed(got.rect, outer)) out.push({ level: 'warning', code: 'bleed-gap', ...at, itemId: frame.id });
+      if (got !== null && stopsShortOfTrim(got.rect, outer)) found.push({ level: 'warning', code: 'bleed-gap', ...at, itemId: frame.id });
     }
     const { caption } = frameParts(frame, book.settings.captionStyle);
-    if (caption !== null) textFindings(ctx, caption, frame.caption, book.settings.captionStyle, { ...at, itemId: frame.id }, null, none, out);
+    if (caption !== null) textFindings(ctx, caption, frame.caption, book.settings.captionStyle, { ...at, itemId: frame.id }, safe, all, found);
   }
-  if (empty.length > 0) out.push({ level: 'warning', code: 'empty-frame', ...at, itemId: empty[0] ?? null, count: empty.length });
   for (const text of cover.texts) {
     if (!usable(text.rect) || cleanText(text.text ?? '').trim() === '') continue;
     filled = true;
+    const where = { ...at, itemId: text.id };
     if (isSpineText(text, spine)) {
-      // Spine text is set a quarter turn round, so its box is not laid out as a page's; only the font and the width are checked.
-      if (!spineTextFits(spine, text.style)) out.push({ level: 'warning', code: 'spine-text', spreadIndex: 'cover', itemId: text.id });
-      textFindings(ctx, text.rect, text.text, text.style, { ...at, itemId: text.id }, null, none, out);
+      // Spine text that won't fit is left out of the export: say so, and nothing else, so it never stops one.
+      if (!spineTextFits(spine, text.style)) {
+        found.push({ level: 'warning', code: 'spine-text', spreadIndex: 'cover', itemId: text.id });
+        continue;
+      }
+      // It prints laid out along the spine and turned; spineTextFits has already kept it off the folds.
+      textFindings(ctx, spineLayoutRect(text.rect), text.text, text.style, where, null, all, found);
       continue;
     }
-    textFindings(ctx, text.rect, text.text, text.style, { ...at, itemId: text.id }, null, none, out);
+    textFindings(ctx, text.rect, text.text, text.style, where, safe, all, found);
   }
   if (!filled) out.push({ level: 'warning', code: 'cover-empty', spreadIndex: 'cover', itemId: null });
+  else if (empty.length > 0) out.push({ level: 'warning', code: 'empty-frame', ...at, itemId: empty[0] ?? null, count: empty.length });
+  out.push(...found);
 }
 
 /** The day a year after an ISO date (YYYY-MM-DD). */
@@ -300,7 +321,7 @@ function yearAfter(date: string): string {
   return `${String(Number(y) + 1).padStart(4, '0')}${rest}`;
 }
 
-function bookFindings(book: Book, library: readonly CheckPhoto[], removed: ReadonlySet<string>, today: string | undefined, out: Finding[]): void {
+function bookFindings(book: Book, library: readonly CheckPhoto[], ctx: Context, today: string | undefined, out: Finding[]): void {
   const pages = pageCount(book);
   const paper = book.settings.paper;
   const problem = pageCountProblem(paper, pages);
@@ -312,8 +333,8 @@ function bookFindings(book: Book, library: readonly CheckPhoto[], removed: Reado
   if (today !== undefined && /^\d{4}-\d{2}-\d{2}/.test(today) && today.slice(0, 10) > yearAfter(SPINE_TABLE_DATE)) {
     out.push({ level: 'note', code: 'spine-table-old', spreadIndex: 'cover', itemId: null, date: SPINE_TABLE_DATE });
   }
-  const used = usedPhotoIds(book);
-  const notPlaced = library.filter((p) => !removed.has(p.id) && !used.has(p.id)).length;
+  // A photo only in frames that don't print (inside the cover, off the last page) is on no page.
+  const notPlaced = library.filter((p) => !ctx.removed.has(p.id) && !ctx.printed.has(p.id)).length;
   if (notPlaced > 0) out.push({ level: 'note', code: 'not-placed', spreadIndex: null, itemId: null, count: notPlaced });
 }
 
@@ -334,10 +355,11 @@ export function checkBook(
 ): Finding[] {
   const removed = new Set((book.removed ?? []).filter((id): id is string => typeof id === 'string'));
   const photos = new Map(library.filter((p) => !removed.has(p.id)).map((p) => [p.id, p]));
-  const ctx: Context = { book, photos, removed, measure, coverage };
+  const ctx: Context = { book, photos, removed, measure, coverage, printed: new Set() };
+  const items: Finding[] = [];
+  coverFindings(ctx, items);
+  for (let i = 0; i < book.spreads.length; i++) spreadFindings(ctx, i, items);
   const out: Finding[] = [];
-  bookFindings(book, library, removed, today, out);
-  coverFindings(ctx, out);
-  for (let i = 0; i < book.spreads.length; i++) spreadFindings(ctx, i, out);
-  return out;
+  bookFindings(book, library, ctx, today, out);
+  return [...out, ...items];
 }
