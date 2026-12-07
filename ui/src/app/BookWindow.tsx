@@ -17,6 +17,7 @@ import { useChecks, useChecksWatcher } from "../editor/checksState";
 import { useDraftPanel } from "../editor/draftState";
 import { ExportDialog } from "../editor/ExportDialog";
 import { PageStrip } from "../editor/PageStrip";
+import { PreviewButton } from "../editor/Preview";
 import { SidePanel } from "../editor/SidePanel";
 import { Stage } from "../editor/Stage";
 import { Library } from "../library/Library";
@@ -288,6 +289,7 @@ export function BookWindow() {
           >
             {editorText.draftButton}
           </Button>
+          <PreviewButton />
           <ChecksButton />
           <Button kind="primary" size="sm" onClick={() => setExporting(true)}>
             {exportDialogText.button}

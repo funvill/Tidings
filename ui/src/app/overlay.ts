@@ -12,7 +12,7 @@ export function editsText(target: EventTarget | null): boolean {
   return target instanceof HTMLInputElement && ["text", "search", "number", "email", "url", "tel", "password", "date"].includes(target.type);
 }
 
-/** Whether a dialog or menu is open over the window, which keeps the keys and refuses drops. */
+/** Whether a dialog, menu or Preview is open over the window, which keeps the keys and refuses drops. */
 export function overlayOpen(): boolean {
-  return document.querySelector(".td-dialog-layer, [role='menu']") !== null;
+  return document.querySelector(".td-dialog-layer, .td-preview, [role='menu']") !== null;
 }

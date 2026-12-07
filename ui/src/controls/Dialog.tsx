@@ -1,9 +1,10 @@
-import { useEffect, useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { controlsText } from "../text/controls";
 import { IconButton } from "./Button";
 import { focusableIn } from "./focus";
 import { layerRoot } from "./layers";
+import { keepTabInside, useModalFocus } from "./modal";
 import "./Dialog.css";
 
 interface DialogProps {
@@ -38,26 +39,12 @@ function OpenDialog({ title, onClose, children, actions, size = "sm", alert = fa
   const body = useRef<HTMLDivElement>(null);
   const pressedOnBackdrop = useRef(false);
 
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const root = layerRoot();
-    const madeInert = [...document.body.children].filter(
-      (el): el is HTMLElement => el instanceof HTMLElement && el !== root && !el.hasAttribute("inert"),
-    );
-    for (const el of madeInert) el.setAttribute("inert", "");
-
-    // The safest button, when the dialog marks one with `data-autofocus`;
-    // else the first control of the body, else of the box.
-    const safest = box.current?.querySelector<HTMLElement>("[data-autofocus]") ?? null;
-    const first =
-      safest ?? (body.current && focusableIn(body.current)[0]) ?? (box.current && focusableIn(box.current)[0]);
-    (first ?? box.current)?.focus();
-
-    return () => {
-      for (const el of madeInert) el.removeAttribute("inert");
-      opener?.focus();
-    };
-  }, []);
+  // The safest button, when the dialog marks one with `data-autofocus`;
+  // else the first control of the body, else of the box.
+  useModalFocus(
+    box,
+    (el) => el.querySelector<HTMLElement>("[data-autofocus]") ?? (body.current && focusableIn(body.current)[0]) ?? focusableIn(el)[0],
+  );
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -65,18 +52,7 @@ function OpenDialog({ title, onClose, children, actions, size = "sm", alert = fa
       onClose();
       return;
     }
-    if (e.key !== "Tab" || box.current === null) return;
-    const items = focusableIn(box.current);
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (first === undefined || last === undefined) return;
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
+    keepTabInside(e, box.current);
   };
 
   return (
