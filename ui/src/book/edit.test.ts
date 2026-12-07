@@ -745,7 +745,8 @@ describe('chooseLayout and shufflePage', () => {
     expect(shufflePage(b, spreadId(b), 'left', BUILT_IN_LAYOUTS)).toBe(true);
     expect(layoutOn(b.spreads[3]!, 'left', b.settings, BUILT_IN_LAYOUTS, null)?.id).toBe('grid-3x2-text');
     const c = bookOf12();
-    laidOut(c, 3, 'left', 'three', ['a', 'b', 'c']);
+    // Twenty photos have one layout only.
+    laidOut(c, 3, 'left', 'captions-5x4', Array.from({ length: 20 }, (_, i) => `p${i}`));
     expect(shufflePage(c, spreadId(c), 'left', BUILT_IN_LAYOUTS)).toBe(false);
     expect(c.spreads[3]!.editedByHand).toBe(false);
   });

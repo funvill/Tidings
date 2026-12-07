@@ -40,6 +40,32 @@ const COUNTS: Record<string, number> = {
   'spread-full': 1,
   'spread-4x4': 32,
   'spread-full-with-four': 5,
+  'two-stacked': 2,
+  'landscape-portrait': 2,
+  'three-tall': 3,
+  'five-side': 5,
+  'five-mixed': 5,
+  'six-four-wide': 6,
+  'six-three-wide': 6,
+  'six-two-wide': 6,
+  'seven-side': 7,
+  'seven-mixed': 7,
+  'eight-tall': 8,
+};
+
+/** The mixed layouts added for the draft: how many wide, tall and square frames each makes on a page. */
+const SHAPES: Record<string, { wide: number; tall: number; square: number }> = {
+  'two-stacked': { wide: 2, tall: 0, square: 0 },
+  'landscape-portrait': { wide: 1, tall: 1, square: 0 },
+  'three-tall': { wide: 0, tall: 1, square: 2 },
+  'five-side': { wide: 3, tall: 0, square: 2 },
+  'five-mixed': { wide: 2, tall: 3, square: 0 },
+  'six-four-wide': { wide: 4, tall: 2, square: 0 },
+  'six-three-wide': { wide: 3, tall: 3, square: 0 },
+  'six-two-wide': { wide: 2, tall: 4, square: 0 },
+  'seven-side': { wide: 7, tall: 0, square: 0 },
+  'seven-mixed': { wide: 4, tall: 3, square: 0 },
+  'eight-tall': { wide: 0, tall: 8, square: 0 },
 };
 
 function count(id: string): number {
@@ -95,6 +121,35 @@ describe('the built-in layouts', () => {
       // With a footer strip the frames stop above it, so its nominal rect is not compared.
       if (d.footerLines) continue;
       for (const t of d.texts) for (const f of frames) expect(intersects(t.rect, f), `${d.id} text`).toBe(false);
+    }
+  });
+
+  it('the mixed layouts make the frame shapes they are named for, inside the margins', () => {
+    for (const [id, want] of Object.entries(SHAPES)) {
+      const d = def(id);
+      expect(d.scope, id).toBe('page');
+      expect(d.bleed, id).toBe(false);
+      for (const side of ['left', 'right'] as const) {
+        const s = emptySpread();
+        applyLayout(s, side, d, settings);
+        expect(s.frames, id).toHaveLength(count(id));
+        const box = layoutBox(side, d, settings, null);
+        for (const f of s.frames) {
+          expect(f.rect.x, id).toBeGreaterThanOrEqual(box.x - 1e-6);
+          expect(f.rect.y, id).toBeGreaterThanOrEqual(box.y - 1e-6);
+          expect(f.rect.x + f.rect.w, id).toBeLessThanOrEqual(box.x + box.w + 1e-6);
+          expect(f.rect.y + f.rect.h, id).toBeLessThanOrEqual(box.y + box.h + 1e-6);
+        }
+        const shapes = s.frames.map((f) => f.rect.w / f.rect.h);
+        expect(
+          {
+            wide: shapes.filter((a) => a > 1.1).length,
+            tall: shapes.filter((a) => a < 0.9).length,
+            square: shapes.filter((a) => a >= 0.9 && a <= 1.1).length,
+          },
+          id,
+        ).toEqual(want);
+      }
     }
   });
 
@@ -226,7 +281,7 @@ describe('applyLayout', () => {
 
 describe('layoutsFor and shuffleLayout', () => {
   it('lists the layouts with exactly that many frames', () => {
-    expect(layoutsFor(6, 'page', BUILT_IN_LAYOUTS).map((d) => d.id)).toEqual(['grid-2x3', 'grid-3x2-text']);
+    expect(layoutsFor(6, 'page', BUILT_IN_LAYOUTS).map((d) => d.id)).toEqual(['grid-2x3', 'grid-3x2-text', 'six-four-wide', 'six-three-wide', 'six-two-wide']);
     expect(layoutsFor(1, 'spread', BUILT_IN_LAYOUTS).map((d) => d.id)).toEqual(['spread-full']);
     expect(layoutsFor(99, 'page', BUILT_IN_LAYOUTS)).toEqual([]);
   });
@@ -236,7 +291,7 @@ describe('layoutsFor and shuffleLayout', () => {
     applyLayout(spread, 'right', def('grid-2x3'), settings);
     const next = shuffleLayout(spread, 'right', BUILT_IN_LAYOUTS, settings);
     expect(next?.id).toBe('grid-3x2-text');
-    applyLayout(spread, 'right', next as LayoutDef, settings);
+    applyLayout(spread, 'right', def('six-two-wide'), settings);
     expect(shuffleLayout(spread, 'right', BUILT_IN_LAYOUTS, settings)?.id).toBe('grid-2x3');
   });
 

@@ -76,6 +76,18 @@ function grid(cols: number, rowCount: number, area: FracRect = whole): FracRect[
 const footerText: LayoutText = { rect: FOOTER_NOMINAL, role: 'footer' };
 const withFooter = { texts: [footerText], footerLines: 1 };
 
+/** Columns of equal cells; `perColumn[i]` is how many cells column i has, inside `area`. */
+function columns(perColumn: number[], area: FracRect = whole): FracRect[] {
+  const out: FracRect[] = [];
+  const w = area.w / perColumn.length;
+  perColumn.forEach((count, col) => {
+    for (let row = 0; row < count; row++) {
+      out.push({ x: area.x + w * col, y: area.y + (area.h * row) / count, w, h: area.h / count });
+    }
+  });
+  return out;
+}
+
 function def(id: string, name: string, frames: FracRect[], extra: Partial<LayoutDef> = {}): LayoutDef {
   return { id, name, scope: 'page', bleed: false, frames, captions: false, texts: [], builtIn: true, ...extra };
 }
@@ -84,7 +96,13 @@ export const BUILT_IN_LAYOUTS: LayoutDef[] = [
   def('large', 'One large photo', [whole]),
   def('full-page', 'Full page', [whole], { bleed: true }),
   def('side-by-side', 'Two side by side', grid(2, 1)),
+  def('two-stacked', 'Two stacked', grid(1, 2)),
+  def('landscape-portrait', 'A wide photo beside a tall one', [
+    { x: 0, y: 0.3, w: 0.6, h: 0.4 },
+    { x: 0.6, y: 0.2, w: 0.4, h: 0.6 },
+  ]),
   def('three', 'Three photos', rows([1, 2])),
+  def('three-tall', 'A tall photo beside two', [{ x: 0, y: 0, w: 0.5, h: 1 }, ...grid(1, 2, { x: 0.5, y: 0, w: 0.5, h: 1 })]),
   def('grid-2x2', '2 × 2 grid', grid(2, 2)),
   def(
     'mixed-2x2-text',
@@ -98,10 +116,26 @@ export const BUILT_IN_LAYOUTS: LayoutDef[] = [
     withFooter,
   ),
   def('five', 'Five photos', rows([2, 3])),
+  def('five-side', 'Five photos on their side', columns([2, 3])),
+  def('five-mixed', 'Two wide over three tall', rows([2, 3]).map((c, i) => (i < 2 ? { ...c, h: 0.35 } : { ...c, y: 0.35, h: 0.65 }))),
   def('grid-2x3', '2 × 3 grid', grid(2, 3)),
   def('grid-3x2-text', '3 × 2 grid with caption line', grid(3, 2), withFooter),
+  def('six-four-wide', 'Six photos, four wide and two tall', [
+    ...grid(2, 1, { x: 0, y: 0, w: 0.6, h: 0.6 }),
+    ...grid(1, 2, { x: 0.6, y: 0, w: 0.4, h: 0.6 }),
+    ...grid(2, 1, { x: 0, y: 0.6, w: 1, h: 0.4 }),
+  ]),
+  def('six-three-wide', 'Six photos, three wide and three tall', [
+    ...grid(3, 1, { x: 0, y: 0, w: 1, h: 0.5 }),
+    { x: 0, y: 0.5, w: 2 / 3, h: 0.5 },
+    ...grid(1, 2, { x: 2 / 3, y: 0.5, w: 1 / 3, h: 0.5 }),
+  ]),
+  def('six-two-wide', 'Six photos, two wide and four tall', [...grid(2, 1, { x: 0, y: 0, w: 1, h: 0.4 }), ...grid(4, 1, { x: 0, y: 0.4, w: 1, h: 0.6 })]),
   def('seven', 'Seven photos', rows([3, 4])),
+  def('seven-side', 'Seven photos on their side', columns([3, 4])),
+  def('seven-mixed', 'Three tall over four wide', [...grid(3, 1, { x: 0, y: 0, w: 1, h: 0.4 }), ...grid(2, 2, { x: 0, y: 0.4, w: 1, h: 0.6 })]),
   def('eight', 'Eight photos', grid(2, 4)),
+  def('eight-tall', 'Eight tall photos', grid(4, 2)),
   def('grid-5x5-text', '5 × 5 grid with caption line', grid(5, 5), withFooter),
   def('captions-5x4', '5 × 4 grid with a caption under each photo', grid(5, 4), {
     captions: true,
