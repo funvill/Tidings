@@ -9,6 +9,27 @@ export const appText = {
   themeDark: "Dark",
   themeLight: "Light",
 
+  // Settings: the program's own, for every book.
+  settings: "Settings",
+  settingsMenu: "Settings…",
+  settingsTitle: "Settings",
+  settingsDone: "Done",
+  settingsSidePanel: "Side panel",
+  hiddenSections: "Hidden sections",
+  hiddenSection: (section: string, panel: string) => `${section}, in the ${panel} panel`,
+  showSection: (section: string, panel: string) => `Show ${section} in the ${panel} panel`,
+  show: "Show",
+  noHiddenSections: "No sections are hidden.",
+  showAllSections: "Show all sections again",
+  resetPanels: "Reset panel layout",
+  settingsPrinting: "Printing",
+  blurbProfileHint: "Blurb's colour profile, used for every Blurb export.",
+  settingsUpdates: "Updates",
+  settingsRecent: "Recent books",
+  recentCount: (n: number) => (n === 1 ? "1 book in the list." : `${n} books in the list.`),
+  noRecent: "The list is empty.",
+  forgetRecent: "Forget the list",
+
   // About (docs/releasing.md).
   about: "About Tidings",
   aboutTitle: "About Tidings",

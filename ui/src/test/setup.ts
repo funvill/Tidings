@@ -3,6 +3,7 @@ import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { api } from "../api";
 import type { FakeApi } from "../api/fake";
+import { useSettingsOpen } from "../app/appMenu";
 import { resetSession } from "../app/session";
 import { resetCoverage } from "../editor/coverage";
 import { useDrag } from "../editor/dragStore";
@@ -33,6 +34,7 @@ afterEach(() => {
   forgetFailedThumbnails();
   useToasts.setState({ toasts: [] });
   useDraftPanel.getState().hide();
+  useSettingsOpen.setState({ open: false });
   // The shared fake shell starts every test empty.
   (api as FakeApi).control.reset();
 });

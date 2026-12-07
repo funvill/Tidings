@@ -1,0 +1,60 @@
+/* Settings: the program's own settings, part by part, parted by hairlines. */
+
+.td-settings {
+  display: flex;
+  flex-direction: column;
+}
+
+.td-settings__part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--line);
+}
+
+.td-settings__part:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.td-settings__heading {
+  font: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+}
+
+.td-settings__hint {
+  font: var(--text-sm);
+  color: var(--muted);
+}
+
+.td-settings__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.td-settings__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-width: 0;
+  font: var(--text-sm);
+}
+
+.td-settings__path {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.td-settings__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}

@@ -5,6 +5,7 @@
  * folder, through the shell; the shell also gives the window its colour.
  */
 
+import { useSyncExternalStore } from "react";
 import { api as shellApi, type ExportApi } from "../api";
 
 export type ThemeSetting = "system" | "dark" | "light";
@@ -36,10 +37,22 @@ function systemQuery(): MediaQueryList | null {
 }
 
 let current: ThemeSetting = "system";
+const watchers = new Set<() => void>();
 
 /** The theme setting last drawn: what was read at startup, or chosen since. */
 export function currentThemeSetting(): ThemeSetting {
   return current;
+}
+
+/** The theme setting, kept current wherever it is chosen (Settings, the start screen, the book menu). */
+export function useThemeSetting(): ThemeSetting {
+  return useSyncExternalStore(
+    (onChange) => {
+      watchers.add(onChange);
+      return () => void watchers.delete(onChange);
+    },
+    currentThemeSetting,
+  );
 }
 
 function draw(setting: ThemeSetting): void {
@@ -57,6 +70,7 @@ export function drawTheme(setting: ThemeSetting): void {
   stopFollowing = null;
   current = setting;
   draw(setting);
+  watchers.forEach((w) => w());
   if (setting === "system") {
     const query = systemQuery();
     const onChange = () => draw("system");

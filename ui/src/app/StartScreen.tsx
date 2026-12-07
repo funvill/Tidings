@@ -1,15 +1,15 @@
 import { useEffect, useId, useState } from "react";
 import { api } from "../api";
-import { Button, EmptyState, MenuButton, MiddleEllipsis, Segmented, type SegmentOption } from "../controls";
+import { Button, EmptyState, IconButton, MenuButton, MiddleEllipsis, Segmented, type SegmentOption } from "../controls";
 import { Icon } from "../icons";
 import { appText } from "../text/app";
 import { bookName, bookText, folderOf } from "../text/book";
 import { exportText } from "../text/export";
 import { NewBookDialog } from "./NewBookDialog";
 import { openBook } from "./session";
-import { applyTheme, currentThemeSetting, type ThemeSetting } from "./theme";
+import { applyTheme, useThemeSetting, type ThemeSetting } from "./theme";
 import { TestBookDialog } from "./TestBookDialog";
-import { appMenuEntries } from "./appMenu";
+import { appMenuEntries, openSettings, useSettingsOpen } from "./appMenu";
 import { UpdateBanner } from "./UpdateBanner";
 import "./StartScreen.css";
 
@@ -25,9 +25,10 @@ interface RecentBook {
   found: boolean | null;
 }
 
-/** The books in the settings' recent list, each checked for being there. */
+/** The books in the settings' recent list, each checked for being there; read again when Settings closes. */
 function useRecentBooks(): [RecentBook[] | null, (path: string) => void] {
   const [books, setBooks] = useState<RecentBook[] | null>(null);
+  const settingsOpen = useSettingsOpen((s) => s.open);
 
   useEffect(() => {
     let live = true;
@@ -47,7 +48,7 @@ function useRecentBooks(): [RecentBook[] | null, (path: string) => void] {
     return () => {
       live = false;
     };
-  }, []);
+  }, [settingsOpen]);
 
   const forget = (path: string) => {
     setBooks((list) => list?.filter((b) => b.path !== path) ?? null);
@@ -58,17 +59,13 @@ function useRecentBooks(): [RecentBook[] | null, (path: string) => void] {
 
 /** What shows when no book is open: recent books, New book and Open…, and the theme. */
 export function StartScreen() {
-  const [theme, setTheme] = useState<ThemeSetting>(currentThemeSetting);
+  const theme = useThemeSetting();
   const [testBookOpen, setTestBookOpen] = useState(false);
   const [newBookOpen, setNewBookOpen] = useState(false);
   const [recent, forget] = useRecentBooks();
   const listId = useId();
 
-  const choose = (value: string) => {
-    const setting = value as ThemeSetting;
-    setTheme(setting);
-    void applyTheme(setting, api);
-  };
+  const choose = (value: string) => void applyTheme(value as ThemeSetting, api);
 
   const pickAndOpen = async () => {
     const path = await api.pickBook();
@@ -81,6 +78,7 @@ export function StartScreen() {
         <h1 className="td-start__name">{appText.name}</h1>
         <div className="td-start__tools">
           <Segmented label={appText.themeLabel} value={theme} options={themeOptions} onChange={choose} />
+          <IconButton icon="settings" label={appText.settings} onClick={openSettings} />
           <MenuButton
             label={bookText.more}
             icon="more"
