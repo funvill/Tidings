@@ -236,6 +236,19 @@ describe("SpreadView", () => {
     expect(img).not.toHaveAttribute("loading", "lazy");
   });
 
+  it("shows a new photo's thumbnail at once when the frame's photo changes", () => {
+    const props = { index: 2, zoom: 1, guides: true, photos: [a, b], missing: [], measure: five };
+    const one = bookWith(2, [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]);
+    const { container, rerender } = render(<SpreadView book={one} {...props} />);
+    const before = container.querySelector("img");
+    const two = bookWith(2, [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "b")]);
+    rerender(<SpreadView book={two} {...props} />);
+    const after = container.querySelector("img") as HTMLImageElement;
+    // A new picture, not the old one kept on screen until the preview loads.
+    expect(after).not.toBe(before);
+    expect(after.style.backgroundImage).toContain(thumbUrl("b", 8));
+  });
+
   it("says when a preview can't be shown, with an icon and words", () => {
     const book = bookWith(2, [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]);
     const { container } = show(book, 2);

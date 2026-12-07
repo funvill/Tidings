@@ -527,10 +527,7 @@ pub async fn book_save_copy(app: AppHandle, to: String) -> Result<(), Problem> {
 pub async fn photos_add(app: AppHandle, paths: Vec<String>) -> Result<AddResult, Problem> {
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
     blocking(app, move |state| {
-        books::add_photos(state, &paths).inspect(|added| {
-            let data = tidings_core::appdata::data_dir();
-            thumbs::warmer().add(&data, thumbs::warm_jobs(&added.added));
-        })
+        books::add_photos(state, &paths).inspect(warm_added)
     })
     .await
 }
@@ -538,7 +535,13 @@ pub async fn photos_add(app: AppHandle, paths: Vec<String>) -> Result<AddResult,
 /// Adds what the clipboard holds.
 #[tauri::command]
 pub async fn photos_paste(app: AppHandle) -> Result<AddResult, Problem> {
-    blocking(app, clipboard::paste).await
+    blocking(app, |state| clipboard::paste(state).inspect(warm_added)).await
+}
+
+/// Makes the small thumbnails of newly added photo files in the background.
+fn warm_added(added: &AddResult) {
+    let data = tidings_core::appdata::data_dir();
+    thumbs::warmer().add(&data, thumbs::warm_jobs(&added.added));
 }
 
 /// Removes photos from the library. The files themselves are never touched.

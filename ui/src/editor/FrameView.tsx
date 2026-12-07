@@ -41,6 +41,9 @@ export const FramePicture = memo(function FramePicture({ drawing, photo, zoom, u
       {shown !== null && src !== null && failed !== src && (
         <div className="td-frame-photo" style={placeAt(shown.rect, zoom)}>
           <img
+            // A new photo gets a new element, so its thumbnail shows at once
+            // instead of the old photo staying until the new preview loads.
+            key={src}
             src={src}
             alt=""
             draggable={false}
