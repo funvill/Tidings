@@ -251,8 +251,31 @@ function variationSummary(before: Book, after: Book, visible: readonly DraftPhot
 export function anotherVariation(book: Book, photos: DraftPhoto[], layouts: LayoutDef[]): { book: Book; summary: UpdateSummary } {
   const options = draftOptionsOf(book);
   const kept = (s: Spread) => s.locked || s.editedByHand;
-  const next = redraft(book, photos, layouts, { ...options, seed: options.seed + 1 }, kept);
-  return { book: next, summary: variationSummary(book, next, visiblePhotos(book, photos), kept) };
+  const visible = visiblePhotos(book, photos);
+  // Many seeds draft a plain library the same way: the seed only breaks near
+  // ties. The next seed that gives a different book is taken; when none of
+  // the next few does, the book comes back as it was.
+  const now = arrangement(book, kept);
+  for (let step = 1; step <= VARIATION_TRIES; step++) {
+    const next = redraft(book, photos, layouts, { ...options, seed: options.seed + step }, kept);
+    if (arrangement(next, kept) !== now) return { book: next, summary: variationSummary(book, next, visible, kept) };
+  }
+  return { book, summary: { added: 0, pagesAdded: 0, pagesChanged: [], notPlaced: notPlacedIn(book, visible) } };
+}
+
+/** How many seeds after the book's Another variation tries for a different book. */
+const VARIATION_TRIES = 8;
+
+/** What the pages show, ids aside: each spread's layout, frames, photos and text; kept spreads by identity. */
+function arrangement(book: Book, kept: (s: Spread) => boolean): string {
+  const r = (n: number) => Math.round(n * 10) / 10;
+  return book.spreads
+    .map((s) =>
+      kept(s)
+        ? `kept ${s.id}`
+        : `${s.layoutId}|${s.frames.map((f) => `${f.photoId}@${r(f.rect.x)},${r(f.rect.y)},${r(f.rect.w)},${r(f.rect.h)}`).join(';')}|${s.texts.map((t) => t.text).join(';')}`,
+    )
+    .join('\n');
 }
 
 /** The draft made again with these settings over every spread that is not locked. */

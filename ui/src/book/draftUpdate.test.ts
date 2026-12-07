@@ -217,6 +217,19 @@ describe('updateDraft', () => {
     expect(summary.notPlaced).toBe(list.length - placedIds(full).length);
   });
 
+  it('places 500 new photos beside 500 placed ones in good time', () => {
+    const old = photos(500, { days: 60 });
+    const extra = photos(500, { days: 60, from: 500 });
+    const book = deepFreeze(drafted(old));
+    const start = performance.now();
+    const { book: next, summary } = updateDraft(book, [...old, ...extra], LAYOUTS);
+    const ms = performance.now() - start;
+    console.log(`updateDraft 500 + 500: ${Math.round(ms)} ms, ${pageCount(book)} to ${pageCount(next)} pages, ${JSON.stringify({ ...summary, pagesChanged: summary.pagesChanged.length })}`);
+    expect(ms).toBeLessThan(2000);
+    expect(summary.added + summary.notPlaced).toBe(500);
+    expectSound(next);
+  });
+
   it('opens a book saved without draft settings with the defaults', () => {
     const list = photos(10);
     const book = deepFreeze({ ...drafted(list), draft: null });
@@ -273,6 +286,36 @@ describe('anotherVariation', () => {
     for (const i of marked) expect(next.spreads[i]).toBe(large.spreads[i]);
     const used = usedPhotoIds(next);
     expect(summary.notPlaced).toBe(big.filter((p) => !used.has(p.id)).length);
+  });
+
+  it('tries the next seeds, and gives the book back when none arranges a library of two shapes another way', () => {
+    // Landscapes and portraits from one camera: the draft uses its seed only
+    // to break near ties, and no seed near this one drafts these differently.
+    const list = Array.from({ length: 120 }, (_, i) =>
+      photo(`t${i}`, {
+        width: i % 3 === 0 ? 2000 : 3000,
+        height: i % 3 === 0 ? 3000 : 2000,
+        taken: `2026-04-${10 + (i % 4)}T${String(8 + (Math.floor(i / 4) % 12)).padStart(2, '0')}:00:00`,
+      }),
+    );
+    const book = deepFreeze(drafted(list));
+    const { book: next, summary } = anotherVariation(book, list, LAYOUTS);
+    expect(next).toBe(book);
+    expect(summary).toEqual(ZERO);
+    // A library whose seeds do differ takes the next seed that changes the book.
+    const mixed = photos(120, { days: 4 });
+    const other = deepFreeze(drafted(mixed));
+    const moved = anotherVariation(other, mixed, LAYOUTS).book;
+    expect(moved).not.toBe(other);
+    expect(moved.draft?.seed).toBeGreaterThan(1);
+  });
+
+  it('returns the same book when no seed arranges the photos another way', () => {
+    const list = photos(1);
+    const book = deepFreeze(drafted(list));
+    const { book: next, summary } = anotherVariation(book, list, LAYOUTS);
+    expect(next).toBe(book);
+    expect(summary).toEqual(ZERO);
   });
 
   it('is the same every time', () => {

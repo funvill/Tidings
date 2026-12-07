@@ -304,4 +304,6 @@ export const editorText = {
   draftAdded: (n: number, changed: number[], added: number) => `Added ${photos(n)} to ${wherePlaced(changed, added)}`,
   draftNotPlaced: (n: number) => `${photos(n)} didn't fit and ${n === 1 ? "is" : "are"} in Not placed`,
   draftNothingToAdd: "Every photo is already on a page",
+  noOtherVariation:
+    "These photos have no other arrangement with these settings. Try another number of photos per page or another grouping.",
 };

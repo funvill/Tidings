@@ -75,6 +75,10 @@ export function runDraft(action: DraftAction, options: DraftOptions, layouts: La
     summary = result.summary;
   } else if (action === "variation") {
     next = anotherVariation(withOptions, photos, layouts).book;
+    if (next === withOptions) {
+      showToast({ kind: "info", message: editorText.noOtherVariation });
+      return;
+    }
   } else {
     next = startAgain(withOptions, photos, layouts, settings);
   }

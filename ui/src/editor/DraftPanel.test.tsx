@@ -15,14 +15,26 @@ import { Stage } from "./Stage";
 
 const five: Measure = (text) => Array.from(text).length * 5;
 
-/** `n` library photos over two days, ids q0, q1, … */
-function lib(n: number, from = 0) {
-  return Array.from({ length: n }, (_, i) =>
-    photoRecord(`C:\\Photos\\q${from + i}.jpg`, {
+const SHAPES: Array<[number, number]> = [
+  [3000, 2000],
+  [2000, 3000],
+  [4000, 3000],
+  [3000, 3000],
+  [1920, 1080],
+  [3000, 4000],
+];
+
+/** `n` library photos of mixed shapes over two days, ids q0, q1, … */
+function lib(n: number, from = 0, shapes = SHAPES) {
+  return Array.from({ length: n }, (_, i) => {
+    const [width, height] = shapes[((from + i) * 7) % shapes.length]!;
+    return photoRecord(`C:\\Photos\\q${from + i}.jpg`, {
       id: `q${from + i}`,
+      width,
+      height,
       taken: `2026-04-${10 + ((from + i) % 2)}T${String(8 + ((from + i) % 10)).padStart(2, "0")}:00:00`,
-    }),
-  );
+    });
+  });
 }
 
 const book = () => useBook.getState().book!;
@@ -138,6 +150,53 @@ describe("the Draft panel", () => {
     expect(useBook.getState().canUndo).toBe(false);
   });
 
+  it("drafts to a page count typed in Pages, even when Make the draft is clicked straight after", async () => {
+    openWith(lib(12));
+    renderPanel();
+    const pages = within(panel()).getByRole("spinbutton", { name: "Pages" });
+    await userEvent.clear(pages);
+    await userEvent.type(pages, "40");
+    await userEvent.click(within(panel()).getByRole("button", { name: "Make the draft" }));
+    expect(book().spreads.length).toBe(21);
+    expect(book().draft?.targetPages).toBe(40);
+  });
+
+  it("leaves locked and edited spreads the same objects through Update draft", async () => {
+    const photos = lib(40);
+    openWith(photos, 36, (b) => {
+      b.spreads[2]!.locked = true;
+      b.spreads[3]!.editedByHand = true;
+    });
+    renderPanel();
+    const before = book();
+    await userEvent.click(within(panel()).getByRole("button", { name: "Update draft" }));
+    expect(usedPhotoIds(book()).size).toBe(40);
+    const a = book().spreads.indexOf(before.spreads[2]!);
+    const b = book().spreads.indexOf(before.spreads[3]!);
+    expect(a).toBeGreaterThan(0);
+    expect(b).toBe(a + 1);
+  });
+
+  it("says so when Another variation finds no other arrangement, and makes no undo step", async () => {
+    // One shape, as from a single camera held one way: no seed drafts it differently.
+    openWith(lib(30, 0, [[3000, 2000]]), 30);
+    renderPanel();
+    await userEvent.click(within(panel()).getByRole("button", { name: "Another variation" }));
+    expect(toastTexts()).toContain(
+      "These photos have no other arrangement with these settings. Try another number of photos per page or another grouping.",
+    );
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("closes only the Start again dialog on Escape", async () => {
+    openWith(lib(6), 6);
+    renderPanel();
+    await userEvent.click(within(panel()).getByRole("button", { name: "Start the draft again" }));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { name: "Draft" })).toBeInTheDocument();
+  });
+
   it("says so when Update draft finds nothing to add, and makes no undo step", async () => {
     openWith(lib(10), 10);
     renderPanel();
@@ -147,16 +206,17 @@ describe("the Draft panel", () => {
   });
 
   it("makes another variation with the next seed in one undo step, keeping a locked spread", async () => {
-    openWith(lib(40), 40, (b) => void (b.spreads[2]!.locked = true));
+    openWith(lib(120), 120, (b) => void (b.spreads[2]!.locked = true));
     renderPanel();
     const before = book();
     await userEvent.click(within(panel()).getByRole("button", { name: "Another variation" }));
-    expect(book().draft?.seed).toBe(DEFAULT_DRAFT.seed + 1);
+    const first = book().draft!.seed!;
+    expect(first).toBeGreaterThan(DEFAULT_DRAFT.seed);
     expect(book().spreads[2]).toBe(before.spreads[2]);
-    expect(toastTexts().some((t) => /^Placed 40 photos on \d+ pages$/.test(t))).toBe(true);
+    expect(toastTexts().some((t) => /^Placed 120 photos on \d+ pages$/.test(t))).toBe(true);
     // Pressed again, it moves on again rather than repeating the last one.
     await userEvent.click(within(panel()).getByRole("button", { name: "Another variation" }));
-    expect(book().draft?.seed).toBe(DEFAULT_DRAFT.seed + 2);
+    expect(book().draft!.seed!).toBeGreaterThan(first);
     act(() => useBook.getState().undo());
     act(() => useBook.getState().undo());
     expect(book()).toBe(before);
