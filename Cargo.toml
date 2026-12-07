@@ -25,6 +25,9 @@ tauri-plugin-dialog = "2.8.4"
 tauri-plugin-opener = "2.7.3"
 # A second launch hands its arguments to the running window.
 tauri-plugin-single-instance = "2"
+# Signed updates from the GitHub release feed, at the version Owlbum uses.
+# Registered only in a release build that carries a real public key.
+tauri-plugin-updater = "2.14.1"
 # Pictures, text and file lists on the clipboard, on Windows and Linux.
 arboard = "3"
 thiserror = "2"
