@@ -49,6 +49,13 @@
   overflow: hidden;
 }
 
+/* The pages' edge: an even 1 px ring just outside the trim, never over the printed area. */
+.td-preview__edge {
+  position: absolute;
+  box-shadow: 0 0 0 1px var(--paper-edge);
+  pointer-events: none;
+}
+
 .td-preview__plane {
   width: 0;
   height: 0;

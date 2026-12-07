@@ -90,7 +90,9 @@ interface SheetProps {
  * One place as it will be trimmed, from the drawing the stage uses (the
  * print list's geometry): each page's paper, each frame's border and photo,
  * the captions and the text, cut at the trim. No guides, handles, badges,
- * selection, empty-frame marks or inside cover.
+ * selection, empty-frame marks or inside cover. A photo that fails to load
+ * leaves its place blank (its border still drawn), with no mark, as print
+ * has none. A dim hairline outside the trim shows where the pages end.
  */
 function Sheet({ book, place, zoom, ctx, byId }: SheetProps) {
   const index = place.kind === "spread" ? place.index : COVER_INDEX;
@@ -111,7 +113,7 @@ function Sheet({ book, place, zoom, ctx, byId }: SheetProps) {
             <div key={page.side} className="td-preview__paper" style={{ ...placeAt(paperRect(page.side), zoom), background: page.paper }} />
           ))}
           {drawing.frames.map((f) => (
-            <FramePicture key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={zoom} />
+            <FramePicture key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={zoom} sayFailure={false} />
           ))}
           {drawing.frames.map((f) => f.captions.length > 0 && <TextLines key={`caption-${f.id}`} box={f.rect} lines={f.captions} zoom={zoom} />)}
           {drawing.texts.map((t) => (
@@ -119,6 +121,8 @@ function Sheet({ book, place, zoom, ctx, byId }: SheetProps) {
           ))}
         </div>
       </div>
+      {/* A dim hairline just outside the trim, so a black page keeps its edge on the black. */}
+      <div className="td-preview__edge" aria-hidden="true" style={placeAt(clip, zoom, box)} />
     </div>
   );
 }
