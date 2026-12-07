@@ -126,8 +126,14 @@ jobs:
         run: npm ci
         working-directory: ui
 
+      # The notices script reads `cargo metadata --offline`, so the crates
+      # must be downloaded first; a fresh runner has none. (The gate never
+      # hits this: it builds before it checks the notices.)
+      - name: Rust crates
+        run: cargo fetch --locked
+
       # The installers ship notices/THIRD-PARTY-NOTICES.txt: it must match
-      # what is built. This fetches the crates on a fresh runner.
+      # what is built.
       - name: Third-party notices
         run: node scripts/notices.mjs --check
 

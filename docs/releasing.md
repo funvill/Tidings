@@ -94,7 +94,7 @@ Two GitHub Actions workflows live in `.github/workflows/`.
   2. refuses to start while the secret `TAURI_SIGNING_PRIVATE_KEY` is unset or the public key in `tauri.release.conf.json` is still the placeholder, pointing here;
   3. refuses a tag whose release is already published;
   4. refuses a tag that is not `v` plus the version in `Cargo.toml`;
-  5. installs the page's packages and checks the notices (`node scripts/notices.mjs --check`);
+  5. installs the page's packages, downloads the crates (`cargo fetch --locked`) and checks the notices (`node scripts/notices.mjs --check`);
   6. checks again that the release is not published, then builds with `tauri-apps/tauri-action` and `--config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.release.conf.json`: the NSIS installer on Windows (`--bundles nsis`), the `.deb` and the AppImage on Ubuntu 22.04 (`--bundles deb,appimage`). Each installer is signed with the key and uploaded with its `.sig` to a **draft** release named "Tidings vX", and `latest.json` is written from the signatures.
 
   A last job then checks the draft: it must still be a draft and hold `Tidings_V_x64-setup.exe`, `Tidings_V_amd64.AppImage` and `Tidings_V_amd64.deb`, each with its `.sig`, and `latest.json`, whose `windows-x86_64` and `linux-x86_64` (the AppImage) entries must have a URL and a signature. A missing `linux-x86_64-deb` entry is a warning: a `.deb` install would then be offered the AppImage.
