@@ -42,10 +42,13 @@ fn not_found() -> Served {
 
 /// The part of a request that names the picture, such as `thumb/<id>`.
 /// `host` is the request's host; `path` its path, with its leading slash.
+/// On Windows the page asks `http://tidings.localhost/thumb/<id>` and wry
+/// hands it on as `tidings://localhost/thumb/<id>`, so either host means
+/// "no host"; elsewhere `tidings://thumb/<id>` has the kind as its host.
 pub fn route(host: Option<&str>, path: &str) -> String {
     let path = path.trim_start_matches('/');
     match host {
-        Some(h) if h != "tidings.localhost" && !h.is_empty() => format!("{h}/{path}"),
+        Some(h) if !matches!(h, "" | "localhost" | "tidings.localhost") => format!("{h}/{path}"),
         _ => path.to_string(),
     }
 }
@@ -207,5 +210,13 @@ mod tests {
             "preview/abc"
         );
         assert_eq!(route(None, "/thumb/abc"), "thumb/abc");
+    }
+
+    #[test]
+    fn windows_requests_as_the_webview_hands_them_on_are_routed() {
+        // WebView2 asks `http://tidings.localhost/thumb/abc`; wry passes it
+        // on as `tidings://localhost/thumb/abc`.
+        assert_eq!(route(Some("localhost"), "/thumb/abc"), "thumb/abc");
+        assert_eq!(route(Some("localhost"), "/preview/abc"), "preview/abc");
     }
 }
