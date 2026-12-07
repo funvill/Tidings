@@ -16,12 +16,15 @@ interface AppProps {
 /** The window: the start screen until a book is open, then the book window. */
 export function App({ autosaveDelayMs }: AppProps) {
   const hasBook = useBook((s) => s.book !== null);
+  const path = useBook((s) => s.path);
   useEffect(() => startSession({ delayMs: autosaveDelayMs }), [autosaveDelayMs]);
   // The one quiet update check; it asks nothing in a build that cannot update itself.
   useEffect(() => checkAtStartup(), []);
   return (
     <>
-      {hasBook ? <BookWindow /> : <StartScreen />}
+      {/* A new window for each book, so no dialog or Preview left open over
+          one book (a second launch can open another) stays over the next. */}
+      {hasBook ? <BookWindow key={path ?? ""} /> : <StartScreen />}
       <CloseFailedDialog />
       <AboutDialog />
       <Toasts />

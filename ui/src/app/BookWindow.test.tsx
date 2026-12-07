@@ -121,7 +121,7 @@ describe("the book window", () => {
     expect(await docOnDisk(BOOK_PATH)).toBe("Last edit");
   });
 
-  it("tells the person when an edit could not be saved before the book closed", async () => {
+  it("asks before Close book loses an edit that could not be saved", async () => {
     await makeBook();
     await openInApp();
     vi.mocked(api.bookSaveDoc).mockRejectedValue(ioProblem("The disk is full."));
@@ -129,9 +129,11 @@ describe("the book window", () => {
     expect(await screen.findByText("Couldn't save: The disk is full.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Book menu" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Close book" }));
-    expect(
-      await screen.findByText("The last changes to Japan 2026.tidings were not saved: The disk is full."),
-    ).toBeInTheDocument();
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByText("Couldn't save your last changes: The disk is full.")).toBeInTheDocument();
+    expect(useBook.getState().book).not.toBeNull();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close without saving" }));
+    await waitFor(() => expect(useBook.getState().book).toBeNull());
   });
 
   it("never writes one book's edit into another book that opens", async () => {

@@ -16,7 +16,7 @@ const rectPath = (r: { x: number; y: number; w: number; h: number }) => `M${r.x}
 /**
  * The guides over a spread, in points: the bleed shaded outside the trim,
  * the trim edge (solid), the safe line 18 pt inside it (dashed) on the top,
- * bottom and outside, and the fold with the 45 pt kept clear of it either
+ * bottom and outside, and the fold with the 36 pt kept clear of it either
  * side (dotted). Neutral lines told apart by shape. They take no pointer.
  */
 export function Guides({ hasLeft, hasRight, zoom }: GuidesProps) {

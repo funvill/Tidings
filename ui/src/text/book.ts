@@ -93,6 +93,7 @@ export const bookText = {
   closeFailed: (reason: string) => `Couldn't save your last changes: ${reason}`,
   closeWithoutSaving: "Close without saving",
   keepOpen: "Keep open",
+  closeStopsExport: "Stopping the export first. Tidings closes once it has stopped.",
   unreadableDoc: "Its pages can't be read by this version of Tidings.",
 };
 

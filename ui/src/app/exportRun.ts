@@ -23,6 +23,11 @@ export function exportStarted(cancel: () => void): () => void {
   };
 }
 
+/** Whether an export is under way. */
+export function exportRunning(): boolean {
+  return current !== null;
+}
+
 /** Stops the export under way, if any, and resolves once it has finished. */
 export async function stopExport(): Promise<void> {
   const run = current;

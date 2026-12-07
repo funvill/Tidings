@@ -23,7 +23,7 @@ import { forgetFailedThumbnails } from "../library/thumbnails";
 import { resetLibraryView } from "../library/view";
 import { bookText, problemReason } from "../text/book";
 import { useCloseProblem } from "./closing";
-import { stopExport } from "./exportRun";
+import { exportRunning, stopExport } from "./exportRun";
 import { overlayOpen } from "./overlay";
 import { setShellBook, shellBook } from "./shellBook";
 
@@ -157,14 +157,48 @@ async function checkStillOpen(): Promise<void> {
   }
 }
 
-/** Opens a book, closing the open one. A failure is a toast; resolves to whether it opened. */
-export function openBook(path: string): Promise<boolean> {
-  return inTurn(() => openBookNow(path));
+/**
+ * Puts text still being typed into the book. The fields that edit in place
+ * (the spread's text and captions, the spine width, the inch fields, the
+ * draft's Pages) commit when they lose the focus, and a close from the
+ * window's title bar or Alt+F4 does not reliably take it from them.
+ */
+function commitTyping(): void {
+  if (typeof document === "undefined") return;
+  const focused = document.activeElement;
+  if (focused instanceof HTMLElement && focused !== document.body) focused.blur();
 }
 
-async function openBookNow(path: string): Promise<boolean> {
-  if (shellBook() === path && useBook.getState().path === path) return true;
+/**
+ * Gets the open book ready to be closed or replaced: commits what is being
+ * typed, stops an export under way (it names the open book's photos) and
+ * saves what is waiting. If that save failed, the book stays: the person is
+ * asked, as closing the window asks, and `closeAnyway` runs only if they
+ * choose Close without saving. Resolves to whether the book may go now.
+ */
+async function readyToLeave({ anyway, closeAnyway }: { anyway: boolean; closeAnyway: () => void }): Promise<boolean> {
+  commitTyping();
+  await stopExport();
   await flushAutosave();
+  const { book, saveState, saveError } = useBook.getState();
+  if (anyway || book === null || saveState !== "failed") return true;
+  useCloseProblem.getState().ask(saveError, closeAnyway);
+  return false;
+}
+
+/**
+ * Opens a book, closing the open one. A failure is a toast; resolves to
+ * whether it opened. If the open book's last changes would not save, it
+ * asks first and resolves to false; `anyway` opens without asking.
+ */
+export function openBook(path: string, { anyway = false }: { anyway?: boolean } = {}): Promise<boolean> {
+  return inTurn(() => openBookNow(path, anyway));
+}
+
+async function openBookNow(path: string, anyway: boolean): Promise<boolean> {
+  if (shellBook() === path && useBook.getState().path === path) return true;
+  const closeAnyway = () => void openBook(path, { anyway: true });
+  if (!(await readyToLeave({ anyway, closeAnyway }))) return false;
   let opened;
   try {
     opened = await switching(() => api.bookOpen(path));
@@ -199,10 +233,15 @@ export async function saveCopy(to: string): Promise<void> {
   await api.bookSaveCopy(to);
 }
 
-/** Saves the waiting edits, closes the book, and goes back to the start screen. */
-export function closeBook(): Promise<void> {
+/**
+ * Saves the waiting edits, closes the book, and goes back to the start
+ * screen. If those edits would not save, it asks first; `anyway` closes
+ * without asking.
+ */
+export function closeBook({ anyway = false }: { anyway?: boolean } = {}): Promise<void> {
   return inTurn(async () => {
-    await flushAutosave();
+    const closeAnyway = () => void closeBook({ anyway: true });
+    if (!(await readyToLeave({ anyway, closeAnyway }))) return;
     setShellBook(null);
     try {
       await api.bookClose();
@@ -258,6 +297,8 @@ export async function handleDrop(paths: string[], at?: { x: number; y: number })
  * fails, stay open and ask whether to close anyway.
  */
 async function answerClose(): Promise<void> {
+  commitTyping();
+  if (exportRunning()) showToast({ kind: "info", message: bookText.closeStopsExport });
   await stopExport();
   await flushAutosave();
   const { saveState, saveError } = useBook.getState();
