@@ -146,6 +146,10 @@ export const BUILT_IN_LAYOUTS: LayoutDef[] = [
   def('eleven', 'Eleven photos', rows([4, 3, 4])),
   def('grid-3x4', '3 × 4 grid', grid(3, 4)),
   def('grid-4x3', '4 × 3 grid', grid(4, 3)),
+  // Thirteen to fifteen close the gap below sixteen, so a page a target packs past twelve is never dealt a count no layout has.
+  def('thirteen', 'Thirteen photos', rows([4, 5, 4])),
+  def('fourteen', 'Fourteen photos', rows([5, 4, 5])),
+  def('grid-5x3', '5 × 3 grid', grid(5, 3)),
   def('grid-4x4', '4 × 4 grid', grid(4, 4)),
   def('grid-5x5-text', '5 × 5 grid with caption line', grid(5, 5), withFooter),
   def('captions-5x4', '5 × 4 grid with a caption under each photo', grid(5, 4), {

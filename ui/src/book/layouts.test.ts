@@ -56,6 +56,9 @@ const COUNTS: Record<string, number> = {
   eleven: 11,
   'grid-3x4': 12,
   'grid-4x3': 12,
+  thirteen: 13,
+  fourteen: 14,
+  'grid-5x3': 15,
   'grid-4x4': 16,
 };
 

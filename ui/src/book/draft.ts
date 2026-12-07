@@ -441,7 +441,7 @@ function dealByFit(photos: readonly DraftPhoto[], pages: number, g: Gallery, fra
   const hi = g.counts.find((c) => c >= Math.max(...base)) ?? Math.max(...base);
   const below = [...g.counts].reverse().find((c) => c < lo) ?? lo;
   const upper = Math.max(hi, Math.min(hi + 1, Math.ceil(aim)));
-  const allowed = g.counts.filter((c) => c >= Math.max(1, Math.min(lo - 1, below)) && c <= upper);
+  const near = g.counts.filter((c) => c >= Math.max(1, Math.min(lo - 1, below)) && c <= upper);
   const p = base.length;
   const m = photos.length;
   const avg = m / p;
@@ -461,27 +461,35 @@ function dealByFit(photos: readonly DraftPhoto[], pages: number, g: Gallery, fra
     return v;
   };
   const width = m + 1;
-  const cost = new Float64Array((p + 1) * width).fill(Infinity);
+  const cost = new Float64Array((p + 1) * width);
   const took = new Int32Array((p + 1) * width);
-  cost[0] = 0;
-  for (let j = 1; j <= p; j++) {
-    for (let i = 1; i <= m; i++) {
-      let best = Infinity;
-      let pick = 0;
-      for (const c of allowed) {
-        if (c > i) break;
-        const before = cost[(j - 1) * width + i - c] as number;
-        if (before === Infinity) continue;
-        const v = before + pageCost(i - c, c);
-        if (v < best) {
-          best = v;
-          pick = c;
+  const search = (allowed: readonly number[]) => {
+    cost.fill(Infinity);
+    cost[0] = 0;
+    for (let j = 1; j <= p; j++) {
+      for (let i = 1; i <= m; i++) {
+        let best = Infinity;
+        let pick = 0;
+        for (const c of allowed) {
+          if (c > i) break;
+          const before = cost[(j - 1) * width + i - c] as number;
+          if (before === Infinity) continue;
+          const v = before + pageCost(i - c, c);
+          if (v < best) {
+            best = v;
+            pick = c;
+          }
         }
+        cost[j * width + i] = best;
+        took[j * width + i] = pick;
       }
-      cost[j * width + i] = best;
-      took[j * width + i] = pick;
     }
-  }
+  };
+  // Counts near the even deal first; when no split into them fills every
+  // page's layout, any count a layout has up to the fullest page, so no page
+  // is left in a layout with more frames than photos.
+  search(near);
+  if (cost[p * width + m] === Infinity) search(g.counts.filter((c) => c <= upper));
   if (cost[p * width + m] === Infinity) return base;
   const counts: number[] = [];
   for (let j = p, i = m; j > 0; j--) {

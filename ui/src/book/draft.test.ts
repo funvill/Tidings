@@ -666,6 +666,27 @@ describe('makeDraft: layout choice', () => {
     }
   });
 
+  it('a page target that packs a dense book leaves no frame empty, grouped by day or not (fix-wave Important 1)', () => {
+    let checked = 0;
+    for (const groupBy of ['auto', 'day', 'month', 'none'] as const) {
+      for (const [n, days] of [[500, 12], [700, 30], [900, 60]] as const) {
+        const photos = library(n, n + days, days, { favourites: 6, panoramas: 2 });
+        for (const targetPages of [20, 30, 40, 50, 60]) {
+          for (const seed of [1, 2]) {
+            const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ seed, groupBy, targetPages }), TITLE);
+            checkInvariants(photos, r, 'premium-matte', `${groupBy} ${n} photos, ${targetPages} pages, seed ${seed}`);
+            for (const page of pagesOf(r)) {
+              if (photosOn(page).length === 0) continue;
+              checked++;
+              expect(page.frames.length, `${groupBy} ${n} photos, ${targetPages} pages, seed ${seed}, page ${page.number}`).toBe(photosOn(page).length);
+            }
+          }
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(1000);
+  }, 60_000);
+
   it('facing pages do not share a layout when another fits', () => {
     for (let seed = 1; seed <= 10; seed++) {
       const squares = Array.from({ length: 12 }, (_, i) => photo(`s${i}`, { width: 3000, height: 3000 }));
