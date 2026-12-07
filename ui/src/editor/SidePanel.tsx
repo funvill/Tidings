@@ -6,6 +6,8 @@ import type { Measure } from "../book/textLayout";
 import { editorText } from "../text/editor";
 import { useBookFonts } from "./bookFonts";
 import { BookPanel } from "./BookPanel";
+import { DraftPanel } from "./DraftPanel";
+import { useDraftPanel } from "./draftState";
 import { PagePanel } from "./PagePanel";
 import { PhotoPanel } from "./PhotoPanel";
 import { loadSavedLayouts } from "./savedLayouts";
@@ -32,13 +34,24 @@ export function SidePanel({ measure: given }: SidePanelProps) {
   const missing = useBook((s) => s.missing);
   const headingId = useId();
 
+  const draftOpen = useDraftPanel((s) => s.open);
+
   useEffect(() => void loadSavedLayouts(), []);
-  // Escape goes back from a page to the Book wherever the focus is (the
-  // strip, a control in this panel), unless a key handler, a menu or a
-  // dialog has it, or the person is typing.
+  // Selecting something on the pages shows its panel in place of the Draft.
+  useEffect(() => {
+    if (items.length > 0 || page !== null) useDraftPanel.getState().hide();
+  }, [items, page]);
+  // Escape goes back from the Draft or a page to the Book wherever the focus
+  // is (the strip, a control in this panel), unless a key handler, a menu or
+  // a dialog has it, or the person is typing.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || overlayOpen() || editsText(e.target)) return;
+      if (useDraftPanel.getState().open) {
+        useDraftPanel.getState().hide();
+        e.preventDefault();
+        return;
+      }
       const st = useBook.getState();
       if (st.page === null) return;
       st.selectItems([]);
@@ -58,7 +71,10 @@ export function SidePanel({ measure: given }: SidePanelProps) {
 
   let heading: string;
   let body: ReactNode;
-  if (frame !== undefined) {
+  if (draftOpen) {
+    heading = editorText.panelDraft;
+    body = <DraftPanel book={book} />;
+  } else if (frame !== undefined) {
     const known = frame.photoId !== null && !book.removed.includes(frame.photoId) ? library.find((p) => p.id === frame.photoId) : undefined;
     const isMissing = known !== undefined && missing.includes(known.id);
     heading = known === undefined && !isMissing ? editorText.panelEmptyFrame : editorText.panelPhoto;

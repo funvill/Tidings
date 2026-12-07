@@ -12,6 +12,7 @@ import {
   type MenuEntry,
 } from "../controls";
 import { Icon } from "../icons";
+import { useDraftPanel } from "../editor/draftState";
 import { ExportDialog } from "../editor/ExportDialog";
 import { PageStrip } from "../editor/PageStrip";
 import { SidePanel } from "../editor/SidePanel";
@@ -133,6 +134,7 @@ export function BookWindow() {
   const canUndo = useBook((s) => s.canUndo);
   const canRedo = useBook((s) => s.canRedo);
   const guides = useBook((s) => s.view.guides);
+  const draftOpen = useDraftPanel((s) => s.open);
   const [renaming, setRenaming] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [theme, setTheme] = useState<ThemeSetting>(currentThemeSetting);
@@ -178,6 +180,8 @@ export function BookWindow() {
 
   // The files may have moved while another program had the focus.
   useEffect(() => watchMissingOnFocus(), []);
+  // Another book opens on its Book panel.
+  useEffect(() => () => useDraftPanel.getState().hide(), []);
 
   const copy = async () => {
     const to = await api.pickNewBook(bookText.copySuggestion(title));
@@ -260,6 +264,20 @@ export function BookWindow() {
             disabledReason={canRedo ? undefined : bookText.nothingToRedo}
             onClick={() => useBook.getState().redo()}
           />
+          <Button
+            size="sm"
+            aria-pressed={draftOpen}
+            onClick={() => {
+              if (draftOpen) {
+                useDraftPanel.getState().hide();
+                return;
+              }
+              useBook.getState().selectItems([]);
+              useDraftPanel.getState().show();
+            }}
+          >
+            {editorText.draftButton}
+          </Button>
           <Button kind="primary" size="sm" onClick={() => setExporting(true)}>
             {exportDialogText.button}
           </Button>

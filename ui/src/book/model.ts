@@ -7,6 +7,7 @@
 // and the last only a left page.
 
 import { BLURB_12, type Paper, type Rect } from './blurb';
+import type { DraftOptions } from './draft';
 
 export type { Paper, Rect };
 
@@ -83,7 +84,13 @@ export interface Book {
   settings: BookSettings;
   spreads: Spread[];
   cover: Spread;
-  draft: { seed: number; density: number; groupBy: 'day' | 'month' | 'none' } | null;
+  /**
+   * The draft's settings as last used, so Update draft and Another variation
+   * draft the same way; null until a draft is made. A book saved by an older
+   * version may hold only some of them: read them with `draftOptionsOf`
+   * (draftUpdate.ts), which fills in the rest.
+   */
+  draft: Partial<DraftOptions> | null;
   /**
    * Photos taken out of the book with Remove from book. Their records stay in
    * the file until the book is next opened, so undo can bring them back; the
@@ -144,7 +151,8 @@ export function readBook(value: unknown): Book | null {
     return null;
   }
   const removed = Array.isArray(book.removed) ? book.removed.filter((id): id is string => typeof id === 'string') : [];
-  return { ...(book as Book), removed };
+  const draft = typeof book.draft === 'object' && book.draft !== null && !Array.isArray(book.draft) ? book.draft : null;
+  return { ...(book as Book), removed, draft };
 }
 
 /**

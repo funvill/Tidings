@@ -6,6 +6,7 @@ import type { FakeApi } from "../api/fake";
 import { resetSession } from "../app/session";
 import { resetCoverage } from "../editor/coverage";
 import { useDrag } from "../editor/dragStore";
+import { useDraftPanel } from "../editor/draftState";
 import { resetSavedLayouts } from "../editor/savedLayouts";
 import { useBook } from "../book/store";
 import { useToasts } from "../controls/toastQueue";
@@ -29,6 +30,7 @@ afterEach(() => {
   resetLibraryView();
   forgetFailedThumbnails();
   useToasts.setState({ toasts: [] });
+  useDraftPanel.getState().hide();
   // The shared fake shell starts every test empty.
   (api as FakeApi).control.reset();
 });

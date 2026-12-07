@@ -8,6 +8,10 @@ import { editorText, pagesName } from "../text/editor";
 import { useBookFonts } from "./bookFonts";
 import { clientToSpread, spreadToClient, type Point } from "./geometry";
 import { SPREAD_H, SPREAD_W } from "./space";
+import { draftOptionsOf } from "../book/draftUpdate";
+import { visibleLibrary } from "../book/library";
+import { hasPlacedPhotos, runDraft } from "./draftState";
+import { useAllLayouts } from "./savedLayouts";
 import { SpreadEditor } from "./SpreadEditor";
 import "./Stage.css";
 
@@ -92,6 +96,9 @@ export function Stage({ measure: given }: StageProps) {
   const view = useBook((s) => s.view);
   const library = useBook((s) => s.library);
   const missing = useBook((s) => s.missing);
+  const layouts = useAllLayouts();
+  // A book with photos and no page holding one: the way in is Make the draft.
+  const unplaced = useBook((s) => (s.book !== null && !hasPlacedPhotos(s.book, s.library) ? visibleLibrary(s).length : 0));
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
 
@@ -198,6 +205,18 @@ export function Stage({ measure: given }: StageProps) {
           }
         >
           {editorText.fontsFailed}
+        </Banner>
+      )}
+      {unplaced > 0 && (
+        <Banner
+          tone="info"
+          actions={
+            <Button size="sm" kind="primary" onClick={() => runDraft("make", draftOptionsOf(book), layouts)}>
+              {editorText.makeDraft}
+            </Button>
+          }
+        >
+          {editorText.draftEmptyHint(unplaced)}
         </Banner>
       )}
       <div className="td-stage__view" ref={box}>

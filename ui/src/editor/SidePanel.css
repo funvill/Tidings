@@ -222,3 +222,10 @@
 .td-gallery__text {
   fill: var(--text);
 }
+
+/* The two ends of a slider's range, named under it. */
+.td-panel__ends {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+}

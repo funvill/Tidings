@@ -2,6 +2,24 @@
 // marks, the guides and the page strip.
 
 const photos = (n: number) => (n === 1 ? "1 photo" : `${n} photos`);
+const pagesCount = (n: number) => (n === 1 ? "1 page" : `${n} pages`);
+
+/** "a", "a and b", "a, b and c". */
+function listOf(items: string[]): string {
+  if (items.length <= 1) return items.join("");
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
+
+/** Past this many, the changed pages are counted rather than named. */
+const NAMED_PAGES = 5;
+
+/** "page 14", "pages 14, 15 and 2 new pages", "7 pages and 1 new page", "2 new pages". */
+function wherePlaced(changed: number[], added: number): string {
+  const fresh = added > 0 ? [added === 1 ? "1 new page" : `${added} new pages`] : [];
+  if (changed.length === 0) return listOf(fresh);
+  if (changed.length > NAMED_PAGES) return listOf([pagesCount(changed.length), ...fresh]);
+  return `${changed.length === 1 ? "page" : "pages"} ${listOf([...changed.map(String), ...fresh])}`;
+}
 
 /** "Page 1", "Pages 12–13" or "Page 60": the pages a spread holds. */
 export function pagesName(left: number | null, right: number | null): string {
@@ -251,4 +269,39 @@ export const editorText = {
   // The Text panel
   cantPrintList: (chars: string[]) => `The font can't print these characters: ${chars.join(" ")}`,
   overflows: "Text doesn't fit its box",
+
+  // The Draft panel
+  draftButton: "Draft",
+  panelDraft: "Draft",
+  draftBack: "Back to the book",
+  draftPhotoCount: (n: number) => `${photos(n)} in the book`,
+  draftNoPhotos: "Add photos to the book first.",
+  photosPerPage: "Photos per page",
+  roomy: "Roomy",
+  dense: "Dense",
+  draftPages: "Pages",
+  draftSuggested: (n: number) => `Suggested for these photos: ${n}.`,
+  useSuggestion: (n: number) => `Use the suggestion (${n})`,
+  groupBy: "Group by",
+  groupAuto: "Automatic",
+  groupDay: "Day",
+  groupMonth: "Month",
+  groupNone: "Don't group",
+  draftTitlePage: "Start with a title page",
+  draftCaptions: "Caption photos from their titles",
+  draftFooters: "Fill the caption line with dates and places",
+  makeDraft: "Make the draft",
+  updateDraft: "Update draft",
+  anotherVariation: "Another variation",
+  startDraftAgain: "Start the draft again",
+  startAgainTitle: "Start again?",
+  startAgainBody: "Every page that isn't locked will be replaced.",
+  startAgain: "Start again",
+  keepMyPages: "Keep my pages",
+  draftKeepsHint: "Locked pages and pages you edited by hand stay as they are.",
+  draftEmptyHint: (n: number) => `${photos(n)} in the library and no page holds one yet.`,
+  draftPlaced: (n: number, pages: number) => `Placed ${photos(n)} on ${pagesCount(pages)}`,
+  draftAdded: (n: number, changed: number[], added: number) => `Added ${photos(n)} to ${wherePlaced(changed, added)}`,
+  draftNotPlaced: (n: number) => `${photos(n)} didn't fit and ${n === 1 ? "is" : "are"} in Not placed`,
+  draftNothingToAdd: "Every photo is already on a page",
 };
