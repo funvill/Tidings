@@ -219,10 +219,12 @@ The draft uses **every** photo in the library and decides only how to arrange th
 - **Grouping:** photos are dealt onto pages in order. A change of day is a preferred place to start a new page.
 - **Size:** favourites, and photos much wider than tall, get the large frames: a full page, or a spread for a true panorama. Photos too small to print well at a large size get the small frames.
 - **Layout choice:** for each page, a layout whose frame shapes suit the photos' shapes, with enough variety that the book doesn't look stamped out.
+- **Resolution:** a photo gets a frame of its own only where it prints at 150 DPI or more; 100 DPI is the floor the export allows. The draft prefers layouts that print every photo at 100 DPI or more, and when no layout does, it shrinks that photo's frame about its centre until it does.
 - **Captions:** an option, off by default, captions each photo from its Owlbum title **(decided)**.
 - **Too many photos:** when the photos don't fit the target, the page count grows, up to the paper's maximum. Any photos still left over stay in **Not placed**, and a message says how many.
 - **Another variation** arranges again with a different random seed. It leaves locked pages and pages edited by hand as they are, so no hand work is lost; **Start the draft again** redoes every page that is not locked, after asking. The same seed and the same photos always give the same book, so it can be tested.
 - **Update draft** fits photos added since the last draft into the book. Pages edited by hand and pages the person locked are never changed; other pages may be laid out again. A summary says what was added and where.
+- **What stays:** Update draft and Start the draft again carry a picked page colour over by page number, and a photo's border choice (and caption) by photo, so a photo laid out again keeps them.
 - Each of these is one undo step.
 
 Kept pages (locked, or edited by hand where the action keeps those) keep their order, but not their page numbers: the new pages flow round them by date. Each kept page goes after the new pages of photos taken before its earliest dated photo, and a kept page with no dated photo stays after the kept page before it. Padding to the book's fewest pages goes at the end, before the last page, never between pages, and **Update draft** does not leave a new blank page facing one with photos where a free page of photos beside it can share its photos.
@@ -433,7 +435,7 @@ Eight BookWright books and a folder of saved layouts were read (read-only) in th
 ### Decided by the owner
 
 - **Size:** Tidings is built and tested for 1,000 photos and 240 pages.
-- **The gallery** is the owner's saved layouts, recreated from the `MyLayouts` files (JSON, in points, for this page size): large single, side by side, 2 × 2, 2 × 3, 3 × 2, the mixed 2 × 2 with text, 5 × 5, the grid with a caption under each photo, 9 × 9, 4 × 4 across a spread, full spread, and the two-column text page. Layouts for 3, 5, 7 and 8 photos are added.
+- **The gallery** is the owner's saved layouts, recreated from the `MyLayouts` files (JSON, in points, for this page size): large single, side by side, 2 × 2, 2 × 3, 3 × 2, the mixed 2 × 2 with text, 5 × 5, the grid with a caption under each photo, 9 × 9, 4 × 4 across a spread, full spread, and the two-column text page. Layouts for 3, 5, 7 and 8 photos are added. Plain grids with no caption line are added too, so the dense end of the density setting is not stopped at 8 a page: `grid-3x3` (9), `ten`, `eleven`, `grid-3x4` and `grid-4x3` (12 both ways) and `grid-4x4` (16).
 - **Layouts can hold text places** as well as photo frames: a caption line at the foot of the page, a caption under each photo, a heading and columns.
 - **Saving layouts:** the page being edited can be saved as a layout and used in any book. Saved layouts are small files in Tidings' data folder.
 - **Draft density:** about 5 or 6 photos a page by default, with a setting from roomy (2 to 3) to dense (9 or more).
