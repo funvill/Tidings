@@ -127,7 +127,7 @@ Done once, by the owner, before the first release.
 
    It asks for a password and writes `tidings.key` (private) and `tidings.key.pub` (public). Put the private key and the password in the password manager.
 2. **Commit the public key.** Copy the whole text of `tidings.key.pub` over `REPLACE_WITH_UPDATER_PUBLIC_KEY` in `src-tauri/tauri.release.conf.json` and commit that change. `bash scripts/check.sh` still passes: the release-check test then checks that the real key is accepted.
-3. **Add the two repository secrets**, from the repository's folder, with the GitHub CLI. The first reads the key's text from the file; the second asks for the password without showing it:
+3. **Add the two repository secrets**, from the repository's folder, with the GitHub CLI, in Git Bash (PowerShell has no `<`; there, use `Get-Content -Raw <file> | gh secret set TAURI_SIGNING_PRIVATE_KEY`). The first reads the key's text from the file; the second asks for the password without showing it:
 
    ```
    gh secret set TAURI_SIGNING_PRIVATE_KEY < <a folder outside the repository>/tidings.key
@@ -146,7 +146,7 @@ Done once, by the owner, before the first release.
    bash scripts/release.sh 0.2.0
    ```
 
-   It refuses a version that is not `MAJOR.MINOR.PATCH` or not greater than the current one, a branch other than `main`, uncommitted changes, an existing tag `v0.2.0` and an empty `## Unreleased`. Otherwise it sets `[workspace.package] version` in `Cargo.toml`, runs `cargo update --workspace` so `Cargo.lock` follows, turns `## Unreleased` into `## 0.2.0 (<today>)` under a fresh empty `## Unreleased`, commits "Release 0.2.0" and makes the annotated tag `v0.2.0`. It pushes nothing; it prints the commands.
+   It refuses a version that is not `MAJOR.MINOR.PATCH` (so no pre-releases such as `0.2.0-beta.1`) or not greater than the current one, a branch other than `main`, uncommitted changes, an existing tag `v0.2.0` and an empty `## Unreleased`. Otherwise it sets `[workspace.package] version` in `Cargo.toml`, runs `cargo update --workspace` so `Cargo.lock` follows, turns `## Unreleased` into `## 0.2.0 (<today>)` under a fresh empty `## Unreleased`, commits "Release 0.2.0" and makes the annotated tag `v0.2.0`. It pushes nothing; it prints the commands.
 3. **Run the gate** (`bash scripts/check.sh`), then **push the commit and the tag:**
 
    ```

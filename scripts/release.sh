@@ -127,9 +127,10 @@ fi
 files=(Cargo.toml CHANGELOG.md)
 [ -f Cargo.lock ] && files+=(Cargo.lock)
 
-# Put the files back if a later step fails, so a failed run leaves nothing.
+# Put the files back if a later step fails, so a failed run leaves nothing:
+# from HEAD, as the index may already hold the new content.
 rollback() {
-  git checkout -q -- "${files[@]}" || true
+  git checkout -q HEAD -- "${files[@]}" || true
   fail "$1 Nothing was committed."
 }
 

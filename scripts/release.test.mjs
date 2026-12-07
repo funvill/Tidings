@@ -240,6 +240,24 @@ test("an existing tag is refused", () => {
   }
 });
 
+test("a failed commit leaves the tree as it was", () => {
+  const fx = fixture();
+  try {
+    // A pre-commit hook that refuses, as a signing or lint hook might.
+    fs.writeFileSync(path.join(fx.repo, ".git", "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const r = release(fx, "0.2.0");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /Nothing was committed/);
+    assert.equal(git(fx.repo, fx.env, "status", "--porcelain"), "");
+    assert.equal(read(fx, "Cargo.toml"), CARGO);
+    assert.equal(read(fx, "CHANGELOG.md"), CHANGELOG);
+    assert.equal(git(fx.repo, fx.env, "tag", "--list"), "");
+    assert.equal(git(fx.repo, fx.env, "rev-list", "--count", "HEAD"), "1");
+  } finally {
+    cleanup(fx);
+  }
+});
+
 test("an empty or missing Unreleased section is refused", () => {
   for (const changelog of [
     "# Changelog\n\n## Unreleased\n\n## 0.1.0 (2026-12-01)\n\n- The first version.\n",
