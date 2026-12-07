@@ -221,6 +221,12 @@ function Section({ id, title, folded, state, menuOpen, onToggle, onMenu, head, c
       <div
         className="td-section__head"
         {...head}
+        // The fold is the head's click: with the pointer captured by the head,
+        // a click lands here, and the button's own (Enter, Space) bubbles here.
+        onClick={(e: MouseEvent<HTMLDivElement>) => {
+          if (e.target instanceof Element && e.target.closest("[data-section-menu]") !== null) return;
+          onToggle();
+        }}
         onContextMenu={(e: MouseEvent<HTMLDivElement>) => {
           e.preventDefault();
           onMenu({ x: e.clientX, y: e.clientY }, toggle.current, false);
@@ -234,7 +240,6 @@ function Section({ id, title, folded, state, menuOpen, onToggle, onMenu, head, c
             className="td-section__toggle"
             aria-expanded={!folded}
             aria-controls={folded ? undefined : bodyId}
-            onClick={onToggle}
             onKeyDown={(e: KeyboardEvent<HTMLButtonElement>) => {
               if ((e.shiftKey && e.key === "F10") || e.key === "ContextMenu") {
                 e.preventDefault();

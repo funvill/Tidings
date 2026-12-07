@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
@@ -46,6 +46,11 @@ describe("a panel's sections", () => {
     spine.focus();
     await userEvent.keyboard("{Enter}");
     expect(screen.getByText("Spine controls")).toBeInTheDocument();
+    // With the pointer captured by the heading, the window sends the click to it.
+    fireEvent.click(head("spine"));
+    expect(spine).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Section menu for Spine width" }));
+    expect(spine).toHaveAttribute("aria-expanded", "false");
   });
 
   it("moves a section up and down from its menu, and says why the top one can't go up", async () => {
@@ -93,7 +98,7 @@ describe("a panel's sections", () => {
     fireEvent.pointerMove(from, { clientY: 280, pointerId: 1 });
     expect(document.querySelector('[data-section="layouts"]')).toHaveClass("td-section--before");
     fireEvent.pointerUp(from, { clientY: 280, pointerId: 1 });
-    fireEvent.click(within(from).getByRole("button", { name: "Cover" }));
+    fireEvent.click(from);
     expect(order()).toEqual(["designs", "spine", "cover", "layouts"]);
     expect(toggle("Cover")).toHaveAttribute("aria-expanded", "true");
   });

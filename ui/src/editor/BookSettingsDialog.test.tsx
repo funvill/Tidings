@@ -157,6 +157,22 @@ describe("Book settings", () => {
     expect(texts().filter((t) => t === "Japan 2026")).toHaveLength(2);
   });
 
+  it("Rename… in the book menu renames the cover and the spine too (UI I3)", async () => {
+    await makeBook();
+    await openInApp();
+    act(() => useBook.getState().change("Spine", (d) => void (d.settings.spineOverride = 41)));
+    act(() => useBook.getState().change("Spine title", (d) => void addSpineTitle(d)));
+    await userEvent.click(screen.getByRole("button", { name: "Book menu" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename the book" });
+    const field = within(dialog).getByRole("textbox", { name: "Book name" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "Osaka");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    expect(book().cover.texts.filter((t) => t.text === "Osaka")).toHaveLength(2);
+    expect(book().cover.texts.map((t) => t.text)).not.toContain("Japan 2026");
+  });
+
   it("puts the title back when the field is left empty, leaving no undo step", async () => {
     await makeBook();
     const d = await openInWindow();

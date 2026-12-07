@@ -26,7 +26,7 @@ export function BookPanel({ book }: { book: Book }) {
       </div>
       <div className="td-panel__stack">
         <div className="td-panel__actions">
-          <Button size="sm" icon="settings" onClick={openBookSettings}>
+          <Button size="sm" icon="sliders" onClick={openBookSettings}>
             {editorText.bookSettingsButton}
           </Button>
         </div>

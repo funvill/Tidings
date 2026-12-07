@@ -240,7 +240,6 @@
 
 .td-section {
   border-top: 1px solid var(--line);
-  border-radius: var(--radius-md);
 }
 
 .td-section:first-child {
@@ -301,6 +300,7 @@
 
 .td-section--dragged {
   background: var(--panel-2);
+  border-radius: var(--radius-md);
 }
 
 .td-section--before {

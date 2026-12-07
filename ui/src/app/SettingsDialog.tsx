@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { Banner, Button, Dialog, MiddleEllipsis, Segmented, type SegmentOption } from "../controls";
 import { hiddenSections, loadPanelLayout, resetPanelLayout, showAllSections, showSection, usePanelLayout } from "../editor/panelLayout";
@@ -49,6 +49,12 @@ function OpenSettingsDialog() {
   const [profileProblem, setProfileProblem] = useState<string | null>(null);
   const [recent, setRecent] = useState<string[] | null>(null);
   const close = () => useSettingsOpen.setState({ open: false });
+  const root = useRef<HTMLDivElement>(null);
+  // A button that goes, or turns disabled (and so is drawn again), drops the
+  // focus to the page: it comes back into the dialog, so Escape still shuts it.
+  useEffect(() => {
+    if (document.activeElement === null || document.activeElement === document.body) root.current?.focus();
+  });
 
   useEffect(() => {
     let live = true;
@@ -96,7 +102,7 @@ function OpenSettingsDialog() {
         </Button>
       }
     >
-      <div className="td-settings">
+      <div ref={root} className="td-settings" tabIndex={-1}>
         <Part title={appText.themeLabel}>
           <Segmented label={appText.themeLabel} value={theme} options={themeOptions} onChange={(v) => void applyTheme(v as ThemeSetting, api)} />
         </Part>

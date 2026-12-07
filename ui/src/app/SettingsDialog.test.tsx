@@ -69,6 +69,9 @@ describe("Settings", () => {
     act(() => hideSection("text", "style"));
     await userEvent.click(within(dialog()).getByRole("button", { name: "Reset panel layout" }));
     expect(usePanelLayout.getState().layouts).toEqual({});
+    // The buttons that went or turned disabled leave the focus in the dialog.
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
   });
 
   it("shows Blurb's colour profile and chooses another, saying why one can't be used", async () => {
@@ -96,7 +99,8 @@ describe("Settings", () => {
     expect(await within(dialog()).findByText("2 books in the list.")).toBeInTheDocument();
     await userEvent.click(within(dialog()).getByRole("button", { name: "Forget the list" }));
     await waitFor(async () => expect((await api.settings.get()).recent_books).toEqual([]));
-    await userEvent.click(within(dialog()).getByRole("button", { name: "Done" }));
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
     await waitFor(() => expect(screen.queryByRole("list", { name: "Recent books" })).toBeNull());
   });
 

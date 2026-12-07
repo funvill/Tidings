@@ -14,7 +14,7 @@ import {
 } from "../controls";
 import { Icon } from "../icons";
 import { BookSettingsDialog } from "../editor/BookSettingsDialog";
-import { openBookSettings, useBookSettings } from "../editor/bookSettingsState";
+import { openBookSettings } from "../editor/bookSettingsState";
 import { ChecksButton } from "../editor/ChecksPanel";
 import { useChecks, useChecksWatcher } from "../editor/checksState";
 import { useDraftPanel } from "../editor/draftState";
@@ -191,7 +191,6 @@ export function BookWindow() {
   // Another book opens on its Book panel.
   useEffect(() => () => useDraftPanel.getState().hide(), []);
   useEffect(() => () => useChecks.getState().hide(), []);
-  useEffect(() => () => useBookSettings.setState({ open: false }), []);
   // The print checks, worked out again after each change.
   useChecksWatcher();
 
