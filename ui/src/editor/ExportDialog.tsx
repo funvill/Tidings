@@ -8,7 +8,7 @@ import { pageCountProblem, spinePt } from "../book/blurb";
 import { exportFileName } from "../book/fileName";
 import { visibleLibrary } from "../book/library";
 import { pageCount, type Book } from "../book/model";
-import { blurbPagesJob, plainJob, type PrintContext } from "../book/printList";
+import { blurbCoverJob, blurbPagesJob, plainJob, type PrintContext } from "../book/printList";
 import { flushAutosave, useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
 import { Banner, Button, Checkbox, Dialog, ProgressBar, Segmented, showToast } from "../controls";
@@ -36,11 +36,14 @@ const PDF_STOPS = new Set(["missing-photo", "unsupported-character"]);
  * What stops an export and what it warns about, from the print checks:
  * every error stops Blurb's; only a missing photo or a character the font
  * lacks stops the plain PDF, whose other errors become warnings, and which
- * has no cover and no page-count rule.
+ * has no page-count or spine rule, and the cover's checks only when it
+ * includes the cover.
  */
-export function exportChecks(checks: readonly Check[], kind: "blurb" | "pdf"): { stops: Check[]; warnings: Check[] } {
+export function exportChecks(checks: readonly Check[], kind: "blurb" | "pdf", covers = false): { stops: Check[]; warnings: Check[] } {
   if (kind === "blurb") return { stops: checks.filter((c) => c.level === "error"), warnings: checks.filter((c) => c.level === "warning") };
-  const forPdf = checks.filter((c) => c.spreadIndex !== "cover" && !c.code.startsWith("page-count"));
+  const forPdf = checks.filter(
+    (c) => (covers || c.spreadIndex !== "cover") && !c.code.startsWith("page-count") && !c.code.startsWith("spine"),
+  );
   return {
     stops: forPdf.filter((c) => c.level === "error" && PDF_STOPS.has(c.code)),
     warnings: forPdf.filter((c) => c.level === "warning" || (c.level === "error" && !PDF_STOPS.has(c.code))),
@@ -106,8 +109,10 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
   const [folder, setFolder] = useState<string | null>(path === null ? null : folderOf(path) || null);
   const [bleed, setBleed] = useState(false);
   const [marks, setMarks] = useState(false);
+  const [covers, setCovers] = useState(false);
   const [stage, setStage] = useState<Stage>("idle");
-  const [replacing, setReplacing] = useState<string | null>(null);
+  /** The files to write, and the first of them already there, while it asks. */
+  const [replacing, setReplacing] = useState<{ outs: string[]; there: string } | null>(null);
   const [progress, setProgress] = useState<ExportProgress | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const cancelled = useRef(false);
@@ -163,7 +168,7 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
   const pages = pageCount(book);
   const paper = paperLabels[book.settings.paper];
   // The print checks decide what stops this export and what it warns about.
-  const { stops, warnings } = exportChecks(checks, kind);
+  const { stops, warnings } = exportChecks(checks, kind, covers);
 
   const chooseProfile = async () => {
     const picked = await api.pickProfile(text.profileDialogTitle).catch(() => null);
@@ -202,8 +207,8 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
   };
   const blocked = why();
 
-  /** The job from the book as it is now, saved first so the PDF matches the file. */
-  const buildJob = async (measure: Measure): Promise<PrintJob | null> => {
+  /** The jobs from the book as it is now (Blurb's pages, then its cover), saved first so the PDFs match the file. */
+  const buildJobs = async (measure: Measure): Promise<PrintJob[] | null> => {
     await flushAutosave();
     const state = useBook.getState();
     if (state.book === null) return null;
@@ -212,32 +217,34 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
     );
     const ctx: PrintContext = { photos, measure };
     return kind === "blurb"
-      ? blurbPagesJob(state.book, ctx)
-      : plainJob(state.book, ctx, { bleed, marks: bleed && marks, covers: false });
+      ? [blurbPagesJob(state.book, ctx), blurbCoverJob(state.book, ctx)]
+      : [plainJob(state.book, ctx, { bleed, marks: bleed && marks, covers })];
   };
 
-  const target = () => {
+  /** The files it writes, in the order of the jobs. */
+  const targets = (): string[] => {
     const title = useBook.getState().book?.title ?? book.title;
-    return inFolder(folder ?? "", exportFileName(title, kind === "blurb" ? "pages" : "plain"));
+    const kinds = kind === "blurb" ? (["pages", "cover"] as const) : (["plain"] as const);
+    return kinds.map((k) => inFolder(folder ?? "", exportFileName(title, k)));
   };
 
   /**
-   * Asks first when a file of that name is there; a failed check counts as
-   * there. One run at a time: a second click while it checks does nothing.
+   * Asks first when a file of one of those names is there; a failed check
+   * counts as there. One run at a time: a second click while it checks does nothing.
    */
   const start = async () => {
     if (blocked !== undefined || folder === null || running.current) return;
     running.current = true;
     setProblem(null);
     setStage("checking");
-    const out = target();
+    const outs = targets();
     // A window close during the check stops it here, before anything is
     // written; one during the write stops the write.
     let stopped = false;
     const finished = exportStarted(() => (stopped = true));
     try {
-      const there = await api.filesExist([out]).then(
-        ([found]) => found === true,
+      const there = await api.filesExist(outs).then(
+        (found) => outs.find((_, i) => found[i] === true) ?? false,
         () => null,
       );
       if (!mounted.current || stopped) {
@@ -246,29 +253,29 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
         return;
       }
       if (there === false) {
-        await write(out);
+        await write(outs);
         return;
       }
       running.current = false;
-      afterCheck(out, there);
+      afterCheck(outs, there);
     } finally {
       finished();
     }
   };
 
   /** Says the check failed, or asks before replacing the file that is there. */
-  const afterCheck = (out: string, there: boolean | null) => {
+  const afterCheck = (outs: string[], there: string | null) => {
     if (there === null) {
-      setProblem(text.couldNotCheck(fileName(out)));
+      setProblem(text.couldNotCheck(outs.map(fileName).join(", ")));
       setStage("idle");
       return;
     }
-    setReplacing(out);
+    setReplacing({ outs, there });
     setStage("asking");
   };
 
-  /** Writes exactly `out`, the path checked (or agreed to be replaced). */
-  const write = async (out: string) => {
+  /** Writes exactly `outs`, the paths checked (or agreed to be replaced), one job each. */
+  const write = async (outs: string[]) => {
     if (writingNow.current || !mounted.current) return;
     const measure = fonts.measure;
     if (measure === null || folder === null) {
@@ -289,10 +296,13 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
     try {
       await api.exportBegin();
       stopListening = await api.onExportProgress(setProgress);
-      const job = await buildJob(measure);
-      if (job === null) throw { kind: "Other", detail: JSON.stringify({ reason: "no book is open" }) } satisfies ExportProblem;
-      if (cancelled.current) throw { kind: "Cancelled", detail: "{}" } satisfies ExportProblem;
-      await api.exportPdf(job, out, blurb ? profile : null);
+      const jobs = await buildJobs(measure);
+      if (jobs === null) throw { kind: "Other", detail: JSON.stringify({ reason: "no book is open" }) } satisfies ExportProblem;
+      for (const [i, job] of jobs.entries()) {
+        if (cancelled.current) throw { kind: "Cancelled", detail: "{}" } satisfies ExportProblem;
+        await api.exportPdf(job, outs[i]!, blurb ? profile : null);
+      }
+      const out = outs[0]!;
       const show = {
         label: text.showInFolder,
         onAction: () =>
@@ -302,7 +312,7 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
       };
       showToast({
         kind: "success",
-        message: text.wrote(folder),
+        message: text.wrote(outs.length, folder),
         action: show,
         more: blurb ? [{ label: text.openUploader, onAction: () => openPage(BLURB_UPLOADER) }] : undefined,
         stays: true,
@@ -360,7 +370,7 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
               disabledReason={
                 blocked ??
                 (stage === "asking"
-                  ? text.replaceAsk(fileName(replacing ?? ""))
+                  ? text.replaceAsk(fileName(replacing?.there ?? ""))
                   : stage === "checking"
                     ? text.progressName
                     : undefined)
@@ -456,7 +466,6 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
                 {text.chooseProfile}
               </Button>
             </PathRow>
-            <p className="td-export__hint">{text.coverLater}</p>
           </>
         ) : (
           <>
@@ -479,7 +488,7 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
                 disabled={writing || !bleed}
                 onChange={setMarks}
               />
-              <Checkbox label={text.covers} description={text.coversLater} checked={false} disabled onChange={() => {}} />
+              <Checkbox label={text.covers} description={text.coversHint} checked={covers} disabled={writing} onChange={setCovers} />
             </div>
           </>
         )}
@@ -493,7 +502,7 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
             tone="warn"
             actions={
               <>
-                <Button size="sm" onClick={() => void write(replacing)}>
+                <Button size="sm" onClick={() => void write(replacing.outs)}>
                   {text.replace}
                 </Button>
                 <Button
@@ -509,7 +518,7 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
               </>
             }
           >
-            {text.replaceAsk(fileName(replacing))}
+            {text.replaceAsk(fileName(replacing.there))}
           </Banner>
         )}
         {writing && (

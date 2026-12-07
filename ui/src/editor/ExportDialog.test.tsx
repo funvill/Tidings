@@ -72,10 +72,10 @@ async function remember(profile = PROFILE) {
   vi.mocked(fake.settings.setBlurbProfile).mockClear();
 }
 
-/** The job and paths of the one export_pdf call. */
-function exported(): { job: PrintJob; out: string; icc: string | null } {
-  expect(fake.exportPdf).toHaveBeenCalledOnce();
-  const [job, out, icc] = vi.mocked(fake.exportPdf).mock.calls[0]!;
+/** The job and paths of the first export_pdf call, of `calls` (Blurb's pages then its cover: 2). */
+function exported(calls = 1, at = 0): { job: PrintJob; out: string; icc: string | null } {
+  expect(fake.exportPdf).toHaveBeenCalledTimes(calls);
+  const [job, out, icc] = vi.mocked(fake.exportPdf).mock.calls[at]!;
   return { job, out, icc };
 }
 
@@ -85,7 +85,8 @@ describe("ExportDialog, Blurb", () => {
     show();
     expect(await screen.findByText(banner)).toBeInTheDocument();
     expect(screen.getByText("20 pages, Premium Matte, spine 33 pt")).toBeInTheDocument();
-    expect(screen.getByText("The cover comes in a later version.")).toBeInTheDocument();
+    expect(screen.getByText(/the pages PDF and the cover PDF/)).toBeInTheDocument();
+    expect(screen.queryByText(/later version/)).toBeNull();
     expect(exportButton()).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(exportButton());
     expect(fake.exportPdf).not.toHaveBeenCalled();
@@ -140,25 +141,31 @@ describe("ExportDialog, Blurb", () => {
     await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
     await userEvent.click(exportButton());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    const { job, out, icc } = exported();
+    const { job, out, icc } = exported(2);
     expect(job.pages).toHaveLength(pageCount(book));
     expect(job.pages.every((p) => p.width === 855 && p.height === 864)).toBe(true);
     expect(job.title).toBe("Japan 2026");
     expect(out).toBe("C:\\Books\\Japan 2026 pages.pdf");
     expect(icc).toBe(PROFILE);
     expect(fake.exportBegin).toHaveBeenCalled();
+    // Then the cover: one page of 1760 + 33 by 918 pt beside it, with the same profile.
+    const cover = exported(2, 1);
+    expect(cover.job.pages).toHaveLength(1);
+    expect(cover.job.pages[0]).toMatchObject({ width: 1793, height: 918 });
+    expect(cover.out).toBe("C:\\Books\\Japan 2026 cover.pdf");
+    expect(cover.icc).toBe(PROFILE);
 
-    const toast = await screen.findByText("Wrote 1 file to C:\\Books");
+    const toast = await screen.findByText("Wrote 2 files to C:\\Books");
     const box = toast.parentElement!;
     expect(within(box).getByRole("button", { name: "Show in folder" })).toBeInTheDocument();
     await userEvent.click(within(box).getByRole("button", { name: "Open Blurb's uploader" }));
     expect(fake.openUrl).toHaveBeenCalledWith(BLURB_UPLOADER);
     // The other action is still there, and the toast stays until dismissed.
-    expect(screen.getByText("Wrote 1 file to C:\\Books")).toBeInTheDocument();
+    expect(screen.getByText("Wrote 2 files to C:\\Books")).toBeInTheDocument();
     await userEvent.click(within(box).getByRole("button", { name: "Show in folder" }));
     expect(fake.showInFolder).toHaveBeenCalledWith("C:\\Books\\Japan 2026 pages.pdf");
     await userEvent.click(within(box).getByRole("button", { name: "Dismiss" }));
-    expect(screen.queryByText("Wrote 1 file to C:\\Books")).toBeNull();
+    expect(screen.queryByText("Wrote 2 files to C:\\Books")).toBeNull();
   });
 
   it("Show in folder shows the file just written", async () => {
@@ -179,9 +186,10 @@ describe("ExportDialog, Blurb", () => {
     act(() => useBook.getState().change("Rename", (d) => void (d.title = "Kyoto")));
     await userEvent.click(exportButton());
     await waitFor(() => expect(fake.exportPdf).toHaveBeenCalled());
-    const { job, out } = exported();
+    const { job, out } = exported(2);
     expect(job.title).toBe("Kyoto");
     expect(out).toBe("C:\\Books\\Kyoto pages.pdf");
+    expect(exported(2, 1).out).toBe("C:\\Books\\Kyoto cover.pdf");
   });
 
   it("asks before replacing a file of the same name", async () => {
@@ -198,7 +206,23 @@ describe("ExportDialog, Blurb", () => {
     expect(fake.exportPdf).not.toHaveBeenCalled();
     await userEvent.click(exportButton());
     await userEvent.click(await screen.findByRole("button", { name: "Replace it" }));
-    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledOnce());
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledTimes(2));
+  });
+
+  it("asks before replacing a cover PDF of the same name too", async () => {
+    openBook();
+    await remember();
+    fake.control.putFile("C:\\Books\\Japan 2026 cover.pdf");
+    show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    expect(
+      await screen.findByText("There is already a file named Japan 2026 cover.pdf in that folder. Replace it?"),
+    ).toBeInTheDocument();
+    expect(fake.exportPdf).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: "Replace it" }));
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledTimes(2));
+    expect(exported(2, 1).out).toBe("C:\\Books\\Japan 2026 cover.pdf");
   });
 
   it("drops the replace question when the folder changes, so another folder's file is never replaced unasked", async () => {
@@ -218,8 +242,8 @@ describe("ExportDialog, Blurb", () => {
       await screen.findByText("There is already a file named Japan 2026 pages.pdf in that folder. Replace it?"),
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Replace it" }));
-    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledOnce());
-    expect(exported().out).toBe("C:\\out\\Japan 2026 pages.pdf");
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledTimes(2));
+    expect(exported(2).out).toBe("C:\\out\\Japan 2026 pages.pdf");
   });
 
   it("starts one export for a double click", async () => {
@@ -230,7 +254,7 @@ describe("ExportDialog, Blurb", () => {
     await userEvent.dblClick(exportButton());
     await waitFor(() => expect(fake.exportPdf).toHaveBeenCalled());
     await act(async () => {});
-    expect(fake.exportPdf).toHaveBeenCalledOnce();
+    expect(fake.exportPdf).toHaveBeenCalledTimes(2);
   });
 
   it("starts one export for a double click on Replace it", async () => {
@@ -248,7 +272,7 @@ describe("ExportDialog, Blurb", () => {
     });
     await waitFor(() => expect(fake.exportPdf).toHaveBeenCalled());
     await act(async () => {});
-    expect(fake.exportPdf).toHaveBeenCalledOnce();
+    expect(fake.exportPdf).toHaveBeenCalledTimes(2);
     expect(fake.exportBegin).toHaveBeenCalledOnce();
   });
 
@@ -265,7 +289,7 @@ describe("ExportDialog, Blurb", () => {
     const [, footerClose] = screen.getAllByRole("button", { name: "Close" });
     expect(footerClose).toHaveAttribute("aria-disabled", "true");
     await act(async () => answer(false));
-    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledOnce());
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledTimes(2));
   });
 
   it("starts no export when the window closes while it checks", async () => {
@@ -391,16 +415,40 @@ describe("ExportDialog, PDF", () => {
     expect(buttons.filter((t) => t !== "")).toEqual(["Show in folder"]);
   });
 
-  it("keeps trim marks off without bleed, saying why, and the cover option off for now", async () => {
+  it("Include the cover puts the front cover first and the back cover last", async () => {
+    openBook();
+    const { onClose } = show();
+    await pdfTab();
+    const covers = screen.getByRole("checkbox", { name: "Include the cover" });
+    expect(covers).toBeEnabled();
+    expect(covers).not.toBeChecked();
+    await userEvent.click(covers);
+    await userEvent.click(exportButton("Export PDF"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    const { job } = exported();
+    const state = useBook.getState();
+    const photos = new Map(state.library.map((p) => [p.id, { id: p.id, width: p.width, height: p.height }]));
+    expect(job).toEqual(plainJob(state.book!, { photos, measure }, { bleed: false, marks: false, covers: true }));
+    expect(job.pages).toHaveLength(pageCount(state.book!) + 2);
+  });
+
+  it("a missing cover photo stops the PDF only when the cover is included", async () => {
+    openBook({ missing: ["c1"] });
+    show();
+    await pdfTab();
+    await waitFor(() => expect(exportButton("Export PDF")).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(screen.getByRole("checkbox", { name: "Include the cover" }));
+    expect(exportButton("Export PDF")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText(/can't be found: c1.jpg/)).toBeInTheDocument();
+  });
+
+  it("keeps trim marks off without bleed, saying why", async () => {
     openBook();
     show();
     await pdfTab();
     const marks = screen.getByRole("checkbox", { name: "Add trim marks" });
     expect(marks).toBeDisabled();
     expect(marks).toHaveAccessibleDescription("Trim marks sit in the bleed: add bleed first.");
-    const covers = screen.getByRole("checkbox", { name: "Include the cover" });
-    expect(covers).toBeDisabled();
-    expect(covers).not.toBeChecked();
     await userEvent.click(screen.getByRole("checkbox", { name: "Add bleed" }));
     expect(marks).toBeEnabled();
     await userEvent.click(marks);
@@ -495,7 +543,7 @@ describe("ExportDialog, warnings", () => {
     expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Export anyway" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    expect(fake.exportPdf).toHaveBeenCalledOnce();
+    expect(fake.exportPdf).toHaveBeenCalledTimes(2);
   });
 
   it("shows no Export anyway while there is an error", async () => {

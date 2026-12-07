@@ -62,6 +62,7 @@ describe('exportFileName', () => {
   it('names the Blurb pages file and the plain PDF', () => {
     expect(exportFileName('Japan 2026', 'pages')).toBe('Japan 2026 pages.pdf');
     expect(exportFileName('Japan 2026', 'plain')).toBe('Japan 2026.pdf');
+    expect(exportFileName('Japan 2026', 'cover')).toBe('Japan 2026 cover.pdf');
     expect(exportFileName('', 'pages')).toBe('Untitled book pages.pdf');
     expect(exportFileName('con', 'plain')).not.toMatch(/^con\./i);
     expect(exportFileName('con.2024', 'pages')).not.toMatch(/^con[. ]/i);

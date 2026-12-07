@@ -48,8 +48,7 @@ export const exportDialogText = {
   pdf: "PDF",
   facts: (pages: number, paper: string, spine: number | null) =>
     spine === null ? `${pages} pages, ${paper}` : `${pages} pages, ${paper}, spine ${spine} pt`,
-  blurbIntro: "Writes the pages PDF to upload at Blurb, with Blurb's colour profile.",
-  coverLater: "The cover comes in a later version.",
+  blurbIntro: "Writes the pages PDF and the cover PDF to upload at Blurb, with Blurb's colour profile.",
   profileLabel: "Colour profile",
   noProfile: "No profile chosen",
   profileNeeded:
@@ -63,7 +62,7 @@ export const exportDialogText = {
   marks: "Add trim marks",
   marksNeedBleed: "Trim marks sit in the bleed: add bleed first.",
   covers: "Include the cover",
-  coversLater: "The cover can be designed in a later version, so there is no cover to include yet.",
+  coversHint: "The front cover as the first page and the back cover as the last.",
   folderLabel: "Folder",
   noFolder: "No folder chosen",
   chooseFolder: "Choose folder…",
@@ -84,7 +83,7 @@ export const exportDialogText = {
   writingPage: (done: number, total: number) => `Writing page ${done} of ${total}`,
   preparing: "Getting the pages ready",
   progressName: "Exporting",
-  wrote: (folder: string) => `Wrote 1 file to ${folder}`,
+  wrote: (files: number, folder: string) => `Wrote ${files} ${files === 1 ? "file" : "files"} to ${folder}`,
   showInFolder: "Show in folder",
   openUploader: "Open Blurb's uploader",
   cancelled: "Export cancelled",

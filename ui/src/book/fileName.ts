@@ -43,8 +43,8 @@ function cut(text: string, max: number): string {
   return kept;
 }
 
-/** The export's file name: Blurb's pages file, or the plain PDF. */
-export function exportFileName(title: string, kind: 'pages' | 'plain'): string {
+/** The export's file name: Blurb's pages or cover file, or the plain PDF. */
+export function exportFileName(title: string, kind: 'pages' | 'cover' | 'plain'): string {
   const name = safeFileName(title);
-  return kind === 'pages' ? `${name} pages.pdf` : `${name}.pdf`;
+  return kind === 'plain' ? `${name}.pdf` : `${name} ${kind}.pdf`;
 }
