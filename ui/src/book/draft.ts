@@ -53,6 +53,8 @@ export interface DraftResult {
   /** Photos that did not fit, in the order they were given. */
   notPlaced: string[];
   pageCount: number;
+  /** The photos the draft gave a page or a spread of their own. */
+  features?: string[];
 }
 
 // ------------------------------------------------------------------ numbers
@@ -87,6 +89,8 @@ const SWAP_SLACK = 0.05;
 const RUN_DAYS = 7;
 const LINE = 1.3;
 const TITLE_LAYOUT = 'title-page';
+/** The layout id of a spread that is only blank padding. */
+const BLANK_LAYOUT = 'blank-page';
 
 // -------------------------------------------------------------------- dates
 
@@ -277,10 +281,13 @@ interface Gallery {
   singles: LayoutDef[];
   large: LayoutDef | null;
   spread: LayoutDef | null;
-  pad: LayoutDef;
 }
 
-function galleryOf(layouts: readonly LayoutDef[]): Gallery {
+function galleryOf(all: readonly LayoutDef[], footers: boolean): Gallery {
+  // With no caption line from the photos, a layout with a strip for one would leave it blank.
+  const plain = all.filter((d) => !d.footerLines && !d.texts.some((t) => t.role === 'footer'));
+  const usable = (list: readonly LayoutDef[]) => list.some((d) => d.scope === 'page' && !d.bleed && d.frames.length > 0);
+  const layouts = footers || !usable(plain) ? all : plain;
   const regular = layouts.filter((d) => d.scope === 'page' && !d.bleed && d.frames.length > 0);
   if (regular.length === 0) throw new Error('There are no page layouts with photo frames to draft with');
   const counts = [...new Set(regular.map((d) => d.frames.length))].sort((a, b) => a - b);
@@ -289,8 +296,7 @@ function galleryOf(layouts: readonly LayoutDef[]): Gallery {
   const singles = layouts.filter((d) => d.scope === 'page' && one(d));
   const large = byId('large') ?? regular.find(one) ?? null;
   const spread = byId('spread-full') ?? layouts.find((d) => d.scope === 'spread' && one(d)) ?? null;
-  const pad = large ?? [...regular].sort((a, b) => a.frames.length - b.frames.length)[0]!;
-  return { regular, counts, singles, large, spread, pad };
+  return { regular, counts, singles, large, spread };
 }
 
 /** Width over height; a photo with no usable size is square. */
@@ -481,7 +487,7 @@ function layGroup(
   bookPages: number,
   aim: number,
   deal: (regular: DraftPhoto[], pages: number) => number[],
-): { items: PageItem[]; used: number } {
+): { items: PageItem[]; used: number; fallback: Set<string> } {
   const fallback = new Set<string>();
   for (;;) {
     const kindOf = (p: DraftPhoto): Feature | undefined => (fallback.has(p.id) ? undefined : features.get(p.id));
@@ -562,16 +568,37 @@ function layGroup(
       items.push(item);
       if (item.kind === 'spread') items.push({ kind: 'covered' });
     }
-    return { items, used: page - start };
+    return { items, used: page - start, fallback };
   }
 }
 
 interface Plan {
   pages: PageItem[];
   notPlaced: string[];
+  /** The photos on feature pages. */
+  features: string[];
 }
 
 function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, paper: Paper, frames: FrameCache): Plan {
+  // Pages a panorama gave back while groups were sharing pages: plan again
+  // without those panoramas as features, so the pages go to the groups.
+  const exclude = new Set<string>();
+  let planned = planOnce(photos, g, options, paper, frames, exclude);
+  for (let i = 0; i < 8 && planned.merged && planned.fallback.size > 0; i++) {
+    for (const id of planned.fallback) exclude.add(id);
+    planned = planOnce(photos, g, options, paper, frames, exclude);
+  }
+  return planned;
+}
+
+function planOnce(
+  photos: readonly DraftPhoto[],
+  g: Gallery,
+  options: DraftOptions,
+  paper: Paper,
+  frames: FrameCache,
+  exclude: ReadonlySet<string>,
+): Plan & { merged: boolean; fallback: Set<string> } {
   const ordered = orderPhotos(photos);
   const mode = resolveGroupBy(photos, options.groupBy);
   const title = options.titlePage ? 1 : 0;
@@ -586,6 +613,11 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
   const target = options.targetPages;
   const rng = mulberry32(options.seed);
   const offset = rng();
+  const pick = (cap: number) => {
+    const chosen = chooseFeatures(ordered, g, cap, offset);
+    for (const id of exclude) chosen.delete(id);
+    return chosen;
+  };
 
   let groups = groupPhotos(ordered, mode);
   let features = new Map<string, Feature>();
@@ -597,17 +629,17 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
   let usable: number;
   if (target !== null && Number.isFinite(target)) {
     bookPages = clampPages(target, paper);
-    features = chooseFeatures(ordered, g, Math.floor(bookPages * FEATURE_SHARE), offset);
+    features = pick(Math.floor(bookPages * FEATURE_SHARE));
     usable = bookPages - title;
   } else {
     // Each group is sized on its own, so a busy day is not pushed over the aim.
     bookPages = suggestPages(ordered.length, aim, paper);
-    features = chooseFeatures(ordered, g, Math.floor(bookPages * FEATURE_SHARE), offset);
+    features = pick(Math.floor(bookPages * FEATURE_SHARE));
     for (let i = 0; i < 8; i++) {
       const wanted = clampPages(title + featureCost(features) + byAim(), paper);
       if (wanted === bookPages) break;
       bookPages = wanted;
-      features = chooseFeatures(ordered, g, Math.floor(bookPages * FEATURE_SHARE), offset);
+      features = pick(Math.floor(bookPages * FEATURE_SHARE));
     }
     // Just the pages the groups need at the aim; the rest of an even book of
     // at least 20 is padding at the end, so no photos are spread thinner.
@@ -639,7 +671,9 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
   }
   // At the paper's maximum: neighbouring small groups share pages, then there
   // are no feature pages, and then the rest is left out.
+  const groupCount = groups.length;
   while (groups.length > 1 && needed() > regularPages()) mergeSmallest();
+  const merged = groups.length < groupCount;
   const notPlaced: string[] = [];
   if (needed() > regularPages()) {
     features = new Map();
@@ -673,29 +707,64 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
 
   // Pages a group does not use (a panorama that could not take its spread)
   // go to the padding at the end, never to the next group.
-  const pages: PageItem[] = title ? [{ kind: 'title' }] : [];
-  groups.forEach((group, i) => {
-    let featPages = 0;
+  const phases = groups.map(() => rng());
+  const featPagesOf = (group: readonly DraftPhoto[]) => {
+    let n = 0;
     for (const p of group) {
       const kind = features.get(p.id);
-      if (kind !== undefined) featPages += cost(kind);
+      if (kind !== undefined) n += cost(kind);
     }
-    const budget = (share[i] as number) + featPages;
-    const phase = rng();
-    const deal = (list: DraftPhoto[], n: number) => dealByFit(list, n, g, frames, aim, options.seed, phase);
-    const laid = layGroup(group, features, budget, share[i] as number, pages.length + 1, bookPages, aim, deal);
-    pages.push(...laid.items);
-  });
-  if (target === null || !Number.isFinite(target)) {
-    // Without a target, no more padding than an even book of at least 20 needs,
-    // as long as no spread ends up on the last page.
-    let fewest = clampPages(pages.length, paper);
-    const lastSpread = pages.reduce((at, item, k) => (item.kind === 'spread' ? k + 1 : at), 0);
+    return n;
+  };
+  const layAll = (pagesFor: readonly number[], bookSize: number) => {
+    const laidPages: PageItem[] = title ? [{ kind: 'title' }] : [];
+    const fallback = new Set<string>();
+    groups.forEach((group, i) => {
+      const n = pagesFor[i] as number;
+      const deal = (list: DraftPhoto[], k: number) => dealByFit(list, k, g, frames, aim, options.seed, phases[i] as number);
+      const laid = layGroup(group, features, n + featPagesOf(group), n, laidPages.length + 1, bookSize, aim, deal);
+      laidPages.push(...laid.items);
+      for (const id of laid.fallback) fallback.add(id);
+    });
+    return { laidPages, fallback };
+  };
+  /** An even book of at least 20 pages, with no spread on its last page. */
+  const fewestFor = (laidPages: readonly PageItem[]) => {
+    let fewest = clampPages(laidPages.length, paper);
+    const lastSpread = laidPages.reduce((at, item, k) => (item.kind === 'spread' ? k + 1 : at), 0);
     while (lastSpread > 0 && lastSpread + 1 > fewest - 1) fewest += 2;
-    bookPages = Math.min(bookPages, fewest);
+    return fewest;
+  };
+
+  let { laidPages: pages, fallback } = layAll(share, bookPages);
+  if (target === null || !Number.isFinite(target)) {
+    // Without a target, no more padding than an even book of at least 20
+    // needs. Past 20 pages the page or two that round the book up go to the
+    // photos, the last group first, so the book does not end on a blank page.
+    let fewest = Math.min(bookPages, fewestFor(pages));
+    const extra = [...share];
+    let from = groups.length - 1;
+    for (let tries = 0; tries < 2 * groups.length + 4 && pages.length < fewest && fewest > MIN_PAGES && from >= 0; tries++) {
+      while (from >= 0 && (extra[from] as number) >= (regular[from] as number)) from--;
+      if (from < 0) break;
+      extra[from] = (extra[from] as number) + 1;
+      const again = layAll(extra, fewest);
+      if (again.laidPages.length > fewest) {
+        // That page pushed a spread too far; give it to an earlier group instead.
+        extra[from] = (extra[from] as number) - 1;
+        from--;
+        continue;
+      }
+      pages = again.laidPages;
+      fallback = again.fallback;
+      fewest = Math.min(bookPages, fewestFor(pages));
+    }
+    bookPages = fewest;
   }
   while (pages.length < bookPages) pages.push({ kind: 'empty' });
-  return { pages, notPlaced };
+  const featureIds: string[] = [];
+  for (const item of pages) if (item.kind === 'single' || item.kind === 'spread') featureIds.push(item.photo.id);
+  return { pages, notPlaced, features: featureIds, merged, fallback };
 }
 
 // ------------------------------------------------------------------- layout
@@ -908,9 +977,9 @@ export function makeDraft(
   options: DraftOptions,
   title: { title: string; subtitle: string },
 ): DraftResult {
-  const g = galleryOf(layouts);
+  const g = galleryOf(layouts, options.footerFromPhotos);
   const frames = new FrameCache(settings);
-  const { pages, notPlaced } = plan(photos, g, options, settings.paper, frames);
+  const { pages, notPlaced, features } = plan(photos, g, options, settings.paper, frames);
   const pageCount = pages.length;
   const drafter = new Drafter(g, settings, options, frames);
   const last = pageCount / 2;
@@ -952,11 +1021,12 @@ export function makeDraft(
         case 'covered':
           break;
         case 'empty':
-          drafter.place(spread, side, g.pad, only, []);
-          facing = g.pad.id;
+          // Padding is a blank page with no frames, like the title page.
+          facing = null;
           break;
       }
     }
+    if (spread.layoutId === null) spread.layoutId = BLANK_LAYOUT;
     spreads.push(spread);
   }
 
@@ -968,5 +1038,5 @@ export function makeDraft(
     for (const f of spread.frames) f.id = `${prefix}-f${(next++).toString(36)}`;
     for (const t of spread.texts) t.id = `${prefix}-t${(next++).toString(36)}`;
   });
-  return { spreads, notPlaced, pageCount };
+  return { spreads, notPlaced, pageCount, features };
 }

@@ -174,12 +174,10 @@ function checkUntargeted(
     expect(here.length, `${label}: page ${page.number} over the aim`).toBeLessThanOrEqual(aimOf(density));
     expect(page.frames.length, `${label}: page ${page.number} leaves frames empty`).toBe(here.length);
   }
-  // No more padding than the even page count needs: at most one empty page at the end.
-  if (r.pageCount > 20) {
-    let trailing = 0;
-    for (let i = pages.length - 1; i >= 0 && photosOn(pages[i]!).length === 0 && pages[i]!.number > 1; i--) trailing++;
-    expect(trailing, `${label}: empty pages at the end`).toBeLessThanOrEqual(1);
-  }
+  // A book past the 20-page minimum ends on photos: its rounding page goes to them.
+  if (r.pageCount > 20) expect(photosOn(pages[pages.length - 1]!).length, `${label}: the last page is blank`).toBeGreaterThan(0);
+  // Padding up to the minimum is blank, with no frames.
+  for (const page of pages) if (photosOn(page).length === 0) expect(page.frames, `${label}: page ${page.number} has empty frames`).toEqual([]);
   if (group === undefined) return;
   // Each group's ordinary pages are just what its ordinary photos need at the aim.
   const byId = new Map(group.photos.map((p) => [p.id, p]));
@@ -188,16 +186,23 @@ function checkUntargeted(
   const aim = Math.min(density, 8);
   const photosIn = new Map<string, number>();
   const pagesIn = new Map<string, number>();
+  const features = new Set(r.features ?? []);
   for (const page of pages) {
     const here = photosOn(page).map((id) => byId.get(id)!);
     if (here.length === 0) continue;
-    const only = here.length === 1 ? here[0]! : null;
-    if (only !== null && (only.favourite || only.width / only.height >= 2)) continue;
+    if (here.length === 1 && features.has(here[0]!.id)) continue;
     const key = keyOf(here[0]!);
     pagesIn.set(key, (pagesIn.get(key) ?? 0) + 1);
     photosIn.set(key, (photosIn.get(key) ?? 0) + here.length);
   }
-  for (const [key, n] of photosIn) expect(pagesIn.get(key), `${label}: group ${key} of ${n} photos`).toBe(Math.ceil(n / aim));
+  // One group may take the book's rounding page or two (so the last page is not blank).
+  let extra = 0;
+  for (const [key, n] of photosIn) {
+    const over = pagesIn.get(key)! - Math.ceil(n / aim);
+    expect(over, `${label}: group ${key} of ${n} photos`).toBeGreaterThanOrEqual(0);
+    extra += over;
+  }
+  expect(extra, `${label}: pages over the aim's need`).toBeLessThanOrEqual(2);
 }
 
 describe('suggestPages', () => {
@@ -238,11 +243,8 @@ describe('makeDraft: small books', () => {
     expect(sub).toBeDefined();
     expect(sub!.rect.y).toBeGreaterThan(heading!.rect.y);
     expect(first.frames).toEqual([]);
-    for (const page of pagesOf(r).slice(1)) {
-      expect(page.frames).toHaveLength(1);
-      expect(page.frames[0]!.photoId).toBeNull();
-      expect(layoutOf(page)).toBe('large');
-    }
+    // Padding that must stay blank has no frames at all, like the title page.
+    for (const page of pagesOf(r).slice(1)) expect(page.frames).toEqual([]);
     checkInvariants([], r, 'premium-matte', '0 photos');
   });
 
@@ -608,8 +610,27 @@ describe('makeDraft: layout choice', () => {
     const r1 = makeDraft(land, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
     expect(layoutOf(pagesOf(r1)[1]!)).toBe('grid-2x3');
     const port = Array.from({ length: 6 }, (_, i) => photo(`q${i}`, { width: 2000, height: 3000 }));
-    const r2 = makeDraft(port, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
+    const r2 = makeDraft(port, SETTINGS, BUILT_IN_LAYOUTS, opts({ footerFromPhotos: true }), TITLE);
     expect(layoutOf(pagesOf(r2)[1]!)).toBe('grid-3x2-text');
+  });
+
+  it('with the caption line off, uses no layout that has one, and photos reach the margin', () => {
+    const footerIds = new Set(BUILT_IN_LAYOUTS.filter((d) => d.footerLines).map((d) => d.id));
+    for (const seed of [1, 2, 3]) {
+      const photos = library(240, 300 + seed, 365, { favourites: 8, panoramas: 2 });
+      const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ seed }), TITLE);
+      for (const s of r.spreads) expect(s.texts.filter((t) => t.role === 'footer'), s.id).toEqual([]);
+      for (const page of pagesOf(r)) {
+        if (photosOn(page).length < 2) continue;
+        const id = layoutOf(page)!;
+        expect(footerIds.has(id), `page ${page.number}`).toBe(false);
+        const def = BUILT_IN_LAYOUTS.find((d) => d.id === id)!;
+        // A layout whose frames reach the foot of its box.
+        if (Math.max(...def.frames.map((f) => f.y + f.h)) < 1 - 1e-9) continue;
+        const bottom = Math.max(...page.frames.map((f) => f.rect.y + f.rect.h));
+        expect(bottom, `page ${page.number} (${id})`).toBeCloseTo(FOLD - SETTINGS.margin, 6);
+      }
+    }
   });
 
   it('facing pages do not share a layout when another fits', () => {
@@ -651,7 +672,7 @@ describe('makeDraft: layout choice', () => {
         if (worst <= LOG2) continue;
         // A bad fit is allowed only when every other layout with this count is as bad.
         const id = layoutOf(page);
-        const others = BUILT_IN_LAYOUTS.filter((d) => d.scope === 'page' && !d.bleed && d.frames.length === framed.length && d.id !== id);
+        const others = BUILT_IN_LAYOUTS.filter((d) => d.scope === 'page' && !d.bleed && d.frames.length === framed.length && d.id !== id && !d.footerLines);
         for (const other of others) {
           const trial = makeDraft(
             framed.map((f) => byId.get(f.photoId!)!),
@@ -703,8 +724,9 @@ describe('makeDraft: text', () => {
     expect(layoutOf(page)).toBe('grid-3x2-text');
     const footer = page.spread.texts.find((t) => t.role === 'footer');
     expect(footer?.text).toBe('14 April 2026 · Kyoto');
+    // Off, no layout with a caption line is used, so none is left blank.
     const off = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
-    expect(off.spreads[1]!.texts.find((t) => t.role === 'footer')?.text).toBe('');
+    expect(off.spreads[1]!.texts.find((t) => t.role === 'footer')).toBeUndefined();
   });
 });
 
@@ -733,6 +755,45 @@ describe('footerFor', () => {
     expect(footerFor([at(null, 'Kyoto'), at(null, 'Kyoto')])).toBe('Kyoto');
     expect(footerFor([at(null, 'Kyoto'), at('2026-04-14T09:00:00', 'Kyoto')])).toBe('14 April 2026 · Kyoto');
     expect(footerFor([at('not a date', '')])).toBe('');
+  });
+});
+
+describe('makeDraft: the last page', () => {
+  it('an untargeted book past 20 pages ends on photos; padding to 20 has no frames', () => {
+    for (let n = 21; n <= 200; n += 3) {
+      for (const groupBy of ['auto', 'none', 'day'] as const) {
+        const photos = library(n, n * 3 + 1, groupBy === 'day' ? 20 : 365, { favourites: n % 4, panoramas: n % 3 });
+        const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy, seed: n }), TITLE);
+        checkInvariants(photos, r, 'premium-matte', `n=${n} ${groupBy}`);
+        checkUntargeted(r, 6, 'premium-matte', `n=${n} ${groupBy}`, { photos, groupBy });
+      }
+    }
+  });
+
+  it("a 5-photo book's padding pages have no frames", () => {
+    const photos = Array.from({ length: 5 }, (_, i) => photo(`p${i}`, { taken: dayStamp(0, i) }));
+    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
+    const pages = pagesOf(r);
+    expect(photosOn(pages[1]!)).toHaveLength(5);
+    for (const page of pages.slice(2)) expect(page.frames).toEqual([]);
+  });
+
+  it("near the paper's maximum, pages a panorama gives back relieve the days sharing pages", () => {
+    // Days of one photo, with panoramas on two days running: the second cannot
+    // start a spread, so it gives its pages back.
+    for (const [days, every] of [[236, 10], [230, 10], [238, 12]] as const) {
+      const photos = Array.from({ length: days }, (_, i) =>
+        photo(`d${i}`, { taken: dayStamp(i), ...(i % every === 1 || i % every === 2 ? { width: 6000, height: 2000 } : {}) }),
+      );
+      const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'day' }), TITLE);
+      const label = `${days} days, panoramas every ${every}`;
+      checkInvariants(photos, r, 'premium-matte', label);
+      expect(r.notPlaced).toEqual([]);
+      const dayOf = new Map(photos.map((p) => [p.id, p.taken!.slice(0, 10)]));
+      const sharing = pagesOf(r).filter((p) => new Set(photosOn(p).map((id) => dayOf.get(id))).size > 1).length;
+      // While days share pages, the book is as long as the paper allows.
+      if (sharing > 0) expect(r.pageCount, `${label}: ${sharing} pages shared`).toBe(maxPages('premium-matte'));
+    }
   });
 });
 
