@@ -12,6 +12,7 @@ pub mod launch;
 pub mod outside;
 pub mod print_photos;
 pub mod protocol;
+pub mod release_check;
 pub mod state;
 pub mod theme;
 

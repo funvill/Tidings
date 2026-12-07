@@ -19,6 +19,8 @@ path = "src/main.rs"
 
 [build-dependencies]
 tauri-build.workspace = true
+# Reads TAURI_CONFIG for the release check (src/release_check.rs).
+serde_json.workspace = true
 
 [dependencies]
 tidings-core.workspace = true
