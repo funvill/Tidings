@@ -6,7 +6,6 @@ import { Button } from "../controls";
 import { paperLabels } from "../text/book";
 import { editorText } from "../text/editor";
 import { openBookSettings } from "./bookSettingsState";
-import { Sections } from "./Sections";
 
 /**
  * The book as a whole, shown when nothing is selected: a short summary (its
@@ -18,7 +17,7 @@ export function BookPanel({ book }: { book: Book }) {
   const library = useMemo(() => visibleLibrary({ library: everyRecord, book }), [everyRecord, book]);
   const used = useMemo(() => usedPhotoIds(book), [book]);
   const placed = library.filter((p) => used.has(p.id)).length;
-  const summary = (
+  return (
     <>
       <div className="td-panel__stack">
         <p>{editorText.bookPagesOn(pageCount(book), paperLabels[book.settings.paper])}</p>
@@ -34,5 +33,4 @@ export function BookPanel({ book }: { book: Book }) {
       </div>
     </>
   );
-  return <Sections kind="book" parts={{ book: summary }} />;
 }

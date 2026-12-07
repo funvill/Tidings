@@ -15,8 +15,8 @@ import "./StartScreen.css";
 
 const themeOptions: SegmentOption[] = [
   { value: "system", label: appText.themeSystem },
-  { value: "dark", label: appText.themeDark },
   { value: "light", label: appText.themeLight },
+  { value: "dark", label: appText.themeDark },
 ];
 
 interface RecentBook {

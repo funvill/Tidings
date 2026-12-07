@@ -185,7 +185,7 @@ export const editorText = {
   sectionsShowMenu: "Hidden sections",
   sectionsShowAll: "Show all",
   // The panels by name, as Settings lists their hidden sections.
-  panelNames: { book: "Book", page: "Page", photo: "Photo", text: "Text", cover: "Cover", draft: "Draft" },
+  panelNames: { page: "Page", photo: "Photo", text: "Text", cover: "Cover", draft: "Draft" },
 
   // Book settings
   bookSettings: "Book settings",

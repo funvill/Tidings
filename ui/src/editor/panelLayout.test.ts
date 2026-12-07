@@ -7,6 +7,7 @@ import {
   loadPanelLayout,
   moveSectionBy,
   orderOf,
+  panelLayoutSettled,
   parsePanels,
   placedAt,
   resetPanelLayout,
@@ -50,6 +51,7 @@ describe("the panel layout", () => {
     expect(usePanelLayout.getState().layouts.photo?.folded).toEqual(["place"]);
     moveSectionBy("photo", "place", -1);
     hideSection("cover", "spine");
+    await panelLayoutSettled();
     expect(saved()).toEqual({
       photo: { order: ["place", "photo"], folded: ["place"], hidden: [] },
       cover: { order: ["cover", "designs", "spine", "layouts"], folded: [], hidden: ["spine"] },
@@ -70,10 +72,11 @@ describe("the panel layout", () => {
     expect(hiddenSections(usePanelLayout.getState().layouts)).toEqual([]);
   });
 
-  it("forgets every panel's layout with Reset", () => {
+  it("forgets every panel's layout with Reset", async () => {
     hideSection("cover", "spine");
     resetPanelLayout();
     expect(usePanelLayout.getState().layouts).toEqual({});
+    await panelLayoutSettled();
     expect(saved()).toEqual({});
   });
 
@@ -86,11 +89,40 @@ describe("the panel layout", () => {
     expect(api.settings.get).not.toHaveBeenCalled();
   });
 
-  it("keeps a change made while the saved layout is still being read", async () => {
+  it("applies a change made while the saved layout is still being read on top of it, and saves both", async () => {
     await fake.settings.setPanels(JSON.stringify({ page: { order: ["layouts", "page"], folded: [], hidden: [] } }));
     const reading = loadPanelLayout();
     toggleFolded("text", "style");
+    expect(usePanelLayout.getState().layouts.text?.folded).toEqual(["style"]);
     await reading;
-    expect(usePanelLayout.getState().layouts).toEqual({ text: { order: ["text", "style"], folded: ["style"], hidden: [] } });
+    await panelLayoutSettled();
+    const both = {
+      page: { order: ["layouts", "page"], folded: [], hidden: [] },
+      text: { order: ["text", "style"], folded: ["style"], hidden: [] },
+    };
+    expect(usePanelLayout.getState().layouts).toEqual(both);
+    expect(JSON.parse((await fake.settings.get()).panels)).toEqual(both);
+  });
+
+  it("saves one layout at a time, and then only the newest, so a slow save never lands last", async () => {
+    await loadPanelLayout();
+    // Each save lands on the "disk" only when the test lets it, in any order.
+    const pending: Array<{ json: string; land: () => void }> = [];
+    let disk = "";
+    vi.mocked(api.settings.setPanels).mockImplementation(
+      (json: string) => new Promise<void>((done) => pending.push({ json, land: () => ((disk = json), done()) })),
+    );
+    toggleFolded("photo", "place");
+    toggleFolded("text", "style");
+    hideSection("cover", "spine");
+    expect(pending).toHaveLength(1);
+    const newest = JSON.stringify(usePanelLayout.getState().layouts);
+    pending[0]!.land();
+    await vi.waitFor(() => expect(pending).toHaveLength(2));
+    expect(pending[1]!.json).toBe(newest);
+    pending[1]!.land();
+    await panelLayoutSettled();
+    expect(pending).toHaveLength(2);
+    expect(disk).toBe(newest);
   });
 });

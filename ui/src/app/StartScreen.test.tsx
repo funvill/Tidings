@@ -25,12 +25,10 @@ describe("the start screen", () => {
     expect(await seriousFindings(container)).toEqual([]);
   });
 
-  it("offers the theme as a choice of Same as Windows, Dark and Light", () => {
+  it("offers the theme as a choice of Same as Windows, Light and Dark, in the order Settings has", () => {
     render(<StartScreen />);
-    expect(screen.getByRole("radiogroup", { name: "Theme" })).toBeInTheDocument();
-    for (const name of ["Same as Windows", "Dark", "Light"]) {
-      expect(screen.getByRole("radio", { name })).toBeInTheDocument();
-    }
+    const group = screen.getByRole("radiogroup", { name: "Theme" });
+    expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Same as Windows", "Light", "Dark"]);
   });
 
   it("shows the theme read at startup and saves a new choice", async () => {

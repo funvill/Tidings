@@ -79,6 +79,9 @@ describe("the Book panel", () => {
     expect(within(side).getByText("1 of 3 photos placed")).toBeInTheDocument();
     expect(within(side).queryByRole("slider", { name: "Margin" })).toBeNull();
     expect(within(side).queryByRole("combobox", { name: "Paper colour" })).toBeNull();
+    // The summary is the panel itself: no second "Book" heading, nothing to hide.
+    expect(within(side).getAllByRole("heading", { name: "Book" })).toHaveLength(1);
+    expect(within(side).queryByRole("button", { name: /^Section menu/ })).toBeNull();
     await userEvent.click(within(side).getByRole("button", { name: "Book settings…" }));
     expect(dlg()).toBeInTheDocument();
   });

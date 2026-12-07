@@ -44,6 +44,15 @@ describe("Settings", () => {
     expect(dialog()).toBeInTheDocument();
   });
 
+  it("lists the themes in the book menu in the order Settings has", async () => {
+    await makeBook();
+    await openInApp();
+    await userEvent.click(screen.getByRole("button", { name: "Book menu" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Theme" }));
+    const themes = screen.getByRole("menu", { name: "Theme" });
+    expect(within(themes).getAllByRole("menuitemcheckbox").map((r) => r.textContent)).toEqual(["Same as Windows", "Light", "Dark"]);
+  });
+
   it("changes the theme at once, and the start screen's own choice follows", async () => {
     await openFromStart();
     await userEvent.click(within(dialog()).getByRole("radio", { name: "Dark" }));
@@ -102,6 +111,16 @@ describe("Settings", () => {
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
     await waitFor(() => expect(screen.queryByRole("list", { name: "Recent books" })).toBeNull());
+  });
+
+  it("shows what is left of the list when a book can't be forgotten", async () => {
+    const settings = await api.settings.get();
+    fake.control.setSettings({ ...settings, recent_books: ["C:\\A.tidings", "C:\\B.tidings"] });
+    vi.mocked(api.settings.forgetRecent).mockRejectedValueOnce(new Error("The disk is full"));
+    await openFromStart();
+    await within(dialog()).findByText("2 books in the list.");
+    await userEvent.click(within(dialog()).getByRole("button", { name: "Forget the list" }));
+    expect(await within(dialog()).findByText("1 book in the list.")).toBeInTheDocument();
   });
 
   it("has no serious accessibility findings", async () => {

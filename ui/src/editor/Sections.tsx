@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Button, IconButton, Menu, type MenuEntry } from "../controls";
 import type { Point } from "../controls/place";
 import { Icon } from "../icons";
@@ -80,10 +80,26 @@ export function Sections({ kind, parts }: SectionsProps) {
     if (drag === null || e.pointerId !== drag.pointerId) return;
     setDrag(null);
     if (!drag.dragging) return;
+    // Only the click this release makes is not a fold; if none comes, the next one is.
     dragged.current = true;
+    window.setTimeout(() => void (dragged.current = false), 0);
     const to = landingAt(drag.id, e.clientY);
     if (to !== shown.indexOf(drag.id)) moveSectionTo(kind, drag.id, to);
   };
+
+  // Escape puts a dragged section back where it was, and goes no further.
+  const dragging = drag?.dragging === true;
+  useEffect(() => {
+    if (!dragging) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      setDrag(null);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [dragging]);
 
   const entries = (id: string): MenuEntry[] => {
     const at = shown.indexOf(id);
@@ -123,8 +139,8 @@ export function Sections({ kind, parts }: SectionsProps) {
           folded={folded.includes(id)}
           state={drag?.dragging === true && drag.id === id ? "dragged" : id === dropBefore ? "before" : id === dropAfter ? "after" : null}
           menuOpen={menu?.id === id}
-          onToggle={() => {
-            if (dragged.current) {
+          onToggle={(byKey) => {
+            if (dragged.current && !byKey) {
               dragged.current = false;
               return;
             }
@@ -193,7 +209,8 @@ interface SectionProps {
   /** Being dragged, or where the dragged one would land. */
   state: "dragged" | "before" | "after" | null;
   menuOpen: boolean;
-  onToggle: () => void;
+  /** Folds or unfolds it; `byKey` for Enter or Space, which a drag never makes. */
+  onToggle: (byKey: boolean) => void;
   /** Opens its menu; `button` when the "⋯" button asks. */
   onMenu: (at: Point, from: HTMLElement | null, button: boolean) => void;
   head: {
@@ -225,7 +242,7 @@ function Section({ id, title, folded, state, menuOpen, onToggle, onMenu, head, c
         // a click lands here, and the button's own (Enter, Space) bubbles here.
         onClick={(e: MouseEvent<HTMLDivElement>) => {
           if (e.target instanceof Element && e.target.closest("[data-section-menu]") !== null) return;
-          onToggle();
+          onToggle(e.detail === 0);
         }}
         onContextMenu={(e: MouseEvent<HTMLDivElement>) => {
           e.preventDefault();

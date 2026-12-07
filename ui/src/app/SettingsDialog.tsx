@@ -88,6 +88,12 @@ function OpenSettingsDialog() {
     const paths = recent ?? [];
     setRecent([]);
     for (const path of paths) await api.settings.forgetRecent(path).catch(() => {});
+    // A book that could not be forgotten is still in the list: show the list as saved.
+    const left = await api.settings.get().then(
+      (s) => s.recent_books,
+      () => paths,
+    );
+    setRecent(left);
   };
 
   return (

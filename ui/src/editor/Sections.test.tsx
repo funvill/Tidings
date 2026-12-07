@@ -98,9 +98,37 @@ describe("a panel's sections", () => {
     fireEvent.pointerMove(from, { clientY: 280, pointerId: 1 });
     expect(document.querySelector('[data-section="layouts"]')).toHaveClass("td-section--before");
     fireEvent.pointerUp(from, { clientY: 280, pointerId: 1 });
-    fireEvent.click(from);
+    fireEvent.click(from, { detail: 1 });
     expect(order()).toEqual(["designs", "spine", "cover", "layouts"]);
     expect(toggle("Cover")).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("folds with the keyboard after a drag whose click never came", async () => {
+    renderSections();
+    laidOut();
+    const from = head("cover");
+    fireEvent.pointerDown(from, { button: 0, clientY: 50, pointerId: 1 });
+    fireEvent.pointerMove(from, { clientY: 280, pointerId: 1 });
+    fireEvent.pointerUp(from, { clientY: 280, pointerId: 1 });
+    toggle("Spine width").focus();
+    await userEvent.keyboard("{Enter}");
+    expect(toggle("Spine width")).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("puts a dragged section back with Escape", () => {
+    renderSections();
+    laidOut();
+    const from = head("cover");
+    const outside = vi.fn();
+    window.addEventListener("keydown", outside);
+    fireEvent.pointerDown(from, { button: 0, clientY: 50, pointerId: 1 });
+    fireEvent.pointerMove(from, { clientY: 280, pointerId: 1 });
+    fireEvent.keyDown(from, { key: "Escape" });
+    window.removeEventListener("keydown", outside);
+    expect(outside).not.toHaveBeenCalled();
+    expect(document.querySelector(".td-section--before")).toBeNull();
+    fireEvent.pointerUp(from, { clientY: 280, pointerId: 1 });
+    expect(order()).toEqual(["cover", "designs", "spine", "layouts"]);
   });
 
   it("treats a press without a move as a click, and a cancelled drag as nothing", () => {

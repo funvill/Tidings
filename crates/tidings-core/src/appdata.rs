@@ -181,8 +181,18 @@ pub fn set_blurb_profile(path: Option<&str>) -> std::io::Result<()> {
     set_blurb_profile_in(&data_dir(), path)
 }
 
+/// The largest side panel layout kept, in bytes: far more than every
+/// panel's sections need, and small enough to keep the settings file small.
+pub const PANELS_MAX: usize = 64 * 1024;
+
 /// `set_panels` for a given data folder.
 pub fn set_panels_in(dir: &Path, json: &str) -> std::io::Result<()> {
+    if json.len() > PANELS_MAX {
+        return Err(std::io::Error::other(format!(
+            "the side panel layout is {} bytes, more than the {PANELS_MAX} kept",
+            json.len()
+        )));
+    }
     serde_json::from_str::<serde_json::Value>(json).map_err(std::io::Error::other)?;
     let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut s = load_settings_in(dir);
@@ -425,5 +435,15 @@ mod tests {
         set_panels_in(d.path(), r#"{"book":{}}"#).unwrap();
         assert!(set_panels_in(d.path(), "{ not json").is_err());
         assert_eq!(load_settings_in(d.path()).panels, r#"{"book":{}}"#);
+    }
+
+    #[test]
+    fn set_panels_refuses_a_layout_over_64_kb() {
+        let d = tempfile::tempdir().unwrap();
+        let big = format!(r#"{{"x":"{}"}}"#, "a".repeat(64 * 1024));
+        assert!(set_panels_in(d.path(), &big).is_err());
+        assert_eq!(load_settings_in(d.path()).panels, "");
+        let fits = format!(r#"{{"x":"{}"}}"#, "a".repeat(60 * 1024));
+        set_panels_in(d.path(), &fits).unwrap();
     }
 }

@@ -217,8 +217,8 @@ export function BookWindow() {
   const chooseTheme = (setting: ThemeSetting) => void applyTheme(setting, api);
   const themes: [ThemeSetting, string][] = [
     ["system", appText.themeSystem],
-    ["dark", appText.themeDark],
     ["light", appText.themeLight],
+    ["dark", appText.themeDark],
   ];
   const menu: MenuEntry[] = [
     { id: "copy", label: bookText.saveCopy, icon: "copy", onSelect: () => void copy() },

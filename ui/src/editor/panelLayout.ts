@@ -7,9 +7,10 @@ import { api } from "../api";
 import { coverText } from "../text/cover";
 import { editorText } from "../text/editor";
 
-export type PanelKind = "book" | "page" | "photo" | "text" | "cover" | "draft";
+/** The panels made of sections; the Book panel is a short summary with none. */
+export type PanelKind = "page" | "photo" | "text" | "cover" | "draft";
 
-export const PANEL_KINDS: readonly PanelKind[] = ["book", "page", "photo", "text", "cover", "draft"];
+export const PANEL_KINDS: readonly PanelKind[] = ["page", "photo", "text", "cover", "draft"];
 
 export interface PanelLayout {
   /** The sections in the order shown, hidden ones too; empty until one is moved. */
@@ -27,7 +28,6 @@ export interface SectionInfo {
 
 /** Every panel's sections, in their own order; the first holds the panel's loose controls. */
 export const PANEL_SECTIONS: Record<PanelKind, readonly SectionInfo[]> = {
-  book: [{ id: "book", title: editorText.panelBook }],
   page: [
     { id: "page", title: editorText.sectionPage },
     { id: "layouts", title: editorText.layouts },
@@ -120,37 +120,86 @@ interface State {
 
 export const usePanelLayout = create<State>(() => ({ layouts: {} }));
 
+/** A change of the layout, as a step that can be applied to any layout. */
+type Step = (layouts: PanelLayouts) => PanelLayouts;
+
 let loaded = false;
 let loading: Promise<void> | null = null;
-/** A change was made here: the saved layout, when it comes, does not replace it. */
-let touched = false;
+/** Changes made before the saved layout came: applied on top of it when it does. */
+let early: Step[] = [];
+/** The save on its way to the shell, one at a time. */
+let saving: Promise<void> | null = null;
+/** The layout last sent, and the newest one to send. */
+let sent: string | null = null;
+let wanted: string | null = null;
+
+/**
+ * Sends the newest layout, one save at a time: the shell writes each on a
+ * thread of its own, so two at once could land in either order. A change made
+ * while one is on its way is sent when it is done, the newest only.
+ */
+function pump(): void {
+  if (saving !== null || wanted === null || wanted === sent) return;
+  const json = wanted;
+  saving = api.settings
+    .setPanels(json)
+    .catch(() => {})
+    .then(() => {
+      sent = json;
+      saving = null;
+      pump();
+    });
+}
+
+function save(layouts: PanelLayouts): void {
+  wanted = JSON.stringify(layouts);
+  pump();
+}
 
 /** Reads the saved layout, once; the panels show the default until it comes. */
 export function loadPanelLayout(): Promise<void> {
   if (loaded) return Promise.resolve();
   loading ??= api.settings
     .get()
-    .then((s) => {
+    .then(
+      (s) => s.panels,
+      () => "",
+    )
+    .then((text) => {
       loaded = true;
-      if (!touched) usePanelLayout.setState({ layouts: parsePanels(s.panels) });
-    })
-    .catch(() => {})
-    .finally(() => {
       loading = null;
+      const steps = early;
+      early = [];
+      const layouts = steps.reduce((l, step) => step(l), parsePanels(text));
+      usePanelLayout.setState({ layouts });
+      if (steps.length > 0) save(layouts);
     });
   return loading;
 }
 
-function save(layouts: PanelLayouts): void {
-  touched = true;
+/** Waits until the saved layout is read and every change is saved (for tests). */
+export async function panelLayoutSettled(): Promise<void> {
+  while (loading !== null || saving !== null) await (loading ?? saving);
+}
+
+/** Applies a change at once; saves it, or before the saved layout is read, keeps it to apply on top of that. */
+function apply(step: Step): void {
+  const layouts = step(usePanelLayout.getState().layouts);
   usePanelLayout.setState({ layouts });
-  void api.settings.setPanels(JSON.stringify(layouts)).catch(() => {});
+  if (loaded) {
+    save(layouts);
+    return;
+  }
+  early.push(step);
+  void loadPanelLayout();
 }
 
 function change(kind: PanelKind, fn: (now: PanelLayout, order: string[]) => Partial<PanelLayout>): void {
-  const { layouts } = usePanelLayout.getState();
-  const now = layouts[kind] ?? EMPTY;
-  save({ ...layouts, [kind]: { ...now, order: orderOf(kind, layouts), ...fn(now, orderOf(kind, layouts)) } });
+  apply((layouts) => {
+    const now = layouts[kind] ?? EMPTY;
+    const order = orderOf(kind, layouts);
+    return { ...layouts, [kind]: { ...now, order, ...fn(now, order) } };
+  });
 }
 
 const without = (list: readonly string[], id: string) => list.filter((x) => x !== id);
@@ -164,14 +213,12 @@ export function moveSectionTo(kind: PanelKind, id: string, to: number): void {
   change(kind, (now, order) => ({ order: placedAt(order, now.hidden, id, to) }));
 }
 
-/** Moves a section one place up (-1) or down (1) among the shown ones. */
+/** Moves a section one place up (-1) or down (1) among the shown ones; at an end, nothing. */
 export function moveSectionBy(kind: PanelKind, id: string, by: -1 | 1): void {
-  const { layouts } = usePanelLayout.getState();
-  const hidden = layouts[kind]?.hidden ?? [];
-  const shown = orderOf(kind, layouts).filter((x) => !hidden.includes(x));
-  const at = shown.indexOf(id);
-  if (at < 0 || at + by < 0 || at + by >= shown.length) return;
-  moveSectionTo(kind, id, at + by);
+  change(kind, (now, order) => {
+    const at = order.filter((x) => !now.hidden.includes(x)).indexOf(id);
+    return at < 0 ? {} : { order: placedAt(order, now.hidden, id, at + by) };
+  });
 }
 
 export function hideSection(kind: PanelKind, id: string): void {
@@ -184,24 +231,28 @@ export function showSection(kind: PanelKind, id: string): void {
 
 /** Shows every hidden section, of one panel or of all of them. */
 export function showAllSections(kind?: PanelKind): void {
-  const { layouts } = usePanelLayout.getState();
-  const next: PanelLayouts = { ...layouts };
-  for (const k of kind === undefined ? PANEL_KINDS : [kind]) {
-    const l = next[k];
-    if (l !== undefined) next[k] = { ...l, hidden: [] };
-  }
-  save(next);
+  apply((layouts) => {
+    const next: PanelLayouts = { ...layouts };
+    for (const k of kind === undefined ? PANEL_KINDS : [kind]) {
+      const l = next[k];
+      if (l !== undefined) next[k] = { ...l, hidden: [] };
+    }
+    return next;
+  });
 }
 
 /** Every panel back to its own order, nothing folded or hidden. */
 export function resetPanelLayout(): void {
-  save({});
+  apply(() => ({}));
 }
 
-/** For tests: nothing read or changed yet. */
+/** For tests: nothing read, changed or on its way. */
 export function forgetPanelLayout(): void {
   loaded = false;
   loading = null;
-  touched = false;
+  early = [];
+  saving = null;
+  sent = null;
+  wanted = null;
   usePanelLayout.setState({ layouts: {} });
 }
