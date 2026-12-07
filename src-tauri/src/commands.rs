@@ -14,6 +14,7 @@ use tidings_core::print::{
     Conformance, Flow, FontSet, OutputIntent, PrintJob, check_printer_profile, verify_pdf,
     write_pdf,
 };
+use tidings_core::thumbs;
 use tidings_core::{ExportProblem, ExportProgress, PrintError};
 
 use crate::print_photos::resolve_photos;
@@ -467,6 +468,7 @@ pub async fn book_new(
     blocking(app, move |state| {
         let data = tidings_core::appdata::data_dir();
         books::new_book(state, &data, Path::new(&path), &doc_json, overwrite)
+            .inspect(|()| thumbs::warmer().stop())
     })
     .await
 }
@@ -476,7 +478,11 @@ pub async fn book_new(
 pub async fn book_open(app: AppHandle, path: String) -> Result<OpenedBook, Problem> {
     blocking(app, move |state| {
         let data = tidings_core::appdata::data_dir();
-        books::open_book(state, &data, Path::new(&path))
+        books::open_book(state, &data, Path::new(&path)).inspect(|opened| {
+            // The library's thumbnails, made ahead in the background.
+            thumbs::warmer().stop();
+            thumbs::warmer().add(&data, thumbs::warm_jobs(&opened.photos));
+        })
     })
     .await
 }
@@ -485,6 +491,7 @@ pub async fn book_open(app: AppHandle, path: String) -> Result<OpenedBook, Probl
 #[tauri::command]
 pub async fn book_close(app: AppHandle) {
     let _ = blocking(app, |state| {
+        thumbs::warmer().stop();
         books::close_book(state);
         Ok(())
     })
@@ -519,13 +526,22 @@ pub async fn book_save_copy(app: AppHandle, to: String) -> Result<(), Problem> {
 #[tauri::command]
 pub async fn photos_add(app: AppHandle, paths: Vec<String>) -> Result<AddResult, Problem> {
     let paths: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
-    blocking(app, move |state| books::add_photos(state, &paths)).await
+    blocking(app, move |state| {
+        books::add_photos(state, &paths).inspect(warm_added)
+    })
+    .await
 }
 
 /// Adds what the clipboard holds.
 #[tauri::command]
 pub async fn photos_paste(app: AppHandle) -> Result<AddResult, Problem> {
-    blocking(app, clipboard::paste).await
+    blocking(app, |state| clipboard::paste(state).inspect(warm_added)).await
+}
+
+/// Makes the small thumbnails of newly added photo files in the background.
+fn warm_added(added: &AddResult) {
+    let data = tidings_core::appdata::data_dir();
+    thumbs::warmer().add(&data, thumbs::warm_jobs(&added.added));
 }
 
 /// Removes photos from the library. The files themselves are never touched.

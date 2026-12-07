@@ -406,6 +406,8 @@ describe("the library", () => {
       await userEvent.click(screen.getByRole("radio", { name: "Favourites 0" }));
       await userEvent.click(screen.getByRole("radio", { name: "All 1" }));
     };
+    expect(picture()).toHaveAttribute("loading", "lazy");
+    expect(picture()).toHaveAttribute("decoding", "async");
     fireEvent.error(picture()!);
     expect(picture()).toBeNull();
     await away();

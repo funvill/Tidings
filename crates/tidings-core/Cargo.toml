@@ -12,6 +12,7 @@ publish = false
 [dependencies]
 fast_image_resize.workspace = true
 image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+jpeg-decoder.workspace = true
 jpeg-encoder.workspace = true
 lopdf.workspace = true
 miniz_oxide.workspace = true

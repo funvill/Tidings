@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { previewUrl } from "../api";
+import { previewUrl, thumbUrl } from "../api";
 import { newBook, type Book, type Frame } from "../book/model";
 import type { Measure } from "../book/textLayout";
 import { photoRecord } from "../test/book";
@@ -223,6 +223,30 @@ describe("SpreadView", () => {
     const badge = f.querySelector(".td-frame__badge") as HTMLElement;
     expect(badge.querySelector(".td-icon")).not.toBeNull();
     expect(badge).toHaveAttribute("title", "Low resolution, 90 DPI");
+  });
+
+  it("shows the small thumbnail behind the preview while the preview loads", () => {
+    const book = bookWith(2, [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]);
+    const { container } = show(book, 2);
+    const img = container.querySelector("img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe(previewUrl("a", 7));
+    expect(img.style.backgroundImage).toContain(thumbUrl("a", 7));
+    expect(img.style.backgroundSize).toBe("100% 100%");
+    // The stage's photos are always wanted, so they load at once.
+    expect(img).not.toHaveAttribute("loading", "lazy");
+  });
+
+  it("shows a new photo's thumbnail at once when the frame's photo changes", () => {
+    const props = { index: 2, zoom: 1, guides: true, photos: [a, b], missing: [], measure: five };
+    const one = bookWith(2, [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]);
+    const { container, rerender } = render(<SpreadView book={one} {...props} />);
+    const before = container.querySelector("img");
+    const two = bookWith(2, [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "b")]);
+    rerender(<SpreadView book={two} {...props} />);
+    const after = container.querySelector("img") as HTMLImageElement;
+    // A new picture, not the old one kept on screen until the preview loads.
+    expect(after).not.toBe(before);
+    expect(after.style.backgroundImage).toContain(thumbUrl("b", 8));
   });
 
   it("says when a preview can't be shown, with an icon and words", () => {

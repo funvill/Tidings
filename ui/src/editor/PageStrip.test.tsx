@@ -72,6 +72,9 @@ describe("PageStrip", () => {
     render(<PageStrip />);
     const img = tiles()[2]!.querySelector("img");
     expect(img).toHaveAttribute("src", thumbUrl("a", 0));
+    // Tiles scrolled out of sight load when they come near.
+    expect(img).toHaveAttribute("loading", "lazy");
+    expect(img!.style.backgroundImage).toBe("");
     // Drawn once, not once per page.
     expect(tiles()[2]!.querySelectorAll("img")).toHaveLength(1);
   });

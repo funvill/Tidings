@@ -132,7 +132,7 @@ fn crop_pixels(crop: &CropFrac, iw: u32, ih: u32) -> (u32, u32, u32, u32) {
 }
 
 /// Lays transparency over white.
-fn flatten_on_white(rgba: &RgbaImage) -> RgbImage {
+pub(crate) fn flatten_on_white(rgba: &RgbaImage) -> RgbImage {
     let mut out = Vec::with_capacity(rgba.width() as usize * rgba.height() as usize * 3);
     for p in rgba.as_raw().as_chunks::<4>().0 {
         let a = u32::from(p[3]);
@@ -166,7 +166,7 @@ fn shrink_to(img: RgbImage, target_w: u32, target_h: u32) -> Result<RgbImage, St
 /// Converts RGBA pixels described by `icc` to sRGB in place. A profile that
 /// is not RGB, cannot be used, or fails leaves the pixels as they are: a
 /// damaged profile must not cost the user the photo.
-fn to_srgb(rgba: &mut RgbaImage, icc: &[u8]) {
+pub(crate) fn to_srgb(rgba: &mut RgbaImage, icc: &[u8]) {
     // The bytes come from the user's files; a library panic is a refusal.
     let built = catch_unwind(AssertUnwindSafe(|| {
         let profile = ColorProfile::new_from_slice(icc).ok()?;

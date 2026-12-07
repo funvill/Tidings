@@ -42,6 +42,9 @@ image = { version = "0.25.10", default-features = false }
 fast_image_resize = { version = "6.2", default-features = false, features = ["std"] }
 # 4:4:4 JPEGs, which `image`'s own encoder cannot write at a chosen quality here.
 jpeg-encoder = { version = "0.7.1", features = ["simd"] }
+# Thumbnails only: decodes a JPEG already scaled down (1/2, 1/4, 1/8), which
+# `image`'s decoder cannot. Its own threads are off; Tidings limits decodes.
+jpeg-decoder = { version = "0.3.2", default-features = false }
 # Colour profiles to sRGB. The same version `image` already depends on.
 moxcms = "0.8.1"
 # Shaping text lines for the PDF: kerning and ligatures, as a browser does.

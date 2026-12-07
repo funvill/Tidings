@@ -3,12 +3,20 @@
 //! written beside a photo.
 
 use std::collections::HashMap;
+use std::io::Cursor;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
+use fast_image_resize::images::Image;
+use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+use image::metadata::Orientation;
+use image::{DynamicImage, GrayImage, ImageDecoder, ImageReader, RgbImage};
+use jpeg_encoder::{ColorType, Encoder};
+
 use crate::import::Refused;
-use crate::print::{CropFrac, prepare_photo};
+use crate::print::photo::{flatten_on_white, to_srgb};
 
 /// How big a thumbnail is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,7 +63,8 @@ fn hash_hex(parts: &[&[u8]]) -> String {
 
 /// Changes whenever the way a thumbnail is made does, so old ones are not
 /// served after the pipeline improves.
-const PIPELINE_VERSION: u32 = 1;
+/// 2: decoded scaled down, a bilinear shrink, quality 85.
+const PIPELINE_VERSION: u32 = 2;
 
 fn thumb_key_with(version: u32, path: &str, bytes: u64, modified: i64) -> String {
     hash_hex(&[
@@ -99,9 +108,14 @@ impl Drop for Permit<'_> {
     }
 }
 
-/// How many thumbnails are made at once: the CPU count, at least 2.
+/// How many thumbnails are made at once: one less than the CPU count, so
+/// the window always has a core, and at least one.
 fn decode_limit() -> usize {
-    std::thread::available_parallelism().map_or(2, |n| n.get().max(2))
+    decode_limit_for(std::thread::available_parallelism().ok().map(|n| n.get()))
+}
+
+fn decode_limit_for(cpus: Option<usize>) -> usize {
+    cpus.map_or(1, |n| n.saturating_sub(1).max(1))
 }
 
 fn decoding() -> &'static Limiter {
@@ -212,34 +226,157 @@ fn unreadable(why: impl std::fmt::Display) -> Refused {
     Refused::Unreadable(format!("The thumbnail could not be made ({why})."))
 }
 
-/// Makes the JPEG of `source` at `dest`, writing to a temporary name first
-/// so a half-written file is never seen.
-fn make(source: &Path, dest: &Path, size: ThumbSize) -> Result<(), Refused> {
-    let whole = CropFrac {
-        x: 0.0,
-        y: 0.0,
-        w: 1.0,
-        h: 1.0,
-    };
-    // The printed size that asks `prepare_photo` for `pixels` at 300 ppi;
-    // half a pixel under, so rounding up lands on `pixels`.
-    let pt = (f64::from(size.pixels()) - 0.5) * 72.0 / 300.0;
-    let prepared = prepare_photo(source, &whole, pt, pt).map_err(|e| match e {
-        crate::PrintError::PhotoMissing { .. } => {
-            Refused::Unreadable("The file is not there any more.".into())
+/// The JPEG quality of a thumbnail. Thumbnails are for the screen only;
+/// printing reads the photo itself (`print::prepare_photo`).
+const QUALITY: u8 = 85;
+
+/// A JPEG decoded at a reduced scale, with what is needed to finish it.
+struct ScaledJpeg {
+    pixels: RgbImage,
+    icc: Option<Vec<u8>>,
+    orientation: Option<Orientation>,
+}
+
+/// Decodes a JPEG at the smallest of 1/8, 1/4 or 1/2 that is still at least
+/// `long_edge` on its long side, so a thumbnail never decodes every pixel
+/// of a large photo. `None` when that would be full size, when the JPEG is
+/// not 8-bit RGB or grey (CMYK is left to the usual decoder, which reads it
+/// the way the print path does), or on any error.
+fn decode_scaled_jpeg(bytes: &[u8], long_edge: u32) -> Option<ScaledJpeg> {
+    use jpeg_decoder::{Decoder, PixelFormat};
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    // The bytes come from the user's files; a library panic is a refusal.
+    catch_unwind(AssertUnwindSafe(|| {
+        let mut decoder = Decoder::new(bytes);
+        decoder.read_info().ok()?;
+        let info = decoder.info()?;
+        if !matches!(info.pixel_format, PixelFormat::RGB24 | PixelFormat::L8) {
+            return None;
         }
-        other => unreadable(other),
-    })?;
+        let want = u16::try_from(long_edge).unwrap_or(u16::MAX);
+        let (w, h) = decoder.scale(want, want).ok()?;
+        if (w, h) == (info.width, info.height) {
+            return None;
+        }
+        let data = decoder.decode().ok()?;
+        let (w, h) = (u32::from(w), u32::from(h));
+        let pixels = match info.pixel_format {
+            PixelFormat::RGB24 => RgbImage::from_raw(w, h, data)?,
+            _ => DynamicImage::ImageLuma8(GrayImage::from_raw(w, h, data)?).into_rgb8(),
+        };
+        Some(ScaledJpeg {
+            pixels,
+            icc: decoder.icc_profile(),
+            orientation: decoder.exif_data().and_then(Orientation::from_exif_chunk),
+        })
+    }))
+    .ok()
+    .flatten()
+}
+
+/// Decodes any picture whole, upright. Transparency is laid on white after
+/// the colours are converted, as in print. The profile comes back when it
+/// is still to be applied.
+fn decode_whole(bytes: &[u8]) -> Result<(RgbImage, Option<Vec<u8>>), Refused> {
+    let mut decoder = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(unreadable)?
+        .into_decoder()
+        .map_err(unreadable)?;
+    let orientation = decoder.orientation().ok();
+    let icc = decoder.icc_profile().ok().flatten();
+    let mut img = DynamicImage::from_decoder(decoder).map_err(unreadable)?;
+    if let Some(o) = orientation {
+        img.apply_orientation(o);
+    }
+    if !img.color().has_alpha() {
+        return Ok((img.into_rgb8(), icc));
+    }
+    let mut rgba = img.into_rgba8();
+    if let Some(icc) = icc.as_deref() {
+        to_srgb(&mut rgba, icc);
+    }
+    Ok((flatten_on_white(&rgba), None))
+}
+
+/// Shrinks to fit a `long_edge` square, never enlarging. Bilinear, which
+/// for a shrink averages every source pixel under each output pixel: fast,
+/// and plenty for the screen.
+fn shrink_for_screen(img: RgbImage, long_edge: u32) -> Result<RgbImage, Refused> {
+    let (w, h) = img.dimensions();
+    if w <= long_edge && h <= long_edge {
+        return Ok(img);
+    }
+    let scale = f64::from(long_edge) / f64::from(w.max(h));
+    let nw = ((f64::from(w) * scale).round() as u32).clamp(1, long_edge.min(w));
+    let nh = ((f64::from(h) * scale).round() as u32).clamp(1, long_edge.min(h));
+    let src = Image::from_vec_u8(w, h, img.into_raw(), PixelType::U8x3).map_err(unreadable)?;
+    let mut dst = Image::new(nw, nh, PixelType::U8x3);
+    let options = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Bilinear));
+    Resizer::new()
+        .resize(&src, &mut dst, &options)
+        .map_err(unreadable)?;
+    RgbImage::from_raw(nw, nh, dst.into_vec()).ok_or_else(|| unreadable("a wrong size"))
+}
+
+/// The thumbnail JPEG of a picture's bytes: upright, in sRGB, no larger
+/// than `long_edge`, transparency on white.
+fn screen_jpeg(bytes: &[u8], long_edge: u32) -> Result<Vec<u8>, Refused> {
+    let (rgb, icc) = match decode_scaled_jpeg(bytes, long_edge) {
+        Some(scaled) => {
+            let mut img = DynamicImage::ImageRgb8(scaled.pixels);
+            if let Some(o) = scaled.orientation {
+                img.apply_orientation(o);
+            }
+            (img.into_rgb8(), scaled.icc)
+        }
+        None => decode_whole(bytes)?,
+    };
+    let mut rgb = shrink_for_screen(rgb, long_edge)?;
+    // Converted after the shrink: far fewer pixels, and no visible change.
+    if let Some(icc) = icc.as_deref() {
+        let mut rgba = DynamicImage::ImageRgb8(rgb).into_rgba8();
+        to_srgb(&mut rgba, icc);
+        rgb = DynamicImage::ImageRgba8(rgba).into_rgb8();
+    }
+    let (w, h) = rgb.dimensions();
+    let (Ok(w16), Ok(h16)) = (u16::try_from(w), u16::try_from(h)) else {
+        return Err(unreadable("too large"));
+    };
+    let mut jpeg = Vec::new();
+    Encoder::new(&mut jpeg, QUALITY)
+        .encode(rgb.as_raw(), w16, h16, ColorType::Rgb)
+        .map_err(unreadable)?;
+    Ok(jpeg)
+}
+
+/// Writes `jpeg` at `dest`, to a temporary name first so a half-written
+/// file is never seen.
+fn store(jpeg: &[u8], dest: &Path) -> Result<(), Refused> {
     if let Some(dir) = dest.parent() {
         std::fs::create_dir_all(dir).map_err(unreadable)?;
     }
     let part = temp_beside(dest, "part");
-    let written = std::fs::write(&part, &prepared.jpeg).and_then(|()| std::fs::rename(&part, dest));
+    let written = std::fs::write(&part, jpeg).and_then(|()| std::fs::rename(&part, dest));
     if let Err(e) = written {
         let _ = std::fs::remove_file(&part);
         return Err(unreadable(e));
     }
     Ok(())
+}
+
+/// Makes the thumbnail of the photo file `source` at `dest`.
+fn make(source: &Path, dest: &Path, size: ThumbSize) -> Result<(), Refused> {
+    let bytes = std::fs::read(source).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            Refused::Unreadable("The file is not there any more.".into())
+        } else {
+            unreadable(e)
+        }
+    })?;
+    store(&screen_jpeg(&bytes, size.pixels())?, dest)
 }
 
 /// The thumbnail of the photo file `source`, made if it is not there yet.
@@ -258,8 +395,160 @@ pub fn thumb(
     if dest.is_file() {
         return Ok(dest);
     }
+    let _asking = Asking::start();
     ensure(&dest, || make(source, &dest, size))?;
     Ok(dest)
+}
+
+/// How many thumbnails the window is waiting for right now. Background
+/// warming holds back while any are.
+static ASKING: AtomicU64 = AtomicU64::new(0);
+
+/// Counts one wait of the window's for a thumbnail, while it lives.
+struct Asking;
+
+impl Asking {
+    fn start() -> Asking {
+        ASKING.fetch_add(1, Ordering::SeqCst);
+        Asking
+    }
+}
+
+impl Drop for Asking {
+    fn drop(&mut self) {
+        ASKING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A photo file whose small thumbnail may be made ahead of time.
+#[derive(Clone, Debug)]
+pub struct WarmJob {
+    pub source: PathBuf,
+    /// The file's size and time as the book remembers them (see [`thumb`]).
+    pub bytes: u64,
+    pub modified: i64,
+}
+
+#[derive(Default)]
+struct WarmQueue {
+    jobs: std::collections::VecDeque<(PathBuf, WarmJob)>,
+    running: usize,
+}
+
+struct WarmShared {
+    queue: Mutex<WarmQueue>,
+    idle: Condvar,
+    workers: usize,
+}
+
+/// Makes small thumbnails in the background, in the order given, so the
+/// library finds them made when it scrolls. A few threads, fewer than the
+/// decode limit, so a thumbnail on screen never waits behind a full set of
+/// them; and each holds back while the window is waiting for one.
+pub struct Warmer(Arc<WarmShared>);
+
+/// Half the decodes, at least one.
+fn warm_workers_for(decode_limit: usize) -> usize {
+    (decode_limit / 2).max(1)
+}
+
+impl Warmer {
+    fn new(workers: usize) -> Warmer {
+        Warmer(Arc::new(WarmShared {
+            queue: Mutex::default(),
+            idle: Condvar::new(),
+            workers: workers.max(1),
+        }))
+    }
+
+    fn queue(&self) -> std::sync::MutexGuard<'_, WarmQueue> {
+        self.0.queue.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Queues the small thumbnails of `jobs`, after any already queued.
+    pub fn add(&self, data_dir: &Path, jobs: impl IntoIterator<Item = WarmJob>) {
+        let mut queue = self.queue();
+        queue
+            .jobs
+            .extend(jobs.into_iter().map(|j| (data_dir.to_path_buf(), j)));
+        while queue.running < self.0.workers && queue.running < queue.jobs.len() {
+            queue.running += 1;
+            let shared = self.0.clone();
+            let started = std::thread::Builder::new()
+                .name("tidings-thumbs".into())
+                .spawn(move || warm_worker(&shared));
+            if started.is_err() {
+                queue.running -= 1;
+                break;
+            }
+        }
+    }
+
+    /// Drops every thumbnail not yet started; done when a book closes or
+    /// another opens. One already being made is finished.
+    pub fn stop(&self) {
+        self.queue().jobs.clear();
+    }
+
+    /// Waits until nothing is queued or being made.
+    #[cfg(test)]
+    fn wait_idle(&self) {
+        let mut queue = self.queue();
+        while queue.running > 0 {
+            queue = self.0.idle.wait(queue).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+}
+
+fn warm_worker(shared: &WarmShared) {
+    loop {
+        let next = {
+            let mut queue = shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let next = queue.jobs.pop_front();
+            if next.is_none() {
+                queue.running -= 1;
+                shared.idle.notify_all();
+            }
+            next
+        };
+        let Some((data_dir, job)) = next else { return };
+        while ASKING.load(Ordering::SeqCst) > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let key = thumb_key_with(
+            PIPELINE_VERSION,
+            &job.source.to_string_lossy(),
+            job.bytes,
+            job.modified,
+        );
+        let dest = cache_path(&data_dir, &key, ThumbSize::Small);
+        if !dest.is_file() {
+            // A photo that cannot be read is the window's to report.
+            let _ = ensure(&dest, || make(&job.source, &dest, ThumbSize::Small));
+        }
+    }
+}
+
+/// What to warm for these library photos, in their order: the photo files
+/// (a pasted picture lives in the book and is quick to make).
+pub fn warm_jobs(photos: &[crate::import::PhotoRecord]) -> Vec<WarmJob> {
+    photos
+        .iter()
+        .filter_map(|p| match &p.source {
+            crate::import::PhotoSource::File { path } => Some(WarmJob {
+                source: PathBuf::from(path),
+                bytes: p.bytes,
+                modified: p.modified,
+            }),
+            crate::import::PhotoSource::Pasted { .. } => None,
+        })
+        .collect()
+}
+
+/// The one warmer the program uses.
+pub fn warmer() -> &'static Warmer {
+    static WARMER: OnceLock<Warmer> = OnceLock::new();
+    WARMER.get_or_init(|| Warmer::new(warm_workers_for(decode_limit())))
 }
 
 /// The thumbnail of a pasted picture, whose PNG is held by the book. `key`
@@ -279,18 +568,8 @@ pub fn thumb_from_png(
     if dest.is_file() {
         return Ok(dest);
     }
-    ensure(&dest, || {
-        if let Some(dir) = dest.parent() {
-            std::fs::create_dir_all(dir).map_err(unreadable)?;
-        }
-        // The picture is decoded from a file, like any other; this one lives
-        // only for the call, in the data folder.
-        let source = temp_beside(&dest, "png");
-        std::fs::write(&source, png).map_err(unreadable)?;
-        let made = make(&source, &dest, size);
-        let _ = std::fs::remove_file(&source);
-        made
-    })?;
+    let _asking = Asking::start();
+    ensure(&dest, || store(&screen_jpeg(png, size.pixels())?, &dest))?;
     Ok(dest)
 }
 
@@ -442,8 +721,225 @@ mod tests {
     }
 
     #[test]
-    fn the_limit_is_the_cpu_count_but_at_least_two() {
-        assert!(decode_limit() >= 2);
+    fn the_limit_is_one_less_than_the_cpu_count_but_at_least_one() {
+        assert_eq!(decode_limit_for(Some(12)), 11);
+        assert_eq!(decode_limit_for(Some(2)), 1);
+        assert_eq!(decode_limit_for(Some(1)), 1);
+        assert_eq!(decode_limit_for(None), 1);
+    }
+
+    /// A one-colour JPEG of any colour type, with an optional profile.
+    fn flat_jpeg(path: &Path, w: u16, h: u16, color: ColorType, sample: &[u8], icc: Option<&[u8]>) {
+        let data: Vec<u8> = (0..usize::from(w) * usize::from(h))
+            .flat_map(|_| sample.iter().copied())
+            .collect();
+        let mut out = Vec::new();
+        let mut enc = Encoder::new(&mut out, 95);
+        if let Some(icc) = icc {
+            enc.add_icc_profile(icc).unwrap();
+        }
+        enc.encode(&data, w, h, color).unwrap();
+        std::fs::write(path, out).unwrap();
+    }
+
+    fn middle_of(path: &Path) -> [u8; 3] {
+        let img = image::open(path).unwrap();
+        assert!(
+            matches!(img, image::DynamicImage::ImageRgb8(_)),
+            "not 8-bit RGB"
+        );
+        let rgb = img.to_rgb8();
+        rgb.get_pixel(rgb.width() / 2, rgb.height() / 2).0
+    }
+
+    fn close(a: [u8; 3], b: [u8; 3], by: i32) -> bool {
+        a.iter()
+            .zip(b)
+            .all(|(x, y)| (i32::from(*x) - i32::from(y)).abs() <= by)
+    }
+
+    #[test]
+    fn a_big_jpeg_is_decoded_already_scaled_down() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("big.jpg");
+        write_jpeg_with(&src, 3000, 2000, None, None).unwrap();
+        let bytes = std::fs::read(&src).unwrap();
+        // 1/4 is the smallest scale still at least 512 on the long edge.
+        let small = decode_scaled_jpeg(&bytes, 512).unwrap();
+        assert_eq!(small.pixels.dimensions(), (750, 500));
+        let preview = decode_scaled_jpeg(&bytes, 1400).unwrap();
+        assert_eq!(preview.pixels.dimensions(), (1500, 1000));
+        // Nothing to gain at full size: left to the usual decoder.
+        assert!(decode_scaled_jpeg(&bytes, 2048).is_none());
+    }
+
+    #[test]
+    fn a_turned_big_photo_gives_an_upright_thumb() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("turned.jpg");
+        let exif = exif_block(6, "2026:04:14 09:30:00");
+        write_jpeg_with(&src, 3000, 2000, Some(&exif), None).unwrap();
+        let t = thumb(d.path(), &src, 1, 1, ThumbSize::Small).unwrap();
+        near(dims(&t), (341, 512));
+    }
+
+    #[test]
+    fn a_display_p3_photo_gets_an_srgb_thumb() {
+        let d = tempfile::tempdir().unwrap();
+        let p3 = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+        let raw = [230u8, 40, 40];
+        let src = d.path().join("p3.jpg");
+        flat_jpeg(&src, 2000, 2000, ColorType::Rgb, &raw, Some(&p3));
+        let t = thumb(d.path(), &src, 1, 1, ThumbSize::Small).unwrap();
+        near(dims(&t), (512, 512));
+        let px = middle_of(&t);
+        let diff: i32 = px
+            .iter()
+            .zip(raw)
+            .map(|(a, b)| (i32::from(*a) - i32::from(b)).abs())
+            .sum();
+        assert!(diff > 20, "P3 {raw:?} came out as {px:?}, unconverted");
+    }
+
+    #[test]
+    fn a_grey_photo_gets_an_rgb_thumb() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("g.jpg");
+        flat_jpeg(&src, 2000, 1000, ColorType::Luma, &[128], None);
+        let t = thumb(d.path(), &src, 1, 1, ThumbSize::Small).unwrap();
+        near(dims(&t), (512, 256));
+        assert!(close(middle_of(&t), [128, 128, 128], 3));
+    }
+
+    #[test]
+    fn a_big_cmyk_photo_gets_a_thumb_that_is_not_inverted() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("red.jpg");
+        flat_jpeg(&src, 2000, 2000, ColorType::Cmyk, &[0, 255, 255, 0], None);
+        let t = thumb(d.path(), &src, 1, 1, ThumbSize::Small).unwrap();
+        near(dims(&t), (512, 512));
+        let px = middle_of(&t);
+        assert!(close(px, [255, 0, 0], 40), "{px:?}");
+    }
+
+    #[test]
+    fn only_photo_files_are_warmed_in_library_order() {
+        let d = tempfile::tempdir().unwrap();
+        let mut photos = Vec::new();
+        for name in ["b.jpg", "a.jpg"] {
+            let p = d.path().join(name);
+            write_jpeg_with(&p, 40, 30, None, None).unwrap();
+            photos.push(crate::import::read_photo(&p).unwrap());
+        }
+        let mut pasted = photos[0].clone();
+        pasted.source = crate::import::PhotoSource::Pasted { id: "x".into() };
+        photos.insert(1, pasted);
+        let got = warm_jobs(&photos);
+        assert_eq!(got.len(), 2);
+        assert!(got[0].source.ends_with("b.jpg"));
+        assert!(got[1].source.ends_with("a.jpg"));
+        assert_eq!(
+            (got[1].bytes, got[1].modified),
+            (photos[2].bytes, photos[2].modified)
+        );
+    }
+
+    fn jobs(dir: &Path, n: usize) -> Vec<WarmJob> {
+        (0..n)
+            .map(|i| {
+                let source = dir.join(format!("{i}.jpg"));
+                write_jpeg_with(&source, 600, 400, None, None).unwrap();
+                WarmJob {
+                    source,
+                    bytes: 1,
+                    modified: i as i64,
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn warming_makes_the_small_thumbnails_in_the_background() {
+        let d = tempfile::tempdir().unwrap();
+        let data = d.path().join("data");
+        let photos = d.path().join("photos");
+        std::fs::create_dir(&photos).unwrap();
+        let list = jobs(&photos, 5);
+        let warmer = Warmer::new(2);
+        warmer.add(&data, list.clone());
+        warmer.wait_idle();
+        for job in &list {
+            let key = thumb_key_with(
+                PIPELINE_VERSION,
+                &job.source.to_string_lossy(),
+                job.bytes,
+                job.modified,
+            );
+            assert!(cache_path(&data, &key, ThumbSize::Small).is_file());
+            assert!(!cache_path(&data, &key, ThumbSize::Preview).exists());
+        }
+        // Nothing was written beside the photos.
+        assert_eq!(std::fs::read_dir(&photos).unwrap().count(), 5);
+    }
+
+    #[test]
+    fn stopping_drops_what_has_not_started() {
+        let d = tempfile::tempdir().unwrap();
+        let data = d.path().join("data");
+        let list = jobs(d.path(), 30);
+        let warmer = Warmer::new(1);
+        warmer.add(&data, list);
+        warmer.stop();
+        warmer.wait_idle();
+        let made = count_files(&data);
+        // At most the one the single worker had already taken.
+        assert!(made <= 1, "{made} made after the stop");
+    }
+
+    #[test]
+    fn a_photo_that_cannot_be_read_does_not_stop_the_warming() {
+        let d = tempfile::tempdir().unwrap();
+        let data = d.path().join("data");
+        let mut list = vec![WarmJob {
+            source: d.path().join("gone.jpg"),
+            bytes: 1,
+            modified: 1,
+        }];
+        list.extend(jobs(d.path(), 2));
+        let warmer = Warmer::new(1);
+        warmer.add(&data, list);
+        warmer.wait_idle();
+        assert_eq!(count_files(&data), 2);
+    }
+
+    fn count_files(dir: &Path) -> usize {
+        std::fs::read_dir(dir).map_or(0, |entries| {
+            entries
+                .flatten()
+                .map(|e| {
+                    let p = e.path();
+                    if p.is_dir() { count_files(&p) } else { 1 }
+                })
+                .sum()
+        })
+    }
+
+    #[test]
+    fn background_warming_leaves_cores_for_what_is_on_screen() {
+        assert_eq!(warm_workers_for(11), 5);
+        assert_eq!(warm_workers_for(3), 1);
+        assert_eq!(warm_workers_for(1), 1);
+    }
+
+    #[test]
+    fn a_transparent_png_gets_a_white_thumb() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("t.png");
+        image::RgbaImage::new(1200, 800).save(&src).unwrap();
+        let t = thumb(d.path(), &src, 1, 1, ThumbSize::Small).unwrap();
+        near(dims(&t), (512, 341));
+        let px = middle_of(&t);
+        assert!(px.iter().all(|&c| c >= 250), "{px:?}");
     }
 
     #[test]
