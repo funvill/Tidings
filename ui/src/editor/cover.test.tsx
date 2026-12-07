@@ -81,6 +81,14 @@ describe("the cover on the stage", () => {
     expect(el?.getAttribute("transform")).toMatch(/^rotate\(90 /);
   });
 
+  it("L does not lock the cover, and makes no undo step", async () => {
+    act(() => useBook.getState().goToSpread(COVER_INDEX));
+    render(<Stage measure={five} />);
+    await userEvent.keyboard("l");
+    expect(useBook.getState().book!.cover.locked).toBe(false);
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
   it("an item on the cover is selected by a click and stays selected", () => {
     const book = withPages(20);
     book.cover = coverDesign("front-photo-band", book);

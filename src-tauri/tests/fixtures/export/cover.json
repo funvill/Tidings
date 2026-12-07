@@ -112,7 +112,13 @@
               "bold": true
             },
             "size": 14,
-            "color": "BlackInk",
+            "color": {
+              "Srgb": {
+                "r": 255,
+                "g": 255,
+                "b": 255
+              }
+            },
             "x": 895.40722,
             "baseline": 459,
             "align": "Centre",

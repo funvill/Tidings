@@ -110,4 +110,18 @@ describe('plainJob with covers', () => {
     const all = [job.pages[0]!, job.pages[job.pages.length - 1]!].flatMap((p) => texts(p.items));
     expect(all).toEqual([]);
   });
+
+  it('with bleed, a borderless photo at the spine edge runs into the bleed there, as a page does at the fold', () => {
+    const b = book(80);
+    b.settings.border = { ...b.settings.border, on: false };
+    const g = coverGeometry(41);
+    b.cover.frames.push(frame({ x: g.front.x, y: 100, w: 200, h: 200 }), frame({ x: g.back.x + g.back.w - 200, y: 100, w: 200, h: 200 }));
+    const job = plainJob(b, ctx, { bleed: true, marks: false, covers: true });
+    const front = job.pages[0]!;
+    const back = job.pages[job.pages.length - 1]!;
+    const [f] = photos(front.items);
+    const [k] = photos(back.items);
+    expect(f!.rect.x).toBeCloseTo(0, 9);
+    expect(k!.rect.x + k!.rect.w).toBeCloseTo(back.width, 9);
+  });
 });

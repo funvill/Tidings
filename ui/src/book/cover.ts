@@ -180,9 +180,15 @@ export function spreadAt(book: Book, index: number): Spread | undefined {
 /** The spine title's size, in points. */
 export const SPINE_TITLE_SIZE = 14;
 
-/** The spine title's style: the cover title's, at the spine size. */
+/** Whether a frame of the cover spans the whole spine, as the wrap photo does. */
+function frameOverSpine(book: Book): boolean {
+  const s = coverGeometry(bookSpine(book).pt).spine;
+  return book.cover.frames.some((f) => f.rect.x <= s.x && f.rect.x + f.rect.w >= s.x + s.w && f.rect.y <= s.y + COVER_SAFE && f.rect.y + f.rect.h >= s.y + s.h - COVER_SAFE);
+}
+
+/** The spine title's style: the cover title's, at the spine size; white over a frame that covers the spine, else black. */
 export function spineTextStyle(book: Book): TextStyle {
-  return coverTitleStyle(book, SPINE_TITLE_SIZE, false);
+  return coverTitleStyle(book, SPINE_TITLE_SIZE, frameOverSpine(book));
 }
 
 /**

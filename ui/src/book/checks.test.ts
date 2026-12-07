@@ -305,8 +305,20 @@ describe('checkBook, one test per code', () => {
     const t = spineTextBox(b, 66);
     b.cover.texts.push(t);
     expect(run(b).filter((c) => c.itemId === t.id)).toEqual([]);
+    // Too long: it overflows, and its wrapped lines turn onto the back, off the spine.
     t.text = 'A title much longer than the spine. '.repeat(4);
-    expect(run(b).filter((c) => c.itemId === t.id).map((c) => c.code)).toEqual(['text-overflow']);
+    expect(run(b).filter((c) => c.itemId === t.id).map((c) => c.code)).toEqual(['text-overflow', 'text-near-edge']);
+  });
+
+  it('text-near-edge on the spine: a turned line keeps 9 pt inside the spine, so a widened box warns', () => {
+    const b = book();
+    b.settings.spineOverride = 41;
+    const t = spineTextBox(b, 41);
+    b.cover.texts.push(t);
+    expect(run(b).filter((c) => c.itemId === t.id)).toEqual([]);
+    // Widened to nearly the whole spine: its line is laid at the box's top, which turns to the front fold.
+    t.rect = { ...t.rect, x: 858 + 2, w: 37 };
+    expect(run(b).filter((c) => c.itemId === t.id).map((c) => c.code)).toEqual(['text-near-edge']);
   });
 
   it('spine-override: a spine typed in by hand', () => {

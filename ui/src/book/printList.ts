@@ -183,11 +183,11 @@ function cropFor(frame: Rect, crop: Crop, shown: Rect): CropFrac {
   return { x, y, w, h };
 }
 
-/** A frame edge on the fold pushed out `bleed` past it, on the page `side` (a plain page's own sheet). */
-function extendFold(r: Rect, side: 'left' | 'right', bleed: number): Rect {
+/** A frame edge on the fold (at x = `fold`) pushed out `bleed` past it, on the page `side` (a plain page's own sheet). */
+function extendFold(r: Rect, side: 'left' | 'right', bleed: number, fold: number = FOLD): Rect {
   if (bleed <= 0) return r;
-  if (side === 'left' && Math.abs(r.x + r.w - FOLD) <= EDGE) return { ...r, w: FOLD + bleed - r.x };
-  if (side === 'right' && Math.abs(r.x - FOLD) <= EDGE) return { x: FOLD - bleed, y: r.y, w: r.x + r.w - (FOLD - bleed), h: r.h };
+  if (side === 'left' && Math.abs(r.x + r.w - fold) <= EDGE) return { ...r, w: fold + bleed - r.x };
+  if (side === 'right' && Math.abs(r.x - fold) <= EDGE) return { x: fold - bleed, y: r.y, w: r.x + r.w - (fold - bleed), h: r.h };
   return r;
 }
 
@@ -268,6 +268,8 @@ interface FrameSpace {
   bleed: number;
   /** The page whose fold edge is extended too (a plain page with bleed), or null. */
   fold: 'left' | 'right' | null;
+  /** Where that fold is, in this space: the spread's fold unless given (a cover panel's spine edge). */
+  foldX?: number;
 }
 
 /** The one border rule; `bleeds` is whether an edge reaches the top, bottom or outside trim. */
@@ -294,7 +296,7 @@ function frameGeometry(settings: BookSettings, frame: Frame, photo: { width: num
   const border = borderRule(frame, settings, touches(r, space.outer));
   let box = extend(parts.photo, space.outer, space.bleed);
   // A border sits on the trim line; only a borderless edge runs on into the fold-side bleed.
-  if (!border && space.fold !== null) box = extendFold(box, space.fold, space.bleed);
+  if (!border && space.fold !== null) box = extendFold(box, space.fold, space.bleed, space.foldX);
   const crop = placingCrop(frame.crop, photo, r);
   const b = settings.border.width;
   const shown = border ? { x: box.x + b, y: box.y + b, w: box.w - 2 * b, h: box.h - 2 * b } : box;
@@ -532,8 +534,15 @@ function coverRegion(book: Book, panel: 'front' | 'back', b: number): { region: 
     width: p.w + 2 * b,
     height: p.h + 2 * b,
     // The cover's own trim decides a frame's border; a frame at the panel's top,
-    // bottom or outer edge runs into the page's bleed, never at the spine fold.
-    space: { outer: { ...outer, left: panel === 'back' ? outer.left : null, right: panel === 'front' ? outer.right : null }, bleed: b, fold: null },
+    // bottom or outer edge runs into the page's bleed. Each panel is its own
+    // sheet, so a borderless edge on the spine fold runs into the bleed too, as
+    // an inner page's does at the fold.
+    space: {
+      outer: { ...outer, left: panel === 'back' ? outer.left : null, right: panel === 'front' ? outer.right : null },
+      bleed: b,
+      fold: panel === 'front' ? 'right' : 'left',
+      foldX: panel === 'front' ? p.x : p.x + p.w,
+    },
     inks: 'srgb',
     onPage: () => true,
     // Spine text belongs to neither board.

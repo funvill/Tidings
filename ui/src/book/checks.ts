@@ -14,7 +14,7 @@
 // the same number the stage and the Photo panel show.
 
 import { BLURB_12, pageCountProblem, maxPages, SPINE_TABLE_DATE, type Paper, type Rect } from './blurb';
-import { bookSpine, COVER_INDEX, COVER_SAFE, coverGeometry, isSpineText, spineLayoutRect, spineTextFits } from './cover';
+import { bookSpine, COVER_INDEX, COVER_SAFE, coverGeometry, isSpineText, SPINE_TEXT_INSET, spineLayoutRect, spineTextFits, turnRectClockwise } from './cover';
 import { LOW_DPI_ERROR, LOW_DPI_WARN, printedDpi } from './dpi';
 import { pageCount, spreadPages, type Book, type Frame, type TextStyle } from './model';
 import { frameParts, printedFrame, type PrintedFrame } from './printList';
@@ -281,6 +281,14 @@ function coverFindings(ctx: Context, out: Finding[]): void {
   // Text keeps inside the back or the front panel by the cover's safe line: never near the trim, never across a spine fold.
   const areas: Box[] = [g.back, g.front].map((r) => ({ x0: r.x + COVER_SAFE, y0: r.y + COVER_SAFE, x1: r.x + r.w - COVER_SAFE, y1: r.y + r.h - COVER_SAFE }));
   const safe = (line: Box) => areas.some((area) => inside(line, area));
+  // Spine text keeps 9 pt inside the spine on every side (the spine itself when narrower than 18 pt).
+  const inset = g.spine.w < 2 * SPINE_TEXT_INSET ? 0 : SPINE_TEXT_INSET;
+  const spineArea: Box = { x0: g.spine.x + inset, y0: g.spine.y + inset, x1: g.spine.x + g.spine.w - inset, y1: g.spine.y + g.spine.h - inset };
+  /** Whether a line laid out along the spine keeps to it once turned with its box. */
+  const spineSafe = (box: Rect) => (line: Box) => {
+    const r = turnRectClockwise({ x: line.x0, y: line.y0, w: line.x1 - line.x0, h: line.y1 - line.y0 }, box);
+    return inside({ x0: r.x, y0: r.y, x1: r.x + r.w, y1: r.y + r.h }, spineArea);
+  };
   const all = () => true;
   const found: Finding[] = [];
   let filled = false;
@@ -308,9 +316,9 @@ function coverFindings(ctx: Context, out: Finding[]): void {
         found.push({ level: 'warning', code: 'spine-text', spreadIndex: 'cover', itemId: text.id });
         continue;
       }
-      // It prints laid out along the spine and turned; spineTextFits has already kept it off the folds.
+      // It prints laid out along the spine and turned: each line, turned, keeps inside the spine.
       filled = true;
-      textFindings(ctx, spineLayoutRect(text.rect), text.text, text.style, where, null, all, found);
+      textFindings(ctx, spineLayoutRect(text.rect), text.text, text.style, where, spineSafe(text.rect), all, found);
       continue;
     }
     filled = true;

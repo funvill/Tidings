@@ -157,6 +157,18 @@ describe('cover edits', () => {
     expect(t.rect.x + t.rect.w / 2).toBeCloseTo(858 + 41 / 2, 9);
   });
 
+  it('the spine title is white over a photo frame that covers the spine, black on the plain spine', () => {
+    const book = withPages(80);
+    book.cover = coverDesign('front-photo-band', book);
+    const plainId = addSpineTitle(book);
+    const plain = book.cover.texts.find((x) => x.id === plainId)!;
+    expect(plain.style.color).toEqual({ kind: 'black' });
+    book.cover = coverDesign('wrap-photo', book);
+    const photoId = addSpineTitle(book);
+    const onPhoto = book.cover.texts.find((x) => x.id === photoId)!;
+    expect(onPhoto.style.color).toEqual({ kind: 'white' });
+  });
+
   it('setSpineOverride takes a sensible number or null, nothing else', () => {
     const book = withPages(20);
     setSpineOverride(book, 41);

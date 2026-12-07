@@ -713,6 +713,8 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
         const side = sides.includes(wanted) ? wanted : sides[0];
         if (side !== undefined) st.selectPage(side);
       } else if ((key === "l" || key === "L") && !e.shiftKey) {
+        // The cover is never locked: the draft never touches it.
+        if (st.view.spreadIndex === COVER_INDEX) return;
         st.change(s.locked ? editorText.unlockSpread : editorText.lockSpread, (d) => setLocked(d, s.id, !s.locked));
       } else {
         return;
