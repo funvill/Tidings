@@ -11,6 +11,10 @@
 *.gif binary
 *.jxl binary
 *.bin binary
+*.ttf binary
+*.icc binary
+*.pdf binary
+*.tidings binary
 
 # Windows-only scripts keep CRLF.
 *.ps1 text eol=crlf
