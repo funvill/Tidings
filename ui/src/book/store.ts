@@ -4,6 +4,7 @@
 import { produce } from 'immer';
 import { create } from 'zustand';
 import type { PhotoRecord } from '../api/bindings/PhotoRecord';
+import { bookSpine, COVER_INDEX, reflowCover, spreadAt } from './cover';
 import type { Book } from './model';
 
 /** One photo in the book's library, as the shell reads it. */
@@ -15,6 +16,7 @@ export const UNDO_LIMIT = 200;
 
 /** How the pages are being looked at: which spread, how large, and whether the guides show. */
 export interface BookView {
+  /** The spread on screen; -1 (COVER_INDEX) is the cover. */
   spreadIndex: number;
   /** 'fit' fits the spread to the stage; a number is screen pixels per point. */
   zoom: 'fit' | number;
@@ -68,7 +70,7 @@ export interface BookState {
   selectItems(ids: string[]): void;
   /** Selects a page of the spread on screen, with no item. */
   selectPage(side: 'left' | 'right'): void;
-  /** Shows the spread at `index`, kept inside the book; the selected items are forgotten. */
+  /** Shows the spread at `index` (-1 the cover), kept inside the book; the selected items are forgotten. */
   goToSpread(index: number): void;
   setZoom(zoom: 'fit' | number): void;
   setGuides(on: boolean): void;
@@ -91,15 +93,15 @@ let flushHook: (() => Promise<void>) | null = null;
 // Set by startAutosave: saves the current book now, edited or not.
 let retryHook: (() => Promise<void>) | null = null;
 
-/** The view, with its spread kept inside a book of `spreads` spreads. */
+/** The view, with its spread kept inside a book of `spreads` spreads; -1 is the cover. */
 function clampView(view: BookView, spreads: number): BookView {
-  const spreadIndex = Math.max(0, Math.min(view.spreadIndex, spreads - 1));
+  const spreadIndex = Math.max(COVER_INDEX, Math.min(view.spreadIndex, spreads - 1));
   return spreadIndex === view.spreadIndex ? view : { ...view, spreadIndex };
 }
 
 /** The selected items that are still on the spread on screen, or the same object when all are. */
 function keepOnScreen(selection: BookState['selection'], book: Book, view: BookView): BookState['selection'] {
-  const spread = book.spreads[view.spreadIndex];
+  const spread = spreadAt(book, view.spreadIndex);
   if (selection.items.length === 0) return selection;
   const here = new Set<string>();
   for (const f of spread?.frames ?? []) here.add(f.id);
@@ -111,8 +113,20 @@ function keepOnScreen(selection: BookState['selection'], book: Book, view: BookV
 /** The picked page, while the same spread is on screen; null once that spread goes or the view moves. */
 function keepPage(page: BookState['page'], before: Book | null, view: BookView, after: Book, nextView: BookView): BookState['page'] {
   if (page === null) return null;
-  const was = before?.spreads[view.spreadIndex]?.id;
-  return was !== undefined && after.spreads[nextView.spreadIndex]?.id === was ? page : null;
+  const was = before === null ? undefined : spreadAt(before, view.spreadIndex)?.id;
+  return was !== undefined && spreadAt(after, nextView.spreadIndex)?.id === was ? page : null;
+}
+
+/**
+ * The edited book with its cover kept in step with the spine: when the edit
+ * changed the spine width in use (the page count, the paper, the typed-in
+ * width), the cover's items move with their panels (cover.ts reflowCover).
+ */
+function withCoverReflowed(before: Book, after: Book): Book {
+  if (after === before) return after;
+  const was = bookSpine(before).pt;
+  const now = bookSpine(after).pt;
+  return was === now ? after : produce(after, (d) => reflowCover(d.cover, was, now));
 }
 
 export const useBook = create<BookState>()((set, get) => {
@@ -174,7 +188,7 @@ export const useBook = create<BookState>()((set, get) => {
     change(label, fn, runOn) {
       const { book, revision } = get();
       if (!book) return;
-      const next = produce(book, fn);
+      const next = withCoverReflowed(book, produce(book, fn));
       if (next === book) return;
       // A change in an open run keeps the step that holds the book from before the run.
       if (runOn === undefined || runOn !== runKey || undoStack.length === 0) {

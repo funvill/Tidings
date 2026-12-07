@@ -104,7 +104,7 @@ function newId(): string {
   return crypto.randomUUID();
 }
 
-function textBox(rect: Rect, text: string, style: TextStyle, role: TextBox['role'] = 'heading'): TextBox {
+function textBox(rect: Rect, text: string, style: TextStyle, role: TextBox['role'] = 'free'): TextBox {
   return { id: newId(), rect, text, style, role };
 }
 
@@ -163,4 +163,12 @@ export function coverDesign(kind: 'wrap-photo' | 'front-photo-band', book: Book)
     locked: false,
     paper: { left: null, right: null },
   };
+}
+
+/** The view's index for the cover: before the first spread, as boundsFor's -1. */
+export const COVER_INDEX = -1;
+
+/** The spread at a view index: the cover at COVER_INDEX, else that spread, else undefined. */
+export function spreadAt(book: Book, index: number): Spread | undefined {
+  return index === COVER_INDEX ? book.cover : book.spreads[index];
 }

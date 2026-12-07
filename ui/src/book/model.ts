@@ -7,6 +7,7 @@
 // and the last only a left page.
 
 import { BLURB_12, type Paper, type Rect } from './blurb';
+import { coverDesign } from './cover';
 import type { DraftOptions } from './draft';
 
 export type { Paper, Rect };
@@ -119,9 +120,10 @@ function emptySpread(): Spread {
   };
 }
 
+/** A new book: 20 empty pages and a starting cover (a front photo over the title on a band). */
 export function newBook(title: string, paper: Paper): Book {
   const black: Color = { kind: 'black' };
-  return {
+  const book: Book = {
     format: BOOK_FORMAT,
     id: newId(),
     title,
@@ -141,6 +143,8 @@ export function newBook(title: string, paper: Paper): Book {
     draft: null,
     removed: [],
   };
+  book.cover = coverDesign('front-photo-band', book);
+  return book;
 }
 
 /** A book from its parsed JSON, with fields added since it was saved filled in; null if it is not a book. */

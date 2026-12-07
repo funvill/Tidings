@@ -109,7 +109,8 @@ describe('book store view and item selection', () => {
     useBook.getState().goToSpread(99);
     expect(useBook.getState().view.spreadIndex).toBe(10);
     useBook.getState().goToSpread(-4);
-    expect(useBook.getState().view.spreadIndex).toBe(0);
+    // -1 is the cover, before the first spread
+    expect(useBook.getState().view.spreadIndex).toBe(-1);
     expect(useBook.getState().canUndo).toBe(false);
     expect(useBook.getState().revision).toBe(revision);
   });
@@ -476,5 +477,55 @@ describe('book store taking back a run', () => {
     useBook.getState().settle();
     useBook.getState().revertRun('title');
     expect(title()).toBe('B');
+  });
+});
+
+describe('the cover in the store', () => {
+  beforeEach(openFresh);
+
+  const frame = (id: string, x: number) => ({ id, rect: { x, y: 100, w: 100, h: 100 }, photoId: null, crop: null, caption: '', border: null });
+  /** Adds spreads up to `pages` pages in one change. */
+  const growTo = (pages: number) =>
+    useBook.getState().change('Add', (d) => {
+      while (2 * d.spreads.length - 2 < pages) d.spreads.splice(1, 0, { ...d.spreads[1]!, id: crypto.randomUUID() });
+    });
+
+  it('shows the cover at index -1 and keeps its selected items through a change, undo and redo', () => {
+    useBook.getState().goToSpread(-1);
+    expect(useBook.getState().view.spreadIndex).toBe(-1);
+    useBook.getState().change('Add', (d) => void d.cover.frames.push(frame('c1', 100)));
+    useBook.getState().selectItems(['c1']);
+    useBook.getState().change('Rename', (d) => void (d.title = 'Other'));
+    expect(useBook.getState().selection.items).toEqual(['c1']);
+    expect(useBook.getState().view.spreadIndex).toBe(-1);
+    useBook.getState().undo();
+    expect(useBook.getState().view.spreadIndex).toBe(-1);
+    expect(useBook.getState().selection.items).toEqual(['c1']);
+  });
+
+  it('keeps the page picked on the cover through a change', () => {
+    useBook.getState().goToSpread(-1);
+    useBook.getState().selectPage('right');
+    useBook.getState().change('Rename', (d) => void (d.title = 'Other'));
+    expect(useBook.getState().page).toBe('right');
+  });
+
+  it('moves the front of the cover with the spine when the page count changes it, in the same undo step (Review Focus 4)', () => {
+    useBook.getState().change('Add', (d) => void d.cover.frames.push(frame('back', 100), frame('front', 1000)));
+    growTo(52); // premium: 33 pt up to 50 pages, 41 pt from 52
+    const cover = () => useBook.getState().book!.cover;
+    expect(cover().frames.find((f) => f.id === 'front')!.rect.x).toBe(1008);
+    expect(cover().frames.find((f) => f.id === 'back')!.rect.x).toBe(100);
+    useBook.getState().undo();
+    expect(cover().frames.find((f) => f.id === 'front')!.rect.x).toBe(1000);
+  });
+
+  it('leaves the cover alone when the spine is typed in (Review Focus 4)', () => {
+    useBook.getState().change('Add', (d) => {
+      d.cover.frames.push(frame('front', 1000));
+      d.settings.spineOverride = 33;
+    });
+    growTo(52);
+    expect(useBook.getState().book!.cover.frames.find((f) => f.id === 'front')!.rect.x).toBe(1000);
   });
 });

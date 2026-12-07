@@ -47,6 +47,13 @@ describe('newBook', () => {
   it('survives a JSON round trip', () => {
     expect(JSON.parse(JSON.stringify(book))).toEqual(book);
   });
+
+  it('starts with a cover: a photo frame on the front and the title on the band below it', () => {
+    expect(book.cover.frames).toHaveLength(1);
+    expect(book.cover.frames[0]!.photoId).toBeNull();
+    expect(book.cover.texts.map((t) => t.text)).toEqual(['A']);
+    expect(book.cover.editedByHand).toBe(false);
+  });
 });
 
 describe('spreadPages', () => {
