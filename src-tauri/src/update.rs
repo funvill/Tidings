@@ -64,12 +64,20 @@ pub async fn update_check(
             Ok(UpdateCheck::Found { version })
         }
         Ok(None) => Ok(UpdateCheck::UpToDate),
-        // The plugin says this when the feed is not there, which is what
-        // GitHub answers before the first release is published. Owlbum asks
-        // the feed again to tell that from a server error; Tidings does not
-        // (docs/releasing.md).
-        Err(tauri_plugin_updater::Error::ReleaseNotFound) => Ok(UpdateCheck::UpToDate),
-        Err(e) => Err(e.to_string()),
+        Err(e) => check_failed(e),
+    }
+}
+
+/// What a check that got no release means. The plugin says
+/// `ReleaseNotFound` for any answer from the feed that is not a success:
+/// GitHub's 404 before the first release is published, and a broken feed
+/// alike. Owlbum asks the feed again to tell them apart; Tidings reports
+/// them as one outcome, `NotPublished`, never as "up to date"
+/// (docs/releasing.md). Anything else is a failed check.
+pub fn check_failed(error: tauri_plugin_updater::Error) -> Result<UpdateCheck, String> {
+    match error {
+        tauri_plugin_updater::Error::ReleaseNotFound => Ok(UpdateCheck::NotPublished),
+        e => Err(e.to_string()),
     }
 }
 
@@ -116,5 +124,16 @@ mod tests {
         assert!(!enabled(false, &config(None)));
         let placeholder = config(Some(json!({ "pubkey": release_check::PLACEHOLDER_KEY })));
         assert!(!enabled(false, &placeholder));
+    }
+
+    #[test]
+    fn a_feed_with_no_release_is_its_own_outcome_and_other_errors_fail() {
+        use tauri_plugin_updater::Error;
+        assert_eq!(
+            check_failed(Error::ReleaseNotFound),
+            Ok(UpdateCheck::NotPublished)
+        );
+        assert!(check_failed(Error::EmptyEndpoints).is_err());
+        assert!(check_failed(Error::UnsupportedOs).is_err());
     }
 }

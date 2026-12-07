@@ -5,7 +5,7 @@
 /**
  * What an update check found (src-tauri/src/update.rs, docs/releasing.md).
  */
-export type UpdateCheck = { "kind": "off" } | { "kind": "up_to_date" } | { "kind": "found", 
+export type UpdateCheck = { "kind": "off" } | { "kind": "up_to_date" } | { "kind": "not_published" } | { "kind": "found", 
 /**
  * Its version, such as `0.2.0`.
  */

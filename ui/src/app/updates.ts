@@ -39,6 +39,11 @@ export async function checkForUpdates({ manual }: { manual: boolean }): Promise<
       showToast({ kind: "info", message: appText.updatesOff });
       return;
     }
+    // No release from the feed: none published yet, or a broken feed. Never "the newest version".
+    if (found.kind === "not_published") {
+      showToast({ kind: "info", message: appText.notPublished });
+      return;
+    }
     const version = await api.appVersion().catch(() => "");
     showToast({ kind: "success", message: appText.upToDate(version) });
   } catch (error) {

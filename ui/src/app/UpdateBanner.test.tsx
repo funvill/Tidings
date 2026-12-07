@@ -42,6 +42,8 @@ describe("the update banner", () => {
     await act(() => checkForUpdates({ manual: false }));
     fake.control.setUpdateCheck({ kind: "off" });
     await act(() => checkForUpdates({ manual: false }));
+    fake.control.setUpdateCheck({ kind: "not_published" });
+    await act(() => checkForUpdates({ manual: false }));
     expect(toastTexts()).toEqual([]);
     expect(screen.queryByRole("button", { name: "Restart and update" })).not.toBeInTheDocument();
   });
@@ -64,7 +66,15 @@ describe("the update banner", () => {
 
     fake.control.setUpdateCheck({ kind: "off" });
     await check();
-    await waitFor(() => expect(toastTexts()).toEqual(["Only an installed copy of Tidings can update itself."]));
+    await waitFor(() =>
+      expect(toastTexts()).toEqual(["This copy of Tidings can't update itself; it wasn't built as a published release."]),
+    );
+
+    // A feed with no release (none published, or a broken feed) is never "the newest version".
+    fake.control.setUpdateCheck({ kind: "not_published" });
+    await check();
+    await waitFor(() => expect(toastTexts()).toEqual(["No published version of Tidings was found."]));
+    expect(useToasts.getState().toasts[0]?.kind).toBe("info");
 
     fake.control.setUpdateCheck({ kind: "found", version: "0.3.0" });
     await check();

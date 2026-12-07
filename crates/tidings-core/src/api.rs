@@ -161,6 +161,25 @@ pub fn split_args<S: AsRef<str>>(args: &[S]) -> OpenRequest {
     out
 }
 
+/// What an update check found (src-tauri/src/update.rs, docs/releasing.md).
+#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum UpdateCheck {
+    /// This copy cannot update itself: a development build, or one made
+    /// without the updater's public key. It never asks the network.
+    Off,
+    /// No newer version is published.
+    UpToDate,
+    /// The feed did not answer with a release: none is published yet, or
+    /// the feed is broken. The plugin cannot tell the two apart.
+    NotPublished,
+    /// A newer version is published and can be installed.
+    Found {
+        /// Its version, such as `0.2.0`.
+        version: String,
+    },
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,20 +210,4 @@ mod tests {
         assert_eq!(r.books, ["a.tidings", "B.TIDINGS"]);
         assert_eq!(r.photos, ["c.jpg", "D:/x"]);
     }
-}
-
-/// What an update check found (src-tauri/src/update.rs, docs/releasing.md).
-#[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum UpdateCheck {
-    /// This copy cannot update itself: a development build, or one made
-    /// without the updater's public key. It never asks the network.
-    Off,
-    /// No newer version is published.
-    UpToDate,
-    /// A newer version is published and can be installed.
-    Found {
-        /// Its version, such as `0.2.0`.
-        version: String,
-    },
 }
