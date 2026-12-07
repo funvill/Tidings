@@ -27,6 +27,13 @@ cargo clippy --workspace --all-targets -- -D warnings
 step "Rust tests"
 cargo test --workspace
 
+step "Third-party notices"
+# The licence rules, then whether notices/THIRD-PARTY-NOTICES.txt still
+# matches the crates and packages the program ships (offline once Cargo has
+# fetched them). After a dependency changes, run scripts/notices.sh.
+node --test scripts/notices.test.mjs
+node scripts/notices.mjs --check
+
 step "Page types"
 npm --prefix ui run typecheck
 

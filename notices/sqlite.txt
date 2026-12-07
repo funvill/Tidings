@@ -1,0 +1,7 @@
+SQLite
+
+Tidings keeps each book in an SQLite database. SQLite (https://sqlite.org)
+is compiled into the program through the Rust crate libsqlite3-sys, whose
+own licence is listed with the Rust crates below. SQLite itself is in the
+public domain: its authors have dedicated the code to the public domain, so
+it needs no licence.
