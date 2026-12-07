@@ -4,6 +4,7 @@ use std::path::Path;
 
 use tauri::{DragDropEvent, Emitter, Manager, WindowEvent};
 
+pub mod about;
 pub mod books;
 pub mod clipboard;
 pub mod closing;
@@ -15,6 +16,7 @@ pub mod protocol;
 pub mod release_check;
 pub mod state;
 pub mod theme;
+pub mod update;
 
 /// Builds the window and runs the program until it is closed.
 pub fn run() {
@@ -112,8 +114,14 @@ pub fn run() {
             commands::pick_photos,
             commands::pick_book,
             commands::pick_new_book,
+            about::app_version,
+            about::notices_text,
+            update::update_check,
+            update::update_install,
         ])
         .setup(|app| {
+            // The updater, only in a release build with a real key (update.rs).
+            update::set_up(app)?;
             // The command line of this launch, kept until the page asks.
             // A name that is not Unicode is kept as far as it goes, not a panic.
             let args: Vec<String> = std::env::args_os()

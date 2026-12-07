@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, HashSet};
 
 use ts_rs::{Config, TS, TypeVisitor};
 
-use crate::api::{AddResult, FilesDropped, FindResult, OpenRequest, OpenedBook, Problem};
+use crate::api::{
+    AddResult, FilesDropped, FindResult, OpenRequest, OpenedBook, Problem, UpdateCheck,
+};
 use crate::appdata::Settings;
 use crate::error::{ExportProblem, ExportProgress};
 use crate::import::PhotoRecord;
@@ -62,6 +64,7 @@ pub fn render() -> BTreeMap<String, String> {
     c.visit::<FindResult>();
     c.visit::<FilesDropped>();
     c.visit::<OpenRequest>();
+    c.visit::<UpdateCheck>();
     c.files
         .into_iter()
         .map(|(k, v)| (k, format!("{NOTE}{v}")))

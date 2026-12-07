@@ -105,15 +105,16 @@ fn base64_decode(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// A made-up key in the shape `tauri signer generate` writes. It is not a
+/// real key and nothing can be signed for it.
+#[cfg(test)]
+pub const SHAPED_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAwMDAwMDAwMDAwMDAwMDAKUldRQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBCg==";
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
     use std::path::Path;
-
-    /// A made-up key in the shape `tauri signer generate` writes. It is not
-    /// a real key and nothing can be signed for it.
-    const SHAPED_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDAwMDAwMDAwMDAwMDAwMDAKUldRQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBCg==";
 
     fn read(name: &str) -> Value {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
