@@ -1,14 +1,16 @@
 import { useMemo, type DOMAttributes, type ReactNode, type Ref } from "react";
 import type { PhotoRecord } from "../api";
 import type { Rect } from "../book/blurb";
+import { bookSpine, coverGeometry, COVER_INDEX, spreadAt } from "../book/cover";
 import { spreadPages, type Book } from "../book/model";
 import type { Measure } from "../book/textLayout";
 import { Icon } from "../icons";
 import { editorText, pagesName } from "../text/editor";
-import { drawSpread, type DrawContext } from "./drawing";
+import { coverText } from "../text/cover";
+import { drawSpread, type DrawContext, type SpreadDrawing } from "./drawing";
 import { FramePicture, FrameView } from "./FrameView";
-import { Guides } from "./Guides";
-import { BLEED, bleedBox, FOLD, placeAt, px, SPREAD_H, SPREAD_W, TRIM, trimBox } from "./space";
+import { CoverGuides, Guides } from "./Guides";
+import { BLEED, bleedBox, coverShape, FOLD, placeAt, px, SPREAD_H, SPREAD_W, TRIM, trimBox } from "./space";
 import { TextLines, TextView } from "./TextView";
 import "./SpreadView.css";
 
@@ -75,11 +77,29 @@ export function SpreadView({
   handlers,
   focusable = false,
 }: SpreadViewProps) {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   const byId = useMemo(() => new Map(photos.map((p) => [p.id, p])), [photos]);
   const missingSet = useMemo(() => new Set(missing), [missing]);
   const ctx = useMemo<DrawContext>(() => ({ photos: byId, missing: missingSet, measure }), [byId, missingSet, measure]);
   const drawing = useMemo(() => drawSpread(book, index, ctx), [book, index, ctx]);
+  if (index === COVER_INDEX) {
+    return (
+      <CoverView
+        book={book}
+        drawing={drawing}
+        zoom={zoom}
+        guides={guides}
+        byId={byId}
+        selected={selected}
+        editing={editing}
+        unsupported={unsupported}
+        overlay={overlay}
+        rootRef={rootRef}
+        handlers={handlers}
+        focusable={focusable}
+      />
+    );
+  }
   if (spread === undefined) return null;
 
   const { left, right } = spreadPages(book, index);
@@ -154,6 +174,99 @@ export function SpreadView({
             <span>{editorText.locked}</span>
           </span>
         )}
+        {overlay !== undefined && <div className="td-spread__over">{overlay}</div>}
+      </div>
+    </div>
+  );
+}
+
+interface CoverViewProps extends Pick<SpreadViewProps, "book" | "zoom" | "guides" | "selected" | "unsupported" | "overlay" | "rootRef" | "handlers"> {
+  drawing: SpreadDrawing;
+  byId: Map<string, PhotoRecord>;
+  editing: string | null;
+  focusable: boolean;
+}
+
+/**
+ * The cover on the stage: one sheet, back, spine and front, with the wrap
+ * round it, drawn like a spread from the print list's geometry. Its trim
+ * corner is at (wrap, wrap) inside the element. The back's paper runs to the
+ * middle of the spine and the front's from there, as print fills them. With
+ * the guides on: the wrap shaded, the trim, the safe line, the two spine
+ * folds, and "Back", "Spine" and "Front" above the panels.
+ */
+function CoverView({ book, drawing, zoom, guides, byId, selected, editing, unsupported, overlay, rootRef, handlers, focusable }: CoverViewProps) {
+  const cover = book.cover;
+  const spine = bookSpine(book).pt;
+  const g = coverGeometry(spine);
+  const shape = coverShape(spine);
+  const wrap = g.wrap;
+  const half = g.spine.x + g.spine.w / 2;
+  const clip: Rect = guides ? { x: -wrap, y: -wrap, w: shape.width, h: shape.height } : g.trim;
+  const paper = (side: "left" | "right") => drawing.pages.find((p) => p.side === side)?.paper;
+  const sheet = (side: "left" | "right"): Rect => {
+    const r = guides ? clip : g.trim;
+    return side === "left" ? { x: r.x, y: r.y, w: half - r.x, h: r.h } : { x: half, y: r.y, w: r.x + r.w - half, h: r.h };
+  };
+  const labels: [string, Rect][] = [
+    [coverText.back, g.back],
+    [coverText.spine, g.spine],
+    [coverText.front, g.front],
+  ];
+  return (
+    <div
+      ref={rootRef}
+      {...handlers}
+      tabIndex={focusable ? 0 : undefined}
+      className={focusable ? "td-spread td-spread--cover td-spread--editing" : "td-spread td-spread--cover"}
+      data-spread-id={cover.id}
+      role="group"
+      aria-label={coverText.cover}
+      style={{ width: px(shape.width, zoom), height: px(shape.height, zoom) }}
+    >
+      <div className="td-spread__origin" style={{ left: px(wrap, zoom), top: px(wrap, zoom) }}>
+        {(["left", "right"] as const).map((side) => (
+          <div key={side} className="td-page td-page--cover" data-side={side} style={{ ...placeAt(sheet(side), zoom), background: paper(side) }} />
+        ))}
+        <div className="td-spread__clip" style={placeAt(clip, zoom)}>
+          <div className="td-spread__plane" style={{ left: px(-clip.x, zoom), top: px(-clip.y, zoom) }}>
+            {drawing.frames.map((f) => (
+              <FramePicture key={f.id} drawing={f} photo={f.photoId === null ? undefined : byId.get(f.photoId)} zoom={zoom} />
+            ))}
+            {drawing.frames.map(
+              (f) => f.captions.length > 0 && editing !== f.id && <TextLines key={`caption-${f.id}`} box={f.rect} lines={f.captions} zoom={zoom} />,
+            )}
+            {drawing.frames.map((f) => (
+              <FrameView
+                key={f.id}
+                drawing={f}
+                photo={f.photoId === null ? undefined : byId.get(f.photoId)}
+                zoom={zoom}
+                hidden={!overlaps(f.rect, clip)}
+                selected={selected?.has(f.id) ?? false}
+              />
+            ))}
+            {drawing.texts.map((t) => (
+              <TextView
+                key={t.id}
+                drawing={t}
+                text={cover.texts.find((x) => x.id === t.id)?.text ?? ""}
+                zoom={zoom}
+                hidden={!overlaps(t.rect, clip)}
+                selected={selected?.has(t.id) ?? false}
+                editing={editing === t.id}
+                unsupported={unsupported?.get(t.id)}
+              />
+            ))}
+          </div>
+        </div>
+        {guides && <CoverGuides geometry={g} zoom={zoom} />}
+        {guides &&
+          labels.map(([name, r]) => (
+            <span key={name} className="td-cover__label" style={{ left: px(r.x, zoom), width: px(r.w, zoom), top: px(-wrap, zoom) }}>
+              {name}
+            </span>
+          ))}
         {overlay !== undefined && <div className="td-spread__over">{overlay}</div>}
       </div>
     </div>

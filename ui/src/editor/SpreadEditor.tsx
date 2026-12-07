@@ -17,6 +17,7 @@ import {
   type PhotoInfo,
 } from "../book/edit";
 import { BLURB_12 } from "../book/blurb";
+import { bookSpine, coverGeometry, COVER_INDEX, spreadAt } from "../book/cover";
 import { spreadPages, type Book, type Crop, type Rect, type TextBox } from "../book/model";
 import { frameParts } from "../book/printList";
 import type { Handle, SnapLine } from "../book/snap";
@@ -35,7 +36,7 @@ import { DragGhost, DropHighlight, Handles, Marquee, SnapLines } from "./Handles
 import { centreOf, placeOn } from "./place";
 import { onCropRequest } from "./requests";
 import { cancel, current, IDLE, move, moveDrag, press, release, resizeDrag, SNAP_PX, type Outcome, type Pointer, type Press } from "./pointer";
-import { trimBox } from "./space";
+import { stageShape, trimBox } from "./space";
 import { SpreadView } from "./SpreadView";
 import { TextEditor } from "./TextView";
 
@@ -59,6 +60,21 @@ interface SpreadEditorProps {
   view: RefObject<HTMLDivElement | null>;
 }
 
+/** The spreads and the cover. */
+const everySpread = (b: Book) => [...b.spreads, b.cover];
+
+/** The pages a view index has: the cover has the back as its left and the front as its right. */
+function pagesOf(b: Book, index: number): { left: number | null; right: number | null } {
+  return index === COVER_INDEX ? { left: 0, right: 0 } : spreadPages(b, index);
+}
+
+/** A page's trim, or on the cover the back (left) or front (right) panel. */
+function pageTrim(b: Book, index: number, side: "left" | "right"): Rect {
+  if (index !== COVER_INDEX) return trimBox(side);
+  const g = coverGeometry(bookSpine(b).pt);
+  return side === "left" ? g.back : g.front;
+}
+
 /** Text or a caption being edited, with the book it was started in: a commit to another book is skipped. */
 type Editing = { kind: "text" | "caption"; id: string; path: string | null; bookId: string };
 
@@ -77,9 +93,9 @@ const rectsEqual = (a: Book["spreads"][number] | undefined, b: Book["spreads"][n
 function commit(label: string, fn: (d: Book) => void, spreadId?: string): void {
   const { book, view, change } = useBook.getState();
   if (book === null) return;
-  const id = spreadId ?? book.spreads[view.spreadIndex]?.id;
+  const id = spreadId ?? spreadAt(book, view.spreadIndex)?.id;
   const next = produce(book, fn);
-  if (rectsEqual(book.spreads.find((s) => s.id === id), next.spreads.find((s) => s.id === id))) return;
+  if (rectsEqual(everySpread(book).find((s) => s.id === id), everySpread(next).find((s) => s.id === id))) return;
   change(label, fn);
 }
 
@@ -94,7 +110,7 @@ function keepText(d: Draft): string | null {
   const st = useBook.getState();
   const b = st.book;
   if (b === null || st.path !== d.editing.path || b.id !== d.editing.bookId) return null;
-  const spread = b.spreads.find((s) => s.id === d.spreadId);
+  const spread = everySpread(b).find((s) => s.id === d.spreadId);
   if (spread === undefined) return null;
   const { kind, id } = d.editing;
   const text = d.text;
@@ -151,9 +167,12 @@ function photoInfo(id: string): PhotoInfo | null {
 export function SpreadEditor({ book, index, zoom, guides, photos, missing, measure, view }: SpreadEditorProps) {
   const items = useBook((s) => s.selection.items);
   const selected = useMemo(() => new Set(items), [items]);
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   const root = useRef<HTMLDivElement>(null);
   const zoomNow = useRef(zoom);
+  // How far the trim corner sits in from the element's corner: the bleed, or the cover's wrap.
+  const margin = stageShape(book, index).margin;
+  const marginNow = useRef(margin);
   const gesture = useRef<Pointer>(IDLE);
   const endGesture = useRef<() => void>(() => {});
   const lastPt = useRef<Point | null>(null);
@@ -202,12 +221,13 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const modes = useRef({ cropping: croppingNow, editing: editingNow });
   useLayoutEffect(() => {
     zoomNow.current = zoom;
+    marginNow.current = margin;
     modes.current = { cropping: croppingNow, editing: editingNow };
   });
 
   const toPt = useCallback((client: Point): Point => {
     const box = root.current?.getBoundingClientRect() ?? { left: 0, top: 0 };
-    return clientToSpread(client, box, zoomNow.current);
+    return clientToSpread(client, box, zoomNow.current, marginNow.current);
   }, []);
 
   /**
@@ -221,7 +241,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   }, []);
   /** Where a frame's photo dragged by its grip goes: the frame under it first (a photo is never put in a gap), else the paper. */
   const photoTargetAt = (b: Book, at: number, pt: Point): DropTarget | null => {
-    const s = b.spreads[at];
+    const s = spreadAt(b, at);
     const f = s === undefined ? undefined : frameAt(s, pt);
     if (f !== undefined) return { kind: "frame", id: f.id };
     const t = targetAt(b, at, pt);
@@ -241,7 +261,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       if (client.x < v.left || client.x > v.right || client.y < v.top || client.y > v.bottom) return null;
       const st = useBook.getState();
       const at = st.view.spreadIndex;
-      const s = st.book?.spreads[at];
+      const s = st.book === null ? undefined : spreadAt(st.book, at);
       if (st.book === null || s === undefined) return null;
       const pt = toPt(client);
       const target = targetAt(st.book, at, pt);
@@ -278,7 +298,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   /** The outcome with only the items still on the spread on screen (an undo may take some away mid-drag). */
   const stillHere = (out: Outcome | null): Outcome | null => {
     const st = useBook.getState();
-    const s = st.book?.spreads[st.view.spreadIndex];
+    const s = st.book === null ? undefined : spreadAt(st.book, st.view.spreadIndex);
     if (out === null || s === undefined) return null;
     const here = (id: string) => s.frames.some((f) => f.id === id) || s.texts.some((t) => t.id === id);
     if (out.kind === "move") {
@@ -351,7 +371,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       case "photo": {
         const pt = toPt(out.at);
         const t = photoTargetAt(b, at, pt);
-        const from = b.spreads[at]?.frames.find((f) => f.id === out.frameId);
+        const from = spreadAt(b, at)?.frames.find((f) => f.id === out.frameId);
         if (t === null || from === undefined || from.photoId === null) break;
         if (t.kind === "frame" && t.id !== out.frameId) {
           commit(editorText.swapPhotos, (d) => swapPhotos(d, out.frameId, t.id));
@@ -512,17 +532,17 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const addTextAt = (pt: Point | null) => {
     const st = useBook.getState();
     const b = st.book;
-    const s = b?.spreads[st.view.spreadIndex];
+    const s = b === null ? undefined : spreadAt(b, st.view.spreadIndex);
     if (b === null || s === undefined) return;
-    const { left, right } = spreadPages(b, st.view.spreadIndex);
+    const { left, right } = pagesOf(b, st.view.spreadIndex);
     const side = (pt === null ? null : sideAt(b, st.view.spreadIndex, pt)) ?? (right !== null ? "right" : left !== null ? "left" : null);
     if (side === null) return;
-    const page = trimBox(side);
+    const page = pageTrim(b, st.view.spreadIndex, side);
     const rect = { x: page.x + (page.w - NEW_TEXT.w) / 2, y: page.y + (page.h - NEW_TEXT.h) / 2, ...NEW_TEXT };
     // Made on a copy: the box joins the book only when text is typed in it.
     let id = "";
     const made = produce(b, (d) => void (id = addTextBox(d, s.id, rect)));
-    const box = made.spreads[st.view.spreadIndex]?.texts.find((t) => t.id === id);
+    const box = spreadAt(made, st.view.spreadIndex)?.texts.find((t) => t.id === id);
     if (box === undefined) return;
     st.selectItems([]);
     setPending(box);
@@ -561,7 +581,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const pasteAt = (pt: Point) => {
     const st = useBook.getState();
     const b = st.book;
-    const s = b?.spreads[st.view.spreadIndex];
+    const s = b === null ? undefined : spreadAt(b, st.view.spreadIndex);
     if (b === null || s === undefined) return;
     const side = sideAt(b, st.view.spreadIndex, pt);
     const target = targetAt(b, st.view.spreadIndex, pt) ?? (side === null ? null : { kind: "paper" as const, side });
@@ -587,7 +607,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
 
   const menuFor = (pt: Point, hit: ReturnType<typeof hitTest>): MenuEntry[] | null => {
     const b = useBook.getState().book;
-    const s = b?.spreads[index];
+    const s = b === null ? undefined : spreadAt(b, index);
     if (b === null || s === undefined) return null;
     if (hit.kind === "frame") {
       const f = s.frames.find((x) => x.id === hit.id);
@@ -623,7 +643,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   const openMenuByKey = () => {
     const st = useBook.getState();
     const b = st.book;
-    const s = b?.spreads[index];
+    const s = b === null ? undefined : spreadAt(b, index);
     if (b === null || s === undefined) return;
     const box = root.current?.getBoundingClientRect() ?? { left: 0, top: 0 };
     const first = st.selection.items[0];
@@ -634,13 +654,13 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       pt = { x: item.rect.x + item.rect.w / 2, y: item.rect.y + item.rect.h / 2 };
       hit = s.frames.some((f) => f.id === item.id) ? { kind: "frame", id: item.id } : { kind: "text", id: item.id };
     } else {
-      const { right } = spreadPages(b, index);
-      const page = trimBox(right !== null ? "right" : "left");
+      const { right } = pagesOf(b, index);
+      const page = pageTrim(b, index, right !== null ? "right" : "left");
       pt = { x: page.x + page.w / 2, y: page.y + page.h / 2 };
       hit = { kind: "paper", side: right !== null ? "right" : "left" };
     }
     const entries = menuFor(pt, hit);
-    if (entries !== null) setMenu({ at: spreadToClient(pt, box, zoomNow.current), entries, from: root.current });
+    if (entries !== null) setMenu({ at: spreadToClient(pt, box, zoomNow.current, marginNow.current), entries, from: root.current });
   };
 
   // Keys for the spread.
@@ -651,7 +671,7 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
       if (gesture.current.mode !== "idle" || modes.current.cropping !== null || modes.current.editing !== null) return;
       const st = useBook.getState();
       const b = st.book;
-      const s = b?.spreads[st.view.spreadIndex];
+      const s = b === null ? undefined : spreadAt(b, st.view.spreadIndex);
       if (b === null || s === undefined) return;
       const sel = st.selection.items;
       const mod = e.ctrlKey || e.metaKey;
@@ -686,9 +706,9 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
         addTextAt(lastPt.current);
       } else if ((key === "p" || key === "P") && !e.shiftKey) {
         // The page under the pointer, else the left; again, the other page.
-        const { left, right } = spreadPages(b, st.view.spreadIndex);
+        const { left, right } = pagesOf(b, st.view.spreadIndex);
         const sides = [...(left !== null ? ["left" as const] : []), ...(right !== null ? ["right" as const] : [])];
-        const under = lastPt.current === null ? null : lastPt.current.x < BLURB_12.trim ? "left" : "right";
+        const under = lastPt.current === null ? null : (sideAt(b, st.view.spreadIndex, lastPt.current) ?? (lastPt.current.x < BLURB_12.trim ? "left" : "right"));
         const wanted = st.page !== null ? (st.page === "left" ? "right" : "left") : (under ?? "left");
         const side = sides.includes(wanted) ? wanted : sides[0];
         if (side !== undefined) st.selectPage(side);
@@ -739,9 +759,9 @@ export function SpreadEditor({ book, index, zoom, guides, photos, missing, measu
   }, [spread, coverage]);
 
   if (spread === undefined) return null;
-  const withPending = pending === null ? book : produce(book, (d) => void d.spreads[index]?.texts.push(pending));
+  const withPending = pending === null ? book : produce(book, (d) => void spreadAt(d, index)?.texts.push(pending));
   const shown = preview?.book ?? withPending;
-  const shownSpread = shown.spreads[index] ?? spread;
+  const shownSpread = spreadAt(shown, index) ?? spread;
   const rectOf = (id: string) => shownSpread.frames.find((f) => f.id === id)?.rect ?? shownSpread.texts.find((t) => t.id === id)?.rect;
 
   const one = items.length === 1 && croppingNow === null && editingNow === null && marquee === null ? rectOf(items[0]!) : undefined;

@@ -31,8 +31,8 @@ describe("PageStrip", () => {
     render(<PageStrip />);
     const all = tiles();
     expect(all).toHaveLength(12);
-    expect(all[0]).toHaveAccessibleName("Cover, comes in a later version");
-    expect(all[0]).toHaveAttribute("aria-disabled", "true");
+    expect(all[0]).toHaveAccessibleName("Cover");
+    expect(all[0]).not.toHaveAttribute("aria-disabled");
     expect(all[1]).toHaveAccessibleName("Page 1");
     expect(all[2]).toHaveAccessibleName("Pages 2–3");
     expect(all[11]).toHaveAccessibleName("Page 20");
@@ -58,8 +58,9 @@ describe("PageStrip", () => {
     expect(useBook.getState().view.spreadIndex).toBe(1);
     await userEvent.keyboard("{End}");
     expect(useBook.getState().view.spreadIndex).toBe(10);
+    // Home goes to the cover, before page 1.
     await userEvent.keyboard("{Home}");
-    expect(useBook.getState().view.spreadIndex).toBe(0);
+    expect(useBook.getState().view.spreadIndex).toBe(-1);
   });
 
   it("draws each tile from small thumbnails", () => {

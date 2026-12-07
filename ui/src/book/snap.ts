@@ -2,6 +2,7 @@
 // or Tauri in here. Lengths are points in spread space.
 
 import { BLURB_12 } from './blurb';
+import { bookSpine, coverGeometry, COVER_INDEX } from './cover';
 import type { Book, Rect } from './model';
 
 export interface SnapLine {
@@ -126,6 +127,15 @@ export function snapResize(
 export function pageGuides(spreadIndex: number, book: Book): Guides {
   const trim = BLURB_12.trim;
   const m = book.settings.margin;
+  if (spreadIndex === COVER_INDEX) {
+    // The cover: each panel's edges, margins and centre, and the safe line.
+    const g = coverGeometry(bookSpine(book).pt);
+    const xs = new Set<number>();
+    for (const p of [g.back, g.spine, g.front]) for (const x of [p.x, p.x + p.w / 2, p.x + p.w]) xs.add(x);
+    for (const p of [g.back, g.front]) for (const x of [p.x + m, p.x + p.w - m]) xs.add(x);
+    const h = g.trim.h;
+    return { xs: [...xs].sort((a, b) => a - b), ys: [0, g.safe, m, h / 2, h - m, h - g.safe, h].sort((a, b) => a - b) };
+  }
   const hasLeft = spreadIndex !== 0;
   const hasRight = spreadIndex !== book.spreads.length - 1;
   const xs = new Set<number>([trim]);

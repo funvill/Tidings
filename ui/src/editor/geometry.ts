@@ -2,7 +2,8 @@
 // stage passes in the client rect it measured. Spread space is points with
 // the origin at the left page's trim corner (see space.ts).
 
-import { framesOn } from "../book/edit";
+import { bookSpine, coverGeometry, COVER_INDEX, spreadAt } from "../book/cover";
+import { boundsFor, framesOn } from "../book/edit";
 import { spreadPages, type Book, type Frame, type Rect, type Spread } from "../book/model";
 import { BLEED, bleedBox, FOLD, TRIM } from "./space";
 
@@ -17,23 +18,41 @@ export interface Point {
  * scrolls, and the element draws the bleed margin before the trim corner, so
  * the point is the distance from it over the zoom, less the bleed.
  */
-export function clientToSpread(client: Point, spreadBox: { left: number; top: number }, zoom: number): Point {
+export function clientToSpread(client: Point, spreadBox: { left: number; top: number }, zoom: number, margin: number = BLEED): Point {
   const z = zoom > 0 ? zoom : 1;
-  return { x: (client.x - spreadBox.left) / z - BLEED, y: (client.y - spreadBox.top) / z - BLEED };
+  return { x: (client.x - spreadBox.left) / z - margin, y: (client.y - spreadBox.top) / z - margin };
 }
 
-/** A spread point as a client position: the inverse of clientToSpread. */
-export function spreadToClient(pt: Point, spreadBox: { left: number; top: number }, zoom: number): Point {
-  return { x: spreadBox.left + (pt.x + BLEED) * zoom, y: spreadBox.top + (pt.y + BLEED) * zoom };
+/** A spread point as a client position: the inverse of clientToSpread. `margin` is the cover's wrap on the cover. */
+export function spreadToClient(pt: Point, spreadBox: { left: number; top: number }, zoom: number, margin: number = BLEED): Point {
+  return { x: spreadBox.left + (pt.x + margin) * zoom, y: spreadBox.top + (pt.y + margin) * zoom };
 }
 
 // ---------------------------------------------------------------- hit tests
 
+/** A page with its bleed, or on the cover a panel with the wrap round it, in the space of view index `index`. */
+export function pageBox(book: Book, index: number, side: "left" | "right"): Rect {
+  if (index !== COVER_INDEX) return bleedBox(side);
+  const g = coverGeometry(bookSpine(book).pt);
+  const p = side === "left" ? g.back : g.front;
+  return { x: p.x - (side === "left" ? g.wrap : 0), y: -g.wrap, w: p.w + g.wrap, h: p.h + 2 * g.wrap };
+}
+
 const inside = (r: Rect, p: Point) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h;
 const touches = (a: Rect, b: Rect) => a.x <= b.x + b.w && a.x + a.w >= b.x && a.y <= b.y + b.h && a.y + a.h >= b.y;
 
-/** The page of spread `index` under a point, its bleed included, or null off the pages it has. */
+/**
+ * The page of spread `index` under a point, its bleed included, or null off
+ * the pages it has. On the cover the back is 'left' and the front 'right',
+ * split at the middle of the spine, the wrap included.
+ */
 export function sideAt(book: Book, index: number, pt: Point): "left" | "right" | null {
+  if (index === COVER_INDEX) {
+    const b = boundsFor(book, index);
+    if (!inside(b, pt)) return null;
+    const g = coverGeometry(bookSpine(book).pt);
+    return pt.x < g.spine.x + g.spine.w / 2 ? "left" : "right";
+  }
   const { left, right } = spreadPages(book, index);
   if (left !== null && pt.x < FOLD && inside(bleedBox("left"), pt)) return "left";
   if (right !== null && pt.x >= FOLD && inside(bleedBox("right"), pt)) return "right";
@@ -44,7 +63,7 @@ export type Hit = { kind: "frame"; id: string } | { kind: "text"; id: string } |
 
 /** What is under a point: the topmost text box, else the topmost frame (later ones are drawn above), else the paper. */
 export function hitTest(book: Book, index: number, pt: Point): Hit {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   if (spread === undefined) return { kind: "outside" };
   for (let i = spread.texts.length - 1; i >= 0; i--) {
     const t = spread.texts[i] as Spread["texts"][number];
@@ -84,7 +103,7 @@ function band(lo: number, hi: number, least: number): [number, number] {
  * middle, over the frames' edges, so a narrow gap is easy to drop in.
  */
 export function gapAt(book: Book, index: number, pt: Point, reach: number, hit = 0): Gap | null {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   const side = sideAt(book, index, pt);
   if (spread === undefined || side === null) return null;
   const frames = readingOrder(spread, side);
@@ -137,8 +156,7 @@ export function frameAt(spread: Spread, pt: Point): Frame | undefined {
  * Where a new frame's middle goes so the frame keeps off a text box: below
  * the box, or above it when there is no room below, kept on the page.
  */
-function besideText(box: Rect, side: "left" | "right", pt: Point): Point {
-  const page = bleedBox(side);
+function besideText(box: Rect, side: "left" | "right", pt: Point, page: Rect = bleedBox(side)): Point {
   const half = NEW_FRAME / 2;
   const x = Math.min(page.x + page.w - half, Math.max(page.x + half, pt.x));
   const below = box.y + box.h + half;
@@ -153,7 +171,7 @@ function besideText(box: Rect, side: "left" | "right", pt: Point): Point {
  * it, or to the paper beside it.
  */
 export function dropTargetAt(book: Book, index: number, pt: Point, reach: number, hit = 0): DropTarget | null {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   if (spread === undefined) return null;
   const gap = gapAt(book, index, pt, reach, hit);
   if (gap !== null) return { kind: "gap", ...gap };
@@ -162,12 +180,12 @@ export function dropTargetAt(book: Book, index: number, pt: Point, reach: number
   const side = sideAt(book, index, pt);
   if (side === null) return null;
   const text = [...spread.texts].reverse().find((t) => inside(t.rect, pt));
-  return text === undefined ? { kind: "paper", side } : { kind: "paper", side, at: besideText(text.rect, side, pt) };
+  return text === undefined ? { kind: "paper", side } : { kind: "paper", side, at: besideText(text.rect, side, pt, pageBox(book, index, side)) };
 }
 
 /** The ids of the frames and text boxes a box touches. */
 export function itemsIn(book: Book, index: number, box: Rect): string[] {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   if (spread === undefined) return [];
   return [...spread.frames, ...spread.texts].filter((item) => touches(item.rect, box)).map((item) => item.id);
 }

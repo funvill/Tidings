@@ -2,6 +2,7 @@ import { produce } from "immer";
 import { useState } from "react";
 import type { PhotoRecord } from "../api";
 import { BLURB_12 } from "../book/blurb";
+import { COVER_INDEX, spreadAt } from "../book/cover";
 import { boundsFor, clearFrame, fillFrame, moveItems, resizeItem, setCaption, setFrameBorder } from "../book/edit";
 import { LOW_DPI_WARN, printedDpi } from "../book/dpi";
 import type { Book, Frame } from "../book/model";
@@ -52,7 +53,7 @@ function changeIfAny(label: string, index: number, fn: (d: Book) => void): void 
   const { book, change } = useBook.getState();
   if (book === null) return;
   const next = produce(book, fn);
-  if (JSON.stringify(next.spreads[index]) === JSON.stringify(book.spreads[index])) return;
+  if (JSON.stringify(spreadAt(next, index)) === JSON.stringify(spreadAt(book, index))) return;
   change(label, fn);
 }
 
@@ -76,7 +77,8 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
   const shows = hasBorder(book, index, frame);
   const borderNote = !wants || shows ? null : book.settings.border.width > 0 ? editorText.borderAtEdge : editorText.borderNoWidth;
   const right = frame.rect.x + frame.rect.w / 2 >= FOLD;
-  const x0 = right ? FOLD : 0;
+  // On the cover, from the left edge of its trim.
+  const x0 = index !== COVER_INDEX && right ? FOLD : 0;
   const r = frame.rect;
   // A typed size reaches at most to the spread's far edge, bleed included.
   const bounds = boundsFor(book, index);
@@ -97,7 +99,8 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
   const captionMissing = missingChars(frame.caption, family, coverage);
   const chipsMissing = missingChars(offered.map(([, v]) => v).join(" "), family, coverage);
   const add = (words: string) => {
-    const now = st().book?.spreads[index]?.frames.find((f) => f.id === frame.id)?.caption ?? "";
+    const b = st().book;
+    const now = (b === null ? undefined : spreadAt(b, index))?.frames.find((f) => f.id === frame.id)?.caption ?? "";
     const next = now.trim() === "" ? words.trim() : `${now.trimEnd()} · ${words.trim()}`;
     st().change(editorText.caption, (d) => setCaption(d, frame.id, next));
   };

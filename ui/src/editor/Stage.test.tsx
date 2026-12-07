@@ -45,12 +45,14 @@ describe("Stage", () => {
 
   it("moves with the previous and next buttons, which say why they can't at either end", async () => {
     render(<Stage measure={null} />);
-    const previous = screen.getByRole("button", { name: "Previous pages" });
-    expect(previous).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(screen.getByRole("button", { name: "Next pages" }));
     expect(caption()).toHaveTextContent("Pages 2–3 of 20");
     await userEvent.click(screen.getByRole("button", { name: "Previous pages" }));
     expect(caption()).toHaveTextContent("Page 1 of 20");
+    // Before page 1 comes the cover, and nothing before that.
+    await userEvent.click(screen.getByRole("button", { name: "Previous pages" }));
+    expect(caption()).toHaveTextContent("Cover");
+    expect(screen.getByRole("button", { name: "Previous pages" })).toHaveAttribute("aria-disabled", "true");
   });
 
   it("does not turn the page while typing in a field", async () => {

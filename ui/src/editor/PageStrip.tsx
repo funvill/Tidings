@@ -3,10 +3,12 @@ import { thumbUrl, type PhotoRecord } from "../api";
 import { BLURB_12, maxPages } from "../book/blurb";
 import { addSpread, deleteSpread, duplicateSpread, moveSpread, setLocked } from "../book/edit";
 import { pageCount, spreadPages, type Book } from "../book/model";
+import { COVER_INDEX } from "../book/cover";
 import { useBook } from "../book/store";
 import { Menu, MenuButton, showToast, type MenuEntry } from "../controls";
 import type { Point } from "../controls/place";
 import { Icon } from "../icons";
+import { coverText } from "../text/cover";
 import { editorText, pagesName, pagesShort } from "../text/editor";
 import { stripDrawing, type DrawContext } from "./drawing";
 import { FramePicture } from "./FrameView";
@@ -108,7 +110,8 @@ function move(from: number, to: number) {
 
 /** The commands for spread `index`: the strip's menu and its context menu. */
 function pageMenu(book: Book, index: number): MenuEntry[] {
-  const spread = book.spreads[index];
+  // The cover has no page commands.
+  const spread = index === COVER_INDEX ? undefined : book.spreads[index];
   if (spread === undefined) return [];
   const room = noRoom(book);
   const addNew = (label: string, make: (d: Book) => string) => {
@@ -259,7 +262,8 @@ export function PageStrip() {
     return i >= 0 && i <= lastSpread ? i : null;
   };
 
-  const openMenu = (at: Point, spread: number) => setMenu({ at, index: spread, from: list.current });
+  // The cover has no pages menu: it is never added, copied, moved or deleted.
+  const openMenu = (at: Point, spread: number) => spread !== COVER_INDEX && setMenu({ at, index: spread, from: list.current });
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const mod = e.ctrlKey || e.metaKey;
@@ -276,7 +280,7 @@ export function PageStrip() {
       return;
     } else if (e.key === "ArrowLeft") go(index - 1);
     else if (e.key === "ArrowRight") go(index + 1);
-    else if (e.key === "Home") go(0);
+    else if (e.key === "Home") go(COVER_INDEX);
     else if (e.key === "End") go(lastSpread);
     else return;
     e.preventDefault();
@@ -308,18 +312,19 @@ export function PageStrip() {
   const tiles = drawn.map((item) => {
     const left = STRIP_PAD + item * STRIP_SLOT;
     if (item === 0) {
+      const onCover = index === COVER_INDEX;
       return (
         <div
           key="cover"
           id={tileId(0)}
           role="option"
-          aria-selected={false}
-          aria-disabled
-          aria-label={editorText.coverLater}
+          aria-selected={onCover}
+          aria-label={coverText.tile}
           aria-setsize={items}
           aria-posinset={1}
-          className="td-strip__tile td-strip__tile--cover"
+          className={onCover ? "td-strip__tile td-strip__tile--cover td-strip__tile--current" : "td-strip__tile td-strip__tile--cover"}
           style={{ left, width: TILE_W }}
+          onClick={() => useBook.getState().goToSpread(COVER_INDEX)}
         >
           <div className="td-strip__cover" style={{ height: SPREAD_H * THUMB_ZOOM }} aria-hidden="true">
             <Icon name="image" size="sm" />
@@ -398,7 +403,7 @@ export function PageStrip() {
         </div>
       </div>
       <div className="td-strip__tools">
-        <MenuButton label={editorText.stripMenu} icon="more" entries={pageMenu(book, index)} />
+        {index !== COVER_INDEX && <MenuButton label={editorText.stripMenu} icon="more" entries={pageMenu(book, index)} />}
       </div>
       {menu !== null && (
         <Menu

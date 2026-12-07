@@ -88,7 +88,6 @@ export const editorText = {
   stripList: "Pages",
   stripMenu: "Pages menu",
   cover: "Cover",
-  coverLater: "Cover, comes in a later version",
   tileName: (pages: string, locked: boolean) => (locked ? `${pages}, locked` : pages),
   addAfter: "Add pages after",
   duplicate: "Duplicate",

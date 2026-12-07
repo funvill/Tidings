@@ -402,3 +402,14 @@
 .td-text-editor__warning .td-icon {
   color: var(--warn);
 }
+
+/* The cover's panel names, above the wrap, centred over each panel. */
+.td-cover__label {
+  position: absolute;
+  transform: translateY(calc(-100% - var(--space-1)));
+  color: var(--muted);
+  font: var(--text-xs);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}

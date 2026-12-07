@@ -13,6 +13,7 @@
 // with the zoom given at the press.
 
 import { pageGuides, snapResize, snapMove, type Handle, type SnapLine } from "../book/snap";
+import { spreadAt } from "../book/cover";
 import type { Book, Rect } from "../book/model";
 import type { Point } from "./geometry";
 
@@ -108,7 +109,7 @@ export function cancel(s: Pointer): { pointer: Pointer; outcome: null } {
 
 /** Every frame and text box on spread `index`, by id. */
 function rectsOn(book: Book, index: number): Map<string, Rect> {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   const out = new Map<string, Rect>();
   for (const f of spread?.frames ?? []) out.set(f.id, f.rect);
   for (const t of spread?.texts ?? []) out.set(t.id, t.rect);

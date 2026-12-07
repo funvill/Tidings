@@ -11,6 +11,7 @@
 // Spread space: points, the origin at the top-left of the left page's trim,
 // the fold at x = 846.
 
+import { bookSpine, COVER_INDEX, isSpineText, spineLayoutRect } from '../book/cover';
 import { printedDpi } from '../book/dpi';
 import { spreadPages, type Book, type Color, type Crop, type Frame, type Rect, type Spread, type TextBox, type TextStyle } from '../book/model';
 import { frameParts, printedFrame } from '../book/printList';
@@ -58,6 +59,12 @@ export interface TextDrawing {
   id: string;
   rect: Rect;
   lines: TextLineDrawing[];
+  /**
+   * Spine text: the lines are laid out along the box (spineLayoutRect) and
+   * drawn turned a quarter turn clockwise about the box's centre, as print
+   * turns them. False for upright text.
+   */
+  turned: boolean;
 }
 
 export interface SpreadDrawing {
@@ -119,12 +126,30 @@ function drawFrame(book: Book, index: number, frame: Frame, ctx: DrawContext): F
   };
 }
 
-function drawText(text: TextBox, ctx: DrawContext): TextDrawing {
-  return { id: text.id, rect: text.rect, lines: lines(text.rect, text.text, text.style, ctx.measure) };
+function drawText(text: TextBox, ctx: DrawContext, turned = false): TextDrawing {
+  const box = turned ? spineLayoutRect(text.rect) : text.rect;
+  return { id: text.id, rect: text.rect, lines: lines(box, text.text, text.style, ctx.measure), turned };
 }
 
-/** Everything the stage draws of spread `index`: its pages' paper, its frames and its text boxes, in order. */
+/**
+ * Everything the stage draws of spread `index`: its pages' paper, its frames
+ * and its text boxes, in order. The cover (COVER_INDEX) has the back as its
+ * left page and the front as its right, and its spine text turned.
+ */
 export function drawSpread(book: Book, index: number, ctx: DrawContext): SpreadDrawing {
+  if (index === COVER_INDEX) {
+    const cover = book.cover;
+    const spine = bookSpine(book).pt;
+    const paper = (side: 'left' | 'right') => cssColor(cover.paper[side] ?? book.settings.paperColor);
+    return {
+      pages: [
+        { side: 'left', paper: paper('left') },
+        { side: 'right', paper: paper('right') },
+      ],
+      frames: cover.frames.map((f) => drawFrame(book, index, f, ctx)),
+      texts: cover.texts.map((t) => drawText(t, ctx, isSpineText(t, spine))),
+    };
+  }
   const spread = book.spreads[index];
   if (spread === undefined) return { pages: [], frames: [], texts: [] };
   const { left, right } = spreadPages(book, index);

@@ -1,3 +1,4 @@
+import { spreadAt } from "../book/cover";
 import { bringToFront, clearFrame, deleteItems, sendToBack, setFrameBorder, swapPhotos } from "../book/edit";
 import type { Book, Frame, TextBox } from "../book/model";
 import { hasBorder } from "../book/printList";
@@ -26,7 +27,7 @@ const holds = (book: Book, f: Frame) => f.photoId !== null && !book.removed.incl
 
 /** The frames before and after this one that hold a photo, in reading order on the spread (left page, then right). */
 function neighbours(book: Book, index: number, frame: Frame): { previous: Frame | undefined; next: Frame | undefined } {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   if (spread === undefined) return { previous: undefined, next: undefined };
   const order = [...readingOrder(spread, "left"), ...readingOrder(spread, "right")];
   const at = order.findIndex((f) => f.id === frame.id);
@@ -49,7 +50,7 @@ export function frameMenu(
   ids: readonly string[] = [frame.id],
 ): MenuEntry[] {
   const why = state === "empty" ? editorText.noPhoto : state === "missing" ? editorText.photoMissing : undefined;
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   const many = ids.includes(frame.id) ? [...ids] : [frame.id];
   const frames = spread?.frames.filter((f) => many.includes(f.id)) ?? [frame];
   const full = frames.filter((f) => holds(book, f));

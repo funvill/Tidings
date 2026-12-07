@@ -24,13 +24,16 @@ interface TextLinesProps {
   className?: string;
   /** Where the SVG goes, in points: the box's own corner unless given (a parent already at the box passes its corner). */
   at?: { x: number; y: number };
+  /** Spine text: the lines are drawn turned a quarter turn clockwise about the box's centre. */
+  turned?: boolean;
 }
 
 /**
  * Lines of text laid out by the print list, drawn in an SVG whose units are
  * points, so each line sits on the baseline print puts it on.
  */
-export function TextLines({ box, lines, zoom, className = "td-text-lines", at }: TextLinesProps) {
+export function TextLines({ box, lines, zoom, className = "td-text-lines", at, turned = false }: TextLinesProps) {
+  const transform = turned ? `rotate(90 ${box.x + box.w / 2} ${box.y + box.h / 2})` : undefined;
   return (
     <svg
       className={className}
@@ -39,6 +42,7 @@ export function TextLines({ box, lines, zoom, className = "td-text-lines", at }:
       aria-hidden="true"
       focusable="false"
     >
+      <g transform={transform}>
       {lines.map((line, i) => (
         <text
           key={i}
@@ -53,6 +57,7 @@ export function TextLines({ box, lines, zoom, className = "td-text-lines", at }:
           {line.text}
         </text>
       ))}
+      </g>
     </svg>
   );
 }
@@ -94,7 +99,9 @@ export function TextView({ drawing, text, zoom, hidden = false, selected = false
       aria-hidden={hidden || undefined}
       style={placeAt(drawing.rect, zoom)}
     >
-      {!editing && <TextLines box={drawing.rect} lines={drawing.lines} zoom={zoom} className="td-text__lines" at={drawing.rect} />}
+      {!editing && (
+        <TextLines box={drawing.rect} lines={drawing.lines} zoom={zoom} className="td-text__lines" at={drawing.rect} turned={drawing.turned} />
+      )}
       {!editing && unsupported.length > 0 && <CantPrint chars={unsupported} className="td-text__warning" inside={markInside(drawing.rect, zoom)} />}
     </div>
   );

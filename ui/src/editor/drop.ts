@@ -4,6 +4,7 @@
 // DOM here.
 
 import { addFrame, clearFrame, insertPhoto, placePhoto, setCaption, type PhotoInfo } from "../book/edit";
+import { spreadAt } from "../book/cover";
 import type { Book, Frame } from "../book/model";
 import { newFrameRect, readingOrder, type DropTarget, type Point } from "./geometry";
 
@@ -21,7 +22,7 @@ const isEmpty = (book: Book, f: Frame) => f.photoId === null || book.removed.inc
  * photos found a place (on a frame, those past the last empty frame do not).
  */
 export function dropPhotos(book: Book, index: number, target: DropTarget, photos: PhotoInfo[], pt: Point): { pushedOut: string[]; placed: number } {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   const pushedOut: string[] = [];
   if (spread === undefined || photos.length === 0) return { pushedOut, placed: 0 };
   if (target.kind === "frame") {
@@ -56,7 +57,7 @@ export function dropPhotos(book: Book, index: number, target: DropTarget, photos
 
 /** The first empty frame on the spread, from the page `from` (the left by default) then the other, in reading order; null when every frame holds a photo. */
 export function firstEmptyFrame(book: Book, index: number, from: "left" | "right" = "left"): string | null {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   if (spread === undefined) return null;
   const other = from === "left" ? "right" : "left";
   return [...readingOrder(spread, from), ...readingOrder(spread, other)].find((f) => isEmpty(book, f))?.id ?? null;
@@ -64,7 +65,7 @@ export function firstEmptyFrame(book: Book, index: number, from: "left" | "right
 
 /** A frame's photo dragged to empty paper: a new frame there takes the photo and its caption; the old frame stays, empty. */
 export function movePhotoToPaper(book: Book, index: number, frameId: string, photo: PhotoInfo, pt: Point): void {
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   const from = spread?.frames.find((f) => f.id === frameId);
   if (spread === undefined || from === undefined) return;
   const caption = from.caption;

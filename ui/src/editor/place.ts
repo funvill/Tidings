@@ -4,6 +4,7 @@
 // for what was placed; toasts say what found no place.
 
 import { produce } from "immer";
+import { bookSpine, coverGeometry, COVER_INDEX, spreadAt } from "../book/cover";
 import type { PhotoInfo } from "../book/edit";
 import { spreadPages, type Book } from "../book/model";
 import { useBook } from "../book/store";
@@ -28,8 +29,8 @@ function photoInfo(id: string): PhotoInfo | null {
 export function placeOn(spreadId: string, target: DropTarget, ids: readonly string[], pt: Point, back: readonly string[] = []): void {
   const st = useBook.getState();
   const book = st.book;
-  const index = book?.spreads.findIndex((s) => s.id === spreadId) ?? -1;
-  const spread = book?.spreads[index];
+  const index = book === null ? -2 : book.cover.id === spreadId ? COVER_INDEX : book.spreads.findIndex((s) => s.id === spreadId);
+  const spread = book === null ? undefined : spreadAt(book, index);
   const infos = ids.map(photoInfo).filter((p): p is PhotoInfo => p !== null);
   const gone = target.kind === "frame" && spread !== undefined && !spread.frames.some((f) => f.id === target.id);
   if (book === null || spread === undefined || gone || infos.length === 0) {
@@ -61,7 +62,7 @@ export function placeOnThisPage(ids: readonly string[], back: readonly string[] 
   const st = useBook.getState();
   const book = st.book;
   const index = st.view.spreadIndex;
-  const spread = book?.spreads[index];
+  const spread = book === null ? undefined : spreadAt(book, index);
   if (book === null || spread === undefined || ids.length === 0) return;
   // From the page picked in the side panel, when one is.
   const frameId = firstEmptyFrame(book, index, st.page ?? "left");
@@ -73,8 +74,8 @@ export function placeOnThisPage(ids: readonly string[], back: readonly string[] 
   placeOn(spread.id, { kind: "frame", id: frameId }, ids, centreOf(book, index), back);
 }
 
-/** The middle of the spread's right page, or its left when it has no right. */
+/** The middle of the spread's right page, or its left when it has no right; on the cover, the front panel's. */
 export function centreOf(book: Book, index: number): Point {
-  const page = trimBox(spreadPages(book, index).right !== null ? "right" : "left");
+  const page = index === COVER_INDEX ? coverGeometry(bookSpine(book).pt).front : trimBox(spreadPages(book, index).right !== null ? "right" : "left");
   return { x: page.x + page.w / 2, y: page.y + page.h / 2 };
 }

@@ -2,7 +2,9 @@
 // page's trim, the fold at x = 846, bleed 9 pt beyond the top, bottom and
 // outside edges. The stage draws a point as `zoom` CSS pixels.
 
-import { BLURB_12, type Rect } from '../book/blurb';
+import { BLURB_12, coverSize, type Rect } from '../book/blurb';
+import { bookSpine, COVER_INDEX } from '../book/cover';
+import type { Book } from '../book/model';
 
 export const TRIM = BLURB_12.trim;
 export const BLEED = BLURB_12.bleed;
@@ -31,4 +33,26 @@ export function bleedBox(side: 'left' | 'right'): Rect {
   return side === 'left'
     ? { x: -BLEED, y: -BLEED, w: TRIM + BLEED, h: TRIM + 2 * BLEED }
     : { x: FOLD, y: -BLEED, w: TRIM + BLEED, h: TRIM + 2 * BLEED };
+}
+
+/** What the stage draws for a view index: its size in points and how far the trim corner sits in from the element's corner. */
+export interface StageShape {
+  width: number;
+  height: number;
+  /** The margin before the trim corner: the bleed for a spread, the wrap for the cover. */
+  margin: number;
+}
+
+/** A spread's shape on the stage. */
+export const SPREAD_SHAPE: StageShape = { width: SPREAD_W, height: SPREAD_H, margin: BLEED };
+
+/** The cover's shape on the stage: the whole cover PDF, wrap included. */
+export function coverShape(spine: number): StageShape {
+  const { w, h } = coverSize(spine);
+  return { width: w, height: h, margin: BLURB_12.coverWrap };
+}
+
+/** The shape of what is on screen at view index `index`. */
+export function stageShape(book: Book, index: number): StageShape {
+  return index === COVER_INDEX ? coverShape(bookSpine(book).pt) : SPREAD_SHAPE;
 }

@@ -1,13 +1,16 @@
 import { useEffect, useId, type ReactNode } from "react";
 import { editsText, overlayOpen } from "../app/overlay";
+import { COVER_INDEX, spreadAt } from "../book/cover";
 import { spreadPages } from "../book/model";
 import { useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
 import { checksText } from "../text/checks";
+import { coverText } from "../text/cover";
 import { editorText } from "../text/editor";
 import { useBookFonts } from "./bookFonts";
 import { BookPanel } from "./BookPanel";
 import { ChecksPanel } from "./ChecksPanel";
+import { CoverPanel } from "./CoverPanel";
 import { useChecks } from "./checksState";
 import { DraftPanel } from "./DraftPanel";
 import { useDraftPanel } from "./draftState";
@@ -69,7 +72,7 @@ export function SidePanel({ measure: given }: SidePanelProps) {
   }, []);
 
   if (book === null) return null;
-  const spread = book.spreads[index];
+  const spread = spreadAt(book, index);
   const one = items.length === 1 ? items[0] : undefined;
   const frame = one === undefined ? undefined : spread?.frames.find((f) => f.id === one);
   const text = one === undefined ? undefined : spread?.texts.find((t) => t.id === one);
@@ -95,6 +98,9 @@ export function SidePanel({ measure: given }: SidePanelProps) {
   } else if (items.length > 1) {
     heading = editorText.panelSeveral(items.length);
     body = <p className="td-panel__hint">{editorText.severalHint}</p>;
+  } else if (index === COVER_INDEX) {
+    heading = coverText.cover;
+    body = <CoverPanel book={book} />;
   } else if (page !== null && spread !== undefined && pageNumber !== null) {
     heading = editorText.panelPage(pageNumber);
     body = <PagePanel key={`${spread.id}-${page}`} book={book} index={index} side={page} />;

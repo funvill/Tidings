@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { overlayOpen, typing } from "../app/overlay";
+import { COVER_INDEX, spreadAt } from "../book/cover";
 import { pageCount, spreadPages } from "../book/model";
 import { useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
 import { Banner, Button, IconButton } from "../controls";
+import { coverText } from "../text/cover";
 import { editorText, pagesName } from "../text/editor";
 import { useBookFonts } from "./bookFonts";
 import { clientToSpread, spreadToClient, type Point } from "./geometry";
-import { SPREAD_H, SPREAD_W } from "./space";
+import { SPREAD_SHAPE, stageShape } from "./space";
 import { draftOptionsOf } from "../book/draftUpdate";
 import { visibleLibrary } from "../book/library";
 import { hasPlacedPhotos, runDraft } from "./draftState";
@@ -25,10 +27,10 @@ const ZOOM_STEP = 1.25;
 /** How fast the wheel zooms: the zoom is multiplied by exp(-deltaY x this), at most one step a turn. */
 const WHEEL_RATE = 0.0025;
 
-/** The zoom that fits the whole spread, bleed included, in a view of this size. */
-export function fitZoom(size: { width: number; height: number }): number {
-  const w = Math.max(1, size.width - 2 * FIT_PAD) / SPREAD_W;
-  const h = Math.max(1, size.height - 2 * FIT_PAD) / SPREAD_H;
+/** The zoom that fits the whole spread (or the cover, `shape`), bleed included, in a view of this size. */
+export function fitZoom(size: { width: number; height: number }, shape: { width: number; height: number } = SPREAD_SHAPE): number {
+  const w = Math.max(1, size.width - 2 * FIT_PAD) / shape.width;
+  const h = Math.max(1, size.height - 2 * FIT_PAD) / shape.height;
   return Math.max(ZOOM_MIN / 4, Math.min(w, h));
 }
 
@@ -85,7 +87,7 @@ export function Stage({ measure: given }: StageProps) {
   const measure = fonts.measure;
   // Only what the spread on screen is drawn from: an edit elsewhere in the
   // book draws nothing again.
-  const spread = useBook((s) => s.book?.spreads[s.view.spreadIndex]);
+  const spread = useBook((s) => (s.book === null ? undefined : spreadAt(s.book, s.view.spreadIndex)));
   const settings = useBook((s) => s.book?.settings);
   const removed = useBook((s) => s.book?.removed);
   const spreads = useBook((s) => s.book?.spreads.length ?? 0);
@@ -113,7 +115,11 @@ export function Stage({ measure: given }: StageProps) {
     return () => observer.disconnect();
   }, []);
 
-  const fit = fitZoom(size.width > 0 && size.height > 0 ? size : FALLBACK);
+  const shapeW = useBook((s) => (s.book === null ? SPREAD_SHAPE : stageShape(s.book, s.view.spreadIndex)).width);
+  const shapeH = useBook((s) => (s.book === null ? SPREAD_SHAPE : stageShape(s.book, s.view.spreadIndex)).height);
+  const shape = { width: shapeW, height: shapeH };
+  // The cover's own width: a page count or spine change refits it.
+  const fit = fitZoom(size.width > 0 && size.height > 0 ? size : FALLBACK, shape);
   const zoom = view.zoom === "fit" ? fit : view.zoom;
   // The zoom and fit the keys and the wheel step from, kept for their listeners.
   const zoomNow = useRef({ zoom, fit });
@@ -189,7 +195,8 @@ export function Stage({ measure: given }: StageProps) {
   if (book === null) return null;
   const index = view.spreadIndex;
   const last = book.spreads.length - 1;
-  const { left, right } = spreadPages(book, index);
+  const onCover = index === COVER_INDEX;
+  const { left, right } = onCover ? { left: null, right: null } : spreadPages(book, index);
   const go = (to: number) => useBook.getState().goToSpread(to);
   const percent = Math.round(zoom * 100);
 
@@ -243,11 +250,11 @@ export function Stage({ measure: given }: StageProps) {
             icon="chevron-left"
             label={editorText.previous}
             shortcut="PageUp"
-            disabledReason={index <= 0 ? editorText.atFirst : undefined}
+            disabledReason={index <= COVER_INDEX ? editorText.atFirst : undefined}
             onClick={() => go(index - 1)}
           />
           <span className="td-stage__caption td-num" data-testid="spread-caption" aria-live="polite">
-            {editorText.spreadCaption(pagesName(left, right), pageCount(book))}
+            {onCover ? coverText.stageCaption : editorText.spreadCaption(pagesName(left, right), pageCount(book))}
           </span>
           <IconButton
             icon="chevron-right"
