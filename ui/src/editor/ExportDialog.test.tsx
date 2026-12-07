@@ -72,7 +72,7 @@ async function remember(profile = PROFILE) {
   vi.mocked(fake.settings.setBlurbProfile).mockClear();
 }
 
-/** The job and paths of the first export_pdf call, of `calls` (Blurb's pages then its cover: 2). */
+/** The job and paths of export_pdf call `at`, of `calls` (Blurb's cover then its pages: 2). */
 function exported(calls = 1, at = 0): { job: PrintJob; out: string; icc: string | null } {
   expect(fake.exportPdf).toHaveBeenCalledTimes(calls);
   const [job, out, icc] = vi.mocked(fake.exportPdf).mock.calls[at]!;
@@ -141,15 +141,15 @@ describe("ExportDialog, Blurb", () => {
     await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
     await userEvent.click(exportButton());
     await waitFor(() => expect(onClose).toHaveBeenCalled());
-    const { job, out, icc } = exported(2);
+    const { job, out, icc } = exported(2, 1);
     expect(job.pages).toHaveLength(pageCount(book));
     expect(job.pages.every((p) => p.width === 855 && p.height === 864)).toBe(true);
     expect(job.title).toBe("Japan 2026");
     expect(out).toBe("C:\\Books\\Japan 2026 pages.pdf");
     expect(icc).toBe(PROFILE);
     expect(fake.exportBegin).toHaveBeenCalled();
-    // Then the cover: one page of 1760 + 33 by 918 pt beside it, with the same profile.
-    const cover = exported(2, 1);
+    // The cover, written first: one page of 1760 + 33 by 918 pt beside it, with the same profile.
+    const cover = exported(2, 0);
     expect(cover.job.pages).toHaveLength(1);
     expect(cover.job.pages[0]).toMatchObject({ width: 1793, height: 918 });
     expect(cover.out).toBe("C:\\Books\\Japan 2026 cover.pdf");
@@ -186,10 +186,10 @@ describe("ExportDialog, Blurb", () => {
     act(() => useBook.getState().change("Rename", (d) => void (d.title = "Kyoto")));
     await userEvent.click(exportButton());
     await waitFor(() => expect(fake.exportPdf).toHaveBeenCalled());
-    const { job, out } = exported(2);
+    const { job, out } = exported(2, 1);
     expect(job.title).toBe("Kyoto");
     expect(out).toBe("C:\\Books\\Kyoto pages.pdf");
-    expect(exported(2, 1).out).toBe("C:\\Books\\Kyoto cover.pdf");
+    expect(exported(2, 0).out).toBe("C:\\Books\\Kyoto cover.pdf");
   });
 
   it("asks before replacing a file of the same name", async () => {
@@ -222,7 +222,7 @@ describe("ExportDialog, Blurb", () => {
     expect(fake.exportPdf).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Replace it" }));
     await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledTimes(2));
-    expect(exported(2, 1).out).toBe("C:\\Books\\Japan 2026 cover.pdf");
+    expect(exported(2, 0).out).toBe("C:\\Books\\Japan 2026 cover.pdf");
   });
 
   it("drops the replace question when the folder changes, so another folder's file is never replaced unasked", async () => {
@@ -243,7 +243,7 @@ describe("ExportDialog, Blurb", () => {
     ).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Replace it" }));
     await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledTimes(2));
-    expect(exported(2).out).toBe("C:\\out\\Japan 2026 pages.pdf");
+    expect(exported(2, 1).out).toBe("C:\\out\\Japan 2026 pages.pdf");
   });
 
   it("starts one export for a double click", async () => {
@@ -365,6 +365,53 @@ describe("ExportDialog, Blurb", () => {
     await act(async () => finish({ kind: "Cancelled", detail: "{}" }));
     await waitFor(() => expect(onClose).toHaveBeenCalled());
     expect(screen.getByText("Export cancelled")).toBeInTheDocument();
+  });
+});
+
+describe("ExportDialog, Blurb's two files", () => {
+  const problem = { kind: "MissingGlyph", detail: JSON.stringify({ ch: "😀", family: "Inter", page: 3 }) };
+
+  it("writes the cover first, and says the cover was written when the pages then fail", async () => {
+    openBook();
+    await remember();
+    vi.mocked(fake.exportPdf).mockResolvedValueOnce(undefined).mockRejectedValueOnce(problem);
+    const { onClose } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    expect(
+      await screen.findByText(
+        "Wrote Japan 2026 cover.pdf, but not Japan 2026 pages.pdf. Couldn't write the PDF: the font Inter has no character “😀”, used on page 3.",
+      ),
+    ).toBeInTheDocument();
+    expect(exported(2, 0).out).toBe("C:\\Books\\Japan 2026 cover.pdf");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("says the cover was written when cancelled between the two files", async () => {
+    openBook();
+    await remember();
+    let done: () => void = () => {};
+    vi.mocked(fake.exportPdf).mockImplementationOnce(() => new Promise<void>((resolve) => (done = resolve)));
+    const { onClose } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    await waitFor(() => expect(fake.exportPdf).toHaveBeenCalledOnce());
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await act(async () => done());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(fake.exportPdf).toHaveBeenCalledOnce();
+    expect(screen.getByText("Export cancelled. Japan 2026 cover.pdf was written; Japan 2026 pages.pdf was not.")).toBeInTheDocument();
+  });
+
+  it("says the cover was written when the pages are cancelled", async () => {
+    openBook();
+    await remember();
+    vi.mocked(fake.exportPdf).mockResolvedValueOnce(undefined).mockRejectedValueOnce({ kind: "Cancelled", detail: "{}" });
+    const { onClose } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(screen.getByText("Export cancelled. Japan 2026 cover.pdf was written; Japan 2026 pages.pdf was not.")).toBeInTheDocument();
   });
 });
 

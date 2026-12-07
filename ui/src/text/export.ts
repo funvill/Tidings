@@ -87,6 +87,9 @@ export const exportDialogText = {
   showInFolder: "Show in folder",
   openUploader: "Open Blurb's uploader",
   cancelled: "Export cancelled",
+  /** Blurb's second file stopped after the first was written. */
+  cancelledAfter: (written: string, notWritten: string) => `Export cancelled. ${written} was written; ${notWritten} was not.`,
+  failedAfter: (written: string, notWritten: string, sentence: string) => `Wrote ${written}, but not ${notWritten}. ${sentence}`,
   couldNotOpen: (reason: string) => `Couldn't open Blurb's page: ${reason}`,
   couldNotShow: (reason: string) => `Couldn't show the folder: ${reason}`,
 };

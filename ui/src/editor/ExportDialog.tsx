@@ -207,7 +207,11 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
   };
   const blocked = why();
 
-  /** The jobs from the book as it is now (Blurb's pages, then its cover), saved first so the PDFs match the file. */
+  /**
+   * The jobs from the book as it is now, saved first so the PDFs match the
+   * file. Blurb's cover comes first: it is one quick page, so a failure or a
+   * Cancel is most likely before any file of the pair is written.
+   */
   const buildJobs = async (measure: Measure): Promise<PrintJob[] | null> => {
     await flushAutosave();
     const state = useBook.getState();
@@ -217,14 +221,14 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
     );
     const ctx: PrintContext = { photos, measure };
     return kind === "blurb"
-      ? [blurbPagesJob(state.book, ctx), blurbCoverJob(state.book, ctx)]
+      ? [blurbCoverJob(state.book, ctx), blurbPagesJob(state.book, ctx)]
       : [plainJob(state.book, ctx, { bleed, marks: bleed && marks, covers })];
   };
 
   /** The files it writes, in the order of the jobs. */
   const targets = (): string[] => {
     const title = useBook.getState().book?.title ?? book.title;
-    const kinds = kind === "blurb" ? (["pages", "cover"] as const) : (["plain"] as const);
+    const kinds = kind === "blurb" ? (["cover", "pages"] as const) : (["plain"] as const);
     return kinds.map((k) => inFolder(folder ?? "", exportFileName(title, k)));
   };
 
@@ -293,6 +297,8 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
     // Closing the window cancels this export and waits for it to finish.
     const finished = exportStarted(cancel);
     const blurb = kind === "blurb";
+    /** The files written so far, for saying so when the next one stops. */
+    const written: string[] = [];
     try {
       await api.exportBegin();
       stopListening = await api.onExportProgress(setProgress);
@@ -301,8 +307,10 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
       for (const [i, job] of jobs.entries()) {
         if (cancelled.current) throw { kind: "Cancelled", detail: "{}" } satisfies ExportProblem;
         await api.exportPdf(job, outs[i]!, blurb ? profile : null);
+        written.push(outs[i]!);
       }
-      const out = outs[0]!;
+      // The pages, for Show in folder.
+      const out = outs[outs.length - 1]!;
       const show = {
         label: text.showInFolder,
         onAction: () =>
@@ -319,11 +327,15 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
       });
       onClose();
     } catch (error) {
+      // Never one file of the pair written without saying so.
+      const done = written.map(fileName).join(", ");
+      const notDone = outs.slice(written.length).map(fileName).join(", ");
       if (isProblem(error) && error.kind === "Cancelled") {
-        showToast({ kind: "info", message: text.cancelled });
+        showToast({ kind: "info", message: written.length > 0 ? text.cancelledAfter(done, notDone) : text.cancelled, stays: written.length > 0 });
         onClose();
       } else {
-        setProblem(isProblem(error) ? exportProblemSentence(error) : String(error));
+        const sentence = isProblem(error) ? exportProblemSentence(error) : String(error);
+        setProblem(written.length > 0 ? text.failedAfter(done, notDone, sentence) : sentence);
         setStage("idle");
       }
     } finally {
