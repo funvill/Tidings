@@ -146,7 +146,7 @@ Done once, by the owner, before the first release.
    bash scripts/release.sh 0.2.0
    ```
 
-   It refuses a version that is not `MAJOR.MINOR.PATCH` (so no pre-releases such as `0.2.0-beta.1`) or not greater than the current one, a branch other than `main`, uncommitted changes, an existing tag `v0.2.0` and an empty `## Unreleased`. Otherwise it sets `[workspace.package] version` in `Cargo.toml`, runs `cargo update --workspace` so `Cargo.lock` follows, turns `## Unreleased` into `## 0.2.0 (<today>)` under a fresh empty `## Unreleased`, commits "Release 0.2.0" and makes the annotated tag `v0.2.0`. It pushes nothing; it prints the commands.
+   It refuses a version that is not `MAJOR.MINOR.PATCH` (so no pre-releases such as `0.2.0-beta.1`) or lower than the current one (the current one itself only while it has no tag; see [The first release](#the-first-release)), a branch other than `main`, uncommitted changes, an existing tag `v0.2.0` and an empty `## Unreleased`. Otherwise it sets `[workspace.package] version` in `Cargo.toml`, runs `cargo update --workspace` so `Cargo.lock` follows, turns `## Unreleased` into `## 0.2.0 (<today>)` under a fresh empty `## Unreleased`, commits "Release 0.2.0" and makes the annotated tag `v0.2.0`. It pushes nothing; it prints the commands.
 3. **Run the gate** (`bash scripts/check.sh`), then **push the commit and the tag:**
 
    ```
@@ -162,7 +162,7 @@ Done once, by the owner, before the first release.
 
 ### The first release
 
-`Cargo.toml` already says `0.1.0` and `CHANGELOG.md` calls its `Unreleased` section the first version, 0.1.0, but `release.sh` only moves the version forward. To publish 0.1.0 itself, do by hand what the script does, on a clean `main`: change `## Unreleased` to `## 0.1.0 (<today>)` with an empty `## Unreleased` above it, commit it as "Release 0.1.0", run `git tag -a v0.1.0 -m "Tidings 0.1.0"`, then push `main` and the tag. Every later version goes through `release.sh`. (Or make the first published version 0.1.1 with `release.sh`; the changelog's wording then needs a touch.)
+`Cargo.toml` already says `0.1.0` and `CHANGELOG.md` calls its `Unreleased` section the first version, 0.1.0. `bash scripts/release.sh 0.1.0` releases it as it is: while the current version has no tag, the script accepts it, leaves `Cargo.toml` and `Cargo.lock` alone, dates the changelog, commits "Release 0.1.0" and tags `v0.1.0`. Once that tag exists, 0.1.0 is refused like any other existing tag, and every later version must be greater.
 
 ### Building a version again
 

@@ -8,8 +8,10 @@
 #   bash scripts/release.sh 0.2.0 --dry-run  # show what would change, write nothing
 #
 # It refuses, before writing anything: a version that is not MAJOR.MINOR.PATCH
-# or not greater than the current one, a branch other than main, uncommitted
+# or lower than the current one, a branch other than main, uncommitted
 # changes, an existing tag, and an empty "## Unreleased" in CHANGELOG.md.
+# The current version itself is accepted while it has no tag (the first
+# release, 0.1.0): then only the changelog changes.
 #
 # For scripts/release.test.mjs: RELEASE_SKIP_CARGO=1 skips the Cargo.lock
 # update and RELEASE_DATE sets the changelog's date.
@@ -67,14 +69,21 @@ greater() {
   done
   return 1
 }
-greater "$version" "$current" || fail "$version is not greater than the current version $current."
+tag="v$version"
+# The current version may be released as it is while it has no tag: that
+# is how the first release (0.1.0) is made. An existing tag is refused below.
+bump=1
+if [ "$version" = "$current" ]; then
+  bump=0
+else
+  greater "$version" "$current" || fail "$version is not greater than the current version $current."
+fi
 
 branch=$(git symbolic-ref -q --short HEAD || echo "(no branch)")
 [ "$branch" = main ] || fail "on the branch $branch, not main. A release is made from main."
 
 [ -z "$(git status --porcelain)" ] || fail "there are uncommitted changes. Commit or put them aside first."
 
-tag="v$version"
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   fail "the tag $tag already exists."
 fi
@@ -115,17 +124,30 @@ awk -v heading="## $version ($date)" '
   !done && line == "## Unreleased" { print "## Unreleased"; print ""; print heading; done = 1; next }
   { print }' CHANGELOG.md >"$work/CHANGELOG.md"
 
-echo "Tidings $current -> $version ($date)"
+if [ "$bump" = 1 ]; then
+  echo "Tidings $current -> $version ($date)"
+else
+  echo "Tidings $version ($date), the version Cargo.toml already has; it has no tag yet."
+fi
 if [ "$dry_run" = 1 ]; then
-  diff -u --label a/Cargo.toml --label b/Cargo.toml Cargo.toml "$work/Cargo.toml" || true
+  if [ "$bump" = 1 ]; then
+    diff -u --label a/Cargo.toml --label b/Cargo.toml Cargo.toml "$work/Cargo.toml" || true
+  fi
   diff -u --label a/CHANGELOG.md --label b/CHANGELOG.md CHANGELOG.md "$work/CHANGELOG.md" || true
   echo
-  echo "Dry run: Cargo.lock would follow (cargo update --workspace), then a commit \"Release $version\" and the tag $tag. Nothing was written."
+  if [ "$bump" = 1 ]; then
+    echo "Dry run: Cargo.lock would follow (cargo update --workspace), then a commit \"Release $version\" and the tag $tag. Nothing was written."
+  else
+    echo "Dry run: a commit \"Release $version\" and the tag $tag would follow. Nothing was written."
+  fi
   exit 0
 fi
 
-files=(Cargo.toml CHANGELOG.md)
-[ -f Cargo.lock ] && files+=(Cargo.lock)
+files=(CHANGELOG.md)
+if [ "$bump" = 1 ]; then
+  files+=(Cargo.toml)
+  [ -f Cargo.lock ] && files+=(Cargo.lock)
+fi
 
 # Put the files back if a later step fails, so a failed run leaves nothing:
 # from HEAD, as the index may already hold the new content.
@@ -134,10 +156,12 @@ rollback() {
   fail "$1 Nothing was committed."
 }
 
-cp "$work/Cargo.toml" Cargo.toml
 cp "$work/CHANGELOG.md" CHANGELOG.md
+if [ "$bump" = 1 ]; then
+  cp "$work/Cargo.toml" Cargo.toml
+fi
 
-if [ "${RELEASE_SKIP_CARGO:-}" != 1 ]; then
+if [ "$bump" = 1 ] && [ "${RELEASE_SKIP_CARGO:-}" != 1 ]; then
   # Only the workspace's own packages change; offline first, as nothing
   # needs fetching for that.
   cargo update --workspace --offline || cargo update --workspace || rollback "cargo update --workspace failed."

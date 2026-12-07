@@ -188,9 +188,41 @@ test("a version that is not MAJOR.MINOR.PATCH is refused", () => {
 test("a version that is not greater than the current one is refused", () => {
   const fx = fixture();
   try {
-    for (const v of ["0.1.0", "0.0.9", "0.0.10"]) {
+    for (const v of ["0.0.9", "0.0.10"]) {
       refused(fx, release(fx, v), /not greater than the current version 0\.1\.0/);
     }
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("the current version is released as it is while it has no tag", () => {
+  const fx = fixture();
+  try {
+    const r = release(fx, "0.1.0");
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(read(fx, "Cargo.toml"), CARGO);
+    assert.match(read(fx, "CHANGELOG.md"), new RegExp(`## Unreleased\\n\\n## 0\\.1\\.0 \\(${DATE}\\)\\n\\n- A new thing\\.\\n`));
+    assert.equal(git(fx.repo, fx.env, "status", "--porcelain"), "");
+    assert.equal(git(fx.repo, fx.env, "log", "-1", "--format=%s"), "Release 0.1.0");
+    assert.equal(git(fx.repo, fx.env, "show", "--name-only", "--format=", "HEAD"), "CHANGELOG.md");
+    assert.equal(git(fx.repo, fx.env, "cat-file", "-t", "v0.1.0"), "tag");
+    assert.match(r.stdout, /git push origin v0\.1\.0/);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("the current version is refused once it has a tag", () => {
+  const fx = fixture();
+  try {
+    git(fx.repo, fx.env, "tag", "-a", "v0.1.0", "-m", "Tidings 0.1.0");
+    const r = release(fx, "0.1.0");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /tag v0\.1\.0 already exists/);
+    assert.equal(read(fx, "Cargo.toml"), CARGO);
+    assert.equal(read(fx, "CHANGELOG.md"), CHANGELOG);
+    assert.equal(git(fx.repo, fx.env, "rev-list", "--count", "HEAD"), "1");
   } finally {
     cleanup(fx);
   }
