@@ -9,7 +9,7 @@
 // and photos always give the same result and no id is used twice.
 
 import { BLURB_12, maxPages } from './blurb';
-import { DEFAULT_DRAFT, footerFor, groupPhotos, makeDraft, orderPhotos, resolveGroupBy, type DraftOptions, type DraftPhoto } from './draft';
+import { BLANK_LAYOUT, DEFAULT_DRAFT, footerFor, groupPhotos, makeDraft, orderPhotos, resolveGroupBy, type DraftOptions, type DraftPhoto } from './draft';
 import { coverCrop } from './edit';
 import { applyLayout, inReadingOrder, onSide, textOnSide, type LayoutDef } from './layouts';
 import { pageCount, usedPhotoIds, type Book, type BookSettings, type Frame, type Rect, type Spread } from './model';
@@ -18,7 +18,7 @@ import { pageCount, usedPhotoIds, type Book, type BookSettings, type Frame, type
 export interface UpdateSummary {
   /** Photos put on pages. */
   added: number;
-  /** New pages made for the photos: the book may not have grown by them, when padding they replace was taken out. */
+  /** New pages that hold a photo just added (the book may not have grown by them, when padding they replace was taken out). */
   pagesAdded: number;
   /** Pages that were in the book before and now hold a photo just added, by their number in the new book. */
   pagesChanged: number[];
@@ -139,18 +139,20 @@ function regularOf(layouts: readonly LayoutDef[]): LayoutDef[] {
   return layouts.filter((d) => d.scope === 'page' && !d.bleed && d.frames.length > 0);
 }
 
-/** The layout an empty page gets, as the draft gives it: one large photo, else the fewest frames. */
-function padOf(layouts: readonly LayoutDef[]): LayoutDef | null {
-  const regular = regularOf(layouts);
-  return layouts.find((d) => d.id === 'large') ?? [...regular].sort((a, b) => a.frames.length - b.frames.length)[0] ?? null;
+/** An empty spread as the draft leaves padding: no frames, the blank-page layout. */
+function padSpread(): Spread {
+  return { ...blankSpread(), layoutId: BLANK_LAYOUT };
 }
 
-/** An empty spread laid out as the draft leaves empty pages. */
-function padSpread(layouts: readonly LayoutDef[], settings: BookSettings, only: Page | null): Spread {
-  const spread = blankSpread();
-  const pad = padOf(layouts);
-  if (pad !== null) for (const side of sidesOf(only)) applyLayout(spread, side, pad, settings, only);
-  return spread;
+/**
+ * Makes a side of a spread blank, as the draft leaves padding: no frames and
+ * none of a layout's text boxes (text the person added stays). A spread left
+ * with nothing on it takes the blank-page layout.
+ */
+function clearSide(spread: Spread, side: Page): void {
+  spread.frames = spread.frames.filter((f) => !onSide(f.rect, side));
+  spread.texts = spread.texts.filter((t) => t.role === 'free' || !textOnSide(t.rect, side));
+  if (spread.frames.length === 0 && spread.texts.length === 0) spread.layoutId = BLANK_LAYOUT;
 }
 
 function sidesOf(only: Page | null): Page[] {
@@ -241,11 +243,9 @@ function redraft(book: Book, photos: readonly DraftPhoto[], layouts: LayoutDef[]
     const pads: Spread[] = [];
     while (middle.length > 0 && isEmpty(middle[middle.length - 1] as Spread)) pads.unshift(middle.pop() as Spread);
     const like = pads[0];
-    const pad = () => pads.shift() ?? (like !== undefined ? copyOf(like) : padSpread(layouts, settings, null));
+    const pad = () => pads.shift() ?? (like !== undefined ? copyOf(like) : padSpread());
     if (keptLast && !isEmpty(end)) {
-      // The draft's last page goes on a spread of two, beside an empty page.
-      const def = padOf(layouts);
-      if (def !== null) applyLayout(end, 'right', def, settings, null);
+      // The draft's last page goes on a spread of two, beside a blank page.
       middle.push(end);
     }
     const out: Spread[] = [keptFirst ? (spreads[0] as Spread) : first, ...amongByDate(middle, keptMiddle, taken)];
@@ -355,8 +355,6 @@ class Updater {
   private readonly own = new Set<Spread>();
   /** Spreads this update added. */
   readonly fresh = new Set<Spread>();
-  /** Pages this update added, still in the book. */
-  pagesAdded = 0;
   private readonly regular: LayoutDef[];
   private readonly counts: number[];
   private readonly rects = new Map<string, Rect[]>();
@@ -367,7 +365,7 @@ class Updater {
 
   constructor(
     private readonly book: Book,
-    private readonly layouts: LayoutDef[],
+    layouts: LayoutDef[],
     private readonly options: DraftOptions,
     private readonly photos: Map<string, DraftPhoto>,
     private readonly rank: Map<string, number>,
@@ -455,22 +453,13 @@ class Updater {
     return copy;
   }
 
-  private add(at: number, only: Page | null): Spread {
-    const spread = padSpread(this.layouts, this.book.settings, only);
+  private add(at: number): Spread {
+    const spread = padSpread();
     this.ids.spread(spread);
     this.list.splice(at, 0, spread);
     this.own.add(spread);
     this.fresh.add(spread);
     return spread;
-  }
-
-  /** Lays an empty page on a side of a spread this update owns, as the draft leaves empty pages. */
-  private padSide(spread: Spread, side: Page): void {
-    const pad = padOf(this.layouts);
-    if (pad === null) return;
-    applyLayout(spread, side, pad, this.book.settings, null);
-    for (const f of spread.frames.slice(spread.frames.length - pad.frames.length)) f.id = this.ids.next('f');
-    for (const t of spread.texts.slice(spread.texts.length - pad.texts.length)) t.id = this.ids.next('t');
   }
 
   /**
@@ -488,13 +477,12 @@ class Updater {
     const last = this.list.length - 1;
     const out: Array<{ index: number; side: Page }> = [];
     const page = (index: number, side: Page): PageRef => ({ index, side, spread: this.list[index] as Spread });
-    this.pagesAdded += 2 * count;
     if (after.index >= last && this.isFree(page(last, 'left'))) {
-      this.padSide(this.mutable(last), 'right');
+      // Its new right-hand page is blank until the photos are laid on it.
       out.push({ index: last, side: 'right' });
       for (let k = 1; k <= count; k++) {
         const final = k === count;
-        this.add(last + k, final ? 'left' : null);
+        this.add(last + k);
         out.push({ index: last + k, side: 'left' });
         if (!final) out.push({ index: last + k, side: 'right' });
       }
@@ -502,7 +490,7 @@ class Updater {
     }
     const at = Math.max(1, Math.min(after.index + 1, last));
     const split = after.side === 'left' && at === after.index + 1 && this.isFree(page(after.index, 'left')) && !this.crossesFold(page(after.index, 'left'));
-    for (let k = 0; k < count; k++) this.add(at + k, null);
+    for (let k = 0; k < count; k++) this.add(at + k);
     if (!split) {
       for (let k = 0; k < count; k++) out.push({ index: at + k, side: 'left' }, { index: at + k, side: 'right' });
       return out;
@@ -515,7 +503,6 @@ class Updater {
     from.frames = from.frames.filter((f) => !onSide(f.rect, 'right'));
     from.texts = from.texts.filter((t) => !textOnSide(t.rect, 'right'));
     from.paper = { ...from.paper, right: null };
-    this.padSide(from, 'right');
     out.push({ index: after.index, side: 'right' });
     for (let k = 0; k < count; k++) {
       out.push({ index: at + k, side: 'left' });
@@ -533,7 +520,6 @@ class Updater {
     for (let i = this.list.length - 2; count > 0 && i >= 1 && 2 * this.list.length - 2 > fewest; i--) {
       const left = { index: i, side: 'left' as const, spread: this.list[i] as Spread };
       if (!this.isFree(left) || !this.isBlank(left) || !this.isBlank({ ...left, side: 'right' })) break;
-      if (this.fresh.has(this.list[i] as Spread)) this.pagesAdded -= 2;
       this.list.splice(i, 1);
       count--;
     }
@@ -613,10 +599,14 @@ class Updater {
     const spread = this.mutable(index);
     const only = this.only(index);
     const was = this.before;
-    spread.frames = spread.frames.filter((f) => !onSide(f.rect, side));
     const fit = photos.length === 0 ? null : this.choose(photos, side, only);
-    const def = fit?.def ?? padOf(this.layouts);
-    if (def === null) return;
+    // A page with no photos is blank, as the draft leaves padding.
+    if (fit === null) {
+      clearSide(spread, side);
+      return;
+    }
+    spread.frames = spread.frames.filter((f) => !onSide(f.rect, side));
+    const def = fit.def;
     applyLayout(spread, side, def, this.book.settings, only);
     const frames = spread.frames.slice(spread.frames.length - def.frames.length);
     const texts = spread.texts.slice(spread.texts.length - def.texts.length);
@@ -784,26 +774,30 @@ export function updateDraft(book: Book, photos: DraftPhoto[], layouts: LayoutDef
     book: next,
     summary: {
       added: waiting.filter((p) => nowOn.has(p.id)).length,
-      pagesAdded: u.pagesAdded,
-      pagesChanged: changedPages(book, next.spreads, waitingIds),
+      ...pagesHolding(book, next.spreads, waitingIds),
       notPlaced: notPlacedIn(next, visible),
     },
   };
 }
 
-/** The pages the book had, on spreads it had, that now hold one of `fresh`, by their number in the new book. */
-function changedPages(book: Book, spreads: readonly Spread[], fresh: ReadonlySet<string>): number[] {
+/**
+ * Where the new photos went: the pages the book had, on spreads it had,
+ * that now hold one of `fresh`, by their number in the new book; and how
+ * many new pages hold one. New pages left blank are not counted.
+ */
+function pagesHolding(book: Book, spreads: readonly Spread[], fresh: ReadonlySet<string>): { pagesChanged: number[]; pagesAdded: number } {
   const old = new Set(book.spreads.map((s) => s.id));
   const lastOld = book.spreads[book.spreads.length - 1]?.id;
-  const out: number[] = [];
+  const pagesChanged: number[] = [];
+  let pagesAdded = 0;
   spreads.forEach((s, i) => {
-    if (!old.has(s.id)) return;
     const only = i === 0 ? 'right' : i === spreads.length - 1 ? 'left' : null;
     for (const side of sidesOf(only)) {
+      if (!s.frames.some((f) => f.photoId !== null && fresh.has(f.photoId) && onSide(f.rect, side))) continue;
       // The old last spread's right-hand page is a page added.
-      if (side === 'right' && s.id === lastOld) continue;
-      if (s.frames.some((f) => f.photoId !== null && fresh.has(f.photoId) && onSide(f.rect, side))) out.push(side === 'left' ? 2 * i : 2 * i + 1);
+      if (old.has(s.id) && !(side === 'right' && s.id === lastOld)) pagesChanged.push(side === 'left' ? 2 * i : 2 * i + 1);
+      else pagesAdded++;
     }
   });
-  return out;
+  return { pagesChanged, pagesAdded };
 }

@@ -145,6 +145,9 @@ function expectSound(book: Book): void {
   const last = book.spreads[book.spreads.length - 1] as Spread;
   for (const f of first.frames) expect(f.rect.x).toBeGreaterThanOrEqual(846 - 1e-6);
   for (const f of last.frames) expect(f.rect.x + f.rect.w).toBeLessThanOrEqual(846 + 1e-6);
+  // Padding is a blank page, as the draft leaves it: an empty frame would warn at export.
+  const empty = book.spreads.flatMap((s, i) => s.frames.filter((f) => f.photoId === null).map(() => i));
+  expect(empty).toEqual([]);
 }
 
 const ZERO: UpdateSummary = { added: 0, pagesAdded: 0, pagesChanged: [], notPlaced: 0 };
@@ -334,6 +337,19 @@ describe('updateDraft', () => {
     }
   });
 
+  it('leaves a lone photo no neighbour can share with no empty frame, and counts only the new page it is on', () => {
+    // Every page of photos is locked: none can share a new page.
+    const list = onDays(60, [10, 12, 14], 'a');
+    const book = deepFreeze({ ...drafted(list), spreads: drafted(list).spreads.map((s) => ({ ...s, locked: s.frames.some((f) => f.photoId !== null) })) });
+    const extra = photo('x', { taken: '2026-04-11T09:00:00' });
+    const { book: next, summary } = updateDraft(book, [...list, extra], LAYOUTS);
+    expect(placedIds(next)).toContain('x');
+    expect(summary.added).toBe(1);
+    // One page holds the new photo: the toast names one page, not padding.
+    expect(summary.pagesChanged.length + summary.pagesAdded).toBe(1);
+    expectSound(next);
+  });
+
   it('gives back a book with no spreads as it is', () => {
     const book = deepFreeze({ ...newBook('K', 'premium-matte'), spreads: [] });
     const { book: next, summary } = updateDraft(book, photos(3), LAYOUTS);
@@ -465,6 +481,28 @@ describe('anotherVariation', () => {
     const list = photos(70);
     const book = deepFreeze(mark(drafted(list), 2, 'locked'));
     expect(anotherVariation(book, list, LAYOUTS)).toEqual(anotherVariation(book, list, LAYOUTS));
+  });
+});
+
+describe('a kept last spread', () => {
+  it('stays last through Another variation, Start again and Make the draft, with no empty frame and no pages added', () => {
+    // A library whose draft ends on a page of photos.
+    const list = photos(133);
+    const base = drafted(list);
+    expect(base.spreads[base.spreads.length - 1]!.frames.length).toBeGreaterThan(0);
+    const book = deepFreeze(mark(base, base.spreads.length - 1, 'locked'));
+    const last = book.spreads[book.spreads.length - 1]!;
+    const results = [
+      anotherVariation(book, list, LAYOUTS).book,
+      startAgain(book, list, LAYOUTS, opts({ seed: 4 })),
+      makeTheDraft(book, list, LAYOUTS, opts({ seed: 4 })),
+    ];
+    for (const next of results) {
+      expect(next.spreads[next.spreads.length - 1]).toBe(last);
+      expect(pageCount(next)).toBe(pageCount(book));
+      expect(placedIds(next).sort()).toEqual(list.map((p) => p.id).sort());
+      expectSound(next);
+    }
   });
 });
 
