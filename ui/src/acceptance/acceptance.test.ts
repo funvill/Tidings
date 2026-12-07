@@ -12,7 +12,7 @@ import { BUILT_IN_LAYOUTS } from '../book/layouts';
 import { newBook, pageCount, usedPhotoIds, type Book } from '../book/model';
 import { blurbCoverJob, blurbPagesJob, plainJob, printedFrame, type PrintContext } from '../book/printList';
 import type { Measure } from '../book/textLayout';
-import { coverAfterDraft } from './coverStep';
+import { coverForRun } from './coverStep';
 
 // Step 2 of the owner's acceptance test (docs/acceptance.md): the book made
 // from the photos step 1 imported, with the page's own code, and its two
@@ -185,12 +185,13 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
     const byId = new Map(records.map((p) => [p.id, p]));
 
     const started = performance.now();
-    const started0 = newBook('2023', 'premium-matte');
-    const spineBefore = bookSpine(started0).pt;
-    const drafted = makeTheDraft(started0, records.map(draftPhoto));
-    // The cover after the draft, titled "2023", with a design if it has none.
-    const book = coverAfterDraft(drafted, spineBefore, '2023');
+    const drafted = makeTheDraft(newBook('2023', 'premium-matte'), records.map(draftPhoto));
     const draftMs = performance.now() - started;
+    // The cover, after the draft (which leaves it alone): titled "2023", the
+    // wrap-photo design with the book's best landscape photo, and the title
+    // down the spine when the spine is wide enough.
+    const covered = coverForRun(drafted, records, '2023');
+    const book = covered.book;
 
     const ctx: PrintContext = {
       photos: new Map(records.map((p) => [p.id, { id: p.id, width: p.width, height: p.height }])),
@@ -208,7 +209,9 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
     // Where each photo went.
     const used = usedPhotoIds(book);
     const placed = records.filter((p) => used.has(p.id));
-    const twice = [...used.entries()].filter(([, n]) => n > 1);
+    // On the pages more than once. The cover photo may also be on a page (design section 8 allows a photo used twice).
+    const onPages = usedPhotoIds({ ...book, cover: { ...book.cover, frames: [] } });
+    const twice = [...onPages.entries()].filter(([, n]) => n > 1);
     const notPlaced = records.filter((p) => !used.has(p.id));
     const strangers = [...used.keys()].filter((id) => !byId.has(id));
 
@@ -224,6 +227,9 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
     });
     dpis.sort((a, b) => a - b);
 
+    const coverItems = coverJob.pages[0]?.items ?? [];
+    const coverPhotos = coverItems.filter((it) => 'Photo' in it).length;
+    const coverTurned = coverItems.filter((it) => 'TextLine' in it && it.TextLine.rotate === 'Clockwise90').length;
     const perPage = photosPerPage(pagesJob);
     const pages = pageCount(book);
     const lines = [
@@ -234,7 +240,7 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
       `draft settings kept in the book: ${JSON.stringify(book.draft)}`,
       `pages: ${pages} (paper premium-matte, at most ${maxPages('premium-matte')}; problem: ${pageCountProblem('premium-matte', pages) ?? 'none'})`,
       `spreads: ${book.spreads.length}`,
-      `photos placed: ${placed.length}, not placed: ${notPlaced.length}, placed more than once: ${twice.length}, unknown ids: ${strangers.length}`,
+      `photos placed: ${placed.length}, not placed: ${notPlaced.length}, on the pages more than once: ${twice.length}, unknown ids: ${strangers.length}`,
       `frames with a photo: ${dpis.length}, empty frames: ${book.spreads.reduce((n, s) => n + s.frames.filter((f) => f.photoId === null).length, 0)}`,
       `photos per page (pages job): ${tally(perPage)}`,
       `feature pages (one photo): ${perPage.filter((n) => n === 1).length}, pages with no photo: ${perPage.filter((n) => n === 0).length}`,
@@ -245,6 +251,8 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
       `pages job: ${pagesJob.pages.length} pages of ${pagesJob.pages[0]?.width} x ${pagesJob.pages[0]?.height} pt`,
       `plain job: ${plain.pages.length} pages (the front cover, the ${pages} pages, the back cover) of ${plain.pages[1]?.width} x ${plain.pages[1]?.height} pt`,
       `cover job: ${coverJob.pages.length} page of ${coverJob.pages[0]?.width} x ${coverJob.pages[0]?.height} pt, trim ${JSON.stringify(coverJob.pages[0]?.trim)}, spine ${bookSpine(book).pt} pt`,
+      `cover design: wrap-photo, photo ${covered.photoId ?? 'none (no landscape photo)'}${covered.photoId !== null && (onPages.get(covered.photoId) ?? 0) > 0 ? ' (also on a page)' : ''}; spine title: ${covered.spineTitle ? 'yes' : `no, the ${bookSpine(book).pt} pt spine is too narrow for it`}`,
+      `cover job: ${coverPhotos} photo item(s), ${coverTurned} turned (spine) text line(s)`,
       `cover: ${book.cover.frames.length} frames (${book.cover.frames.filter((f) => f.photoId !== null).length} with a photo), ${book.cover.texts.length} text boxes (${book.cover.texts.map((t) => JSON.stringify(t.text)).join(', ')})`,
       `measure: book fonts' advance widths (no kerning)`,
     ];
@@ -265,5 +273,9 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
     expect(coverJob.pages).toHaveLength(1);
     expect(coverJob.pages[0]?.width).toBe(1760 + bookSpine(book).pt);
     expect(coverJob.pages[0]?.height).toBe(918);
+    // The run exercises a photo cover and, where the spine allows, spine text.
+    expect(covered.photoId, 'the library has no landscape photo for the cover').not.toBeNull();
+    expect(coverPhotos).toBe(1);
+    if (covered.spineTitle) expect(coverTurned).toBeGreaterThan(0);
   }, 600_000);
 });

@@ -54,21 +54,31 @@ not have).
    titles and places, shapes, sizes, the time taken, and a check that the
    photo folder is unchanged (names, sizes and times).
 2. Pages and spreads, whether the page count is valid for the paper, photos
-   placed, not placed and placed twice, photos per page, feature pages, the
-   print resolution of every frame (as the Photo panel works it out) with
-   the count under 150 and under 100 DPI, and any photo drawn out of shape.
-   The cover is the book's cover after the draft, titled "2023" (the draft
-   leaves it alone; it is moved to the book's spine width as the page does,
-   or given the starting design if it has none), built with `blurbCoverJob`,
-   and the plain job includes the front and back cover pages
-   (`covers: true`), as the app does when asked.
+   placed, not placed and on the pages twice, photos per page, feature
+   pages, the print resolution of every frame (as the Photo panel works it
+   out) with the count under 150 and under 100 DPI, and any photo drawn out
+   of shape. The draft leaves the cover alone, so after it the run makes
+   the cover with the app's own cover edits (`ui/src/acceptance/coverStep.ts`):
+   titled "2023", the wrap-photo design with the book's best landscape
+   photo in it (a favourite first, then the one that prints at the most
+   DPI over the whole cover, then by id), and the title down the spine
+   when the spine is wide enough for it (36 pt and the line's depth). It
+   reports which photo, whether the spine title went on (or why not), and
+   the cover job's photo items and turned spine lines, and fails if the
+   cover has no photo or a spine title that does not print. The cover
+   photo is usually also on a page: design section 8 allows a photo used
+   more than once (the library's count badge), so only photos on the
+   pages twice count as placed twice. The cover is built with
+   `blurbCoverJob`, and the plain job includes the front and back cover
+   pages (`covers: true`), as the app does when asked.
    Text is measured with the book fonts' advance widths read from
    `resources/fonts` (no kerning), since Node has no canvas.
 3. For each PDF (Blurb's cover, Blurb's pages and the plain one): pages,
    page size and trim, file size, time to write and check, and the
    conformance checked (PDF/X-3 for both Blurb PDFs, plain for the other),
    then the photo folder check again. For the cover, the page size
-   ((1760 + spine) × 918 pt), the trim inset (22 pt) and the spine width.
+   ((1760 + spine) × 918 pt), the trim inset (22 pt), the spine width, and
+   that the cover carries its one photo and how many spine lines it turns.
 
 The cover is part of the run: `OUT/cover-job.json` and the PDF
 `2023 Blurb cover.pdf`.

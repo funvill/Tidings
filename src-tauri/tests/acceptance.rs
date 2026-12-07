@@ -21,7 +21,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Instant, SystemTime};
 
 use tidings_core::import::PhotoRecord;
-use tidings_core::print::{Conformance, PrintItem, PrintJob, verify_pdf};
+use tidings_core::print::{Conformance, PrintItem, PrintJob, Rotation, verify_pdf};
 use tidings_lib::books::{add_photos, new_book, open_book, save_doc};
 use tidings_lib::commands::export_book;
 use tidings_lib::state::AppState;
@@ -201,6 +201,23 @@ fn photo_ids(job: &PrintJob) -> Vec<String> {
         .collect()
 }
 
+/// Text lines turned a quarter turn to read down the spine.
+fn turned_lines(job: &PrintJob) -> usize {
+    job.pages
+        .iter()
+        .flat_map(|p| &p.items)
+        .filter(|it| {
+            matches!(
+                it,
+                PrintItem::TextLine {
+                    rotate: Rotation::Clockwise90,
+                    ..
+                }
+            )
+        })
+        .count()
+}
+
 /// Step 3: the book saved into the real book file and both PDFs written
 /// through the export command's own core (`export_book`: ids resolved, the
 /// PDF written, checked by `verify_pdf`, then moved into place), then each
@@ -303,6 +320,14 @@ fn step3_export_both_pdfs() {
             say(&format!(
                 "  cover: page {} x {} pt = (1760 + spine {}) x 918, trim inset {} pt, spine {} pt",
                 g.width, g.height, g.spine, g.trim_inset, g.spine
+            ));
+            // Step 2 gives the cover the wrap-photo design with a photo, and
+            // the title down the spine when the spine is wide enough.
+            assert_eq!(ids.len(), 1, "the cover carries one photo");
+            say(&format!(
+                "  cover: {} photo, {} turned (spine) text line(s)",
+                ids.len(),
+                turned_lines(&job)
             ));
         }
         if let Some(second) = job.pages.get(1).filter(|_| job_name == "plain-job.json") {
