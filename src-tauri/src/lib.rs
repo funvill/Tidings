@@ -97,6 +97,7 @@ pub fn run() {
             commands::settings_get,
             commands::settings_set_theme,
             commands::settings_set_columns,
+            commands::settings_set_panels,
             commands::settings_forget_recent,
             commands::files_exist,
             commands::book_new,

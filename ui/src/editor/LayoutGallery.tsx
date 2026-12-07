@@ -11,6 +11,8 @@ interface LayoutGalleryProps {
   current: string | null;
   onChoose: (def: LayoutDef) => void;
   onDelete: (def: LayoutDef) => void;
+  /** With its own "Layouts" heading, as a named group; false inside a section that names it. */
+  titled?: boolean;
 }
 
 /** A small drawing of a layout: its frames filled, its text places as lines. */
@@ -50,16 +52,18 @@ function Preview({ def }: { def: LayoutDef }) {
  * The layouts for a page as small drawings, grouped by how many photos they
  * hold, with the page's own marked. A saved layout has a menu to delete it.
  */
-export function LayoutGallery({ layouts, current, onChoose, onDelete }: LayoutGalleryProps) {
+export function LayoutGallery({ layouts, current, onChoose, onDelete, titled = true }: LayoutGalleryProps) {
   const counts = [...new Set(layouts.map((d) => d.frames.length))].sort((a, b) => a - b);
   const headingId = useId();
   // Reads the saved layouts if they are not in yet; after a failed read, again.
   useEffect(() => void loadSavedLayouts(), []);
   return (
-    <div role="group" aria-labelledby={headingId} className="td-gallery">
-      <h3 id={headingId} className="td-panel__legend">
-        {editorText.layouts}
-      </h3>
+    <div role={titled ? "group" : undefined} aria-labelledby={titled ? headingId : undefined} className="td-gallery">
+      {titled && (
+        <h3 id={headingId} className="td-panel__legend">
+          {editorText.layouts}
+        </h3>
+      )}
       {counts.map((n) => (
         <div key={n} className="td-gallery__group">
           <p className="td-gallery__count">{editorText.layoutCount(n)}</p>

@@ -3,10 +3,13 @@ import { afterEach, vi } from "vitest";
 import { cleanup } from "@testing-library/react";
 import { api } from "../api";
 import type { FakeApi } from "../api/fake";
+import { useSettingsOpen } from "../app/appMenu";
 import { resetSession } from "../app/session";
 import { resetCoverage } from "../editor/coverage";
 import { useDrag } from "../editor/dragStore";
+import { useBookSettings } from "../editor/bookSettingsState";
 import { useDraftPanel } from "../editor/draftState";
+import { forgetPanelLayout } from "../editor/panelLayout";
 import { resetSavedLayouts } from "../editor/savedLayouts";
 import { useBook } from "../book/store";
 import { useToasts } from "../controls/toastQueue";
@@ -26,11 +29,14 @@ afterEach(() => {
   resetSession();
   resetCoverage();
   resetSavedLayouts();
+  forgetPanelLayout();
   useDrag.getState().end();
   resetLibraryView();
   forgetFailedThumbnails();
   useToasts.setState({ toasts: [] });
   useDraftPanel.getState().hide();
+  useSettingsOpen.setState({ open: false });
+  useBookSettings.setState({ open: false });
   // The shared fake shell starts every test empty.
   (api as FakeApi).control.reset();
 });

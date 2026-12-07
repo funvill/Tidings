@@ -170,6 +170,31 @@ export const editorText = {
   inches: (text: string) => `${text} in`,
   points: (pt: number) => `${Number.isInteger(pt) ? pt : pt.toFixed(1)} pt`,
 
+  // The side panel's sections
+  sectionPage: "Page",
+  sectionStyle: "Style",
+  sectionDraftOptions: "Options",
+  sectionMenu: (title: string) => `Section menu for ${title}`,
+  sectionMoveUp: "Move up",
+  sectionMoveDown: "Move down",
+  sectionHide: "Hide section",
+  sectionFirst: "This section is at the top already.",
+  sectionLast: "This section is at the bottom already.",
+  sectionsHidden: (n: number) => `${n} hidden`,
+  sectionsShow: "Show…",
+  sectionsShowMenu: "Hidden sections",
+  sectionsShowAll: "Show all",
+  // The panels by name, as Settings lists their hidden sections.
+  panelNames: { book: "Book", page: "Page", photo: "Photo", text: "Text", cover: "Cover", draft: "Draft" },
+
+  // Book settings
+  bookSettings: "Book settings",
+  bookSettingsButton: "Book settings…",
+  bookSettingsDone: "Done",
+  bookPagesOn: (pages: number, paper: string) => `${pages} pages on ${paper}`,
+  bookPhotosPlaced: (placed: number, all: number) => `${placed} of ${photos(all)} placed`,
+  bookSettingsHint: "Title, paper, spacing, border and text styles.",
+
   // The Book panel
   title: "Title",
   subtitle: "Subtitle",

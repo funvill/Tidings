@@ -16,6 +16,7 @@ import { DraftPanel } from "./DraftPanel";
 import { useDraftPanel } from "./draftState";
 import { PagePanel } from "./PagePanel";
 import { PhotoPanel } from "./PhotoPanel";
+import { loadPanelLayout } from "./panelLayout";
 import { loadSavedLayouts } from "./savedLayouts";
 import { TextPanel } from "./TextPanel";
 import "./SidePanel.css";
@@ -44,6 +45,7 @@ export function SidePanel({ measure: given }: SidePanelProps) {
   const checksOpen = useChecks((s) => s.open);
 
   useEffect(() => void loadSavedLayouts(), []);
+  useEffect(() => void loadPanelLayout(), []);
   // Selecting something on the pages shows its panel in place of the Draft.
   useEffect(() => {
     if (items.length > 0 || page !== null) useDraftPanel.getState().hide();

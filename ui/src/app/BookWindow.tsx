@@ -13,6 +13,8 @@ import {
   type MenuEntry,
 } from "../controls";
 import { Icon } from "../icons";
+import { BookSettingsDialog } from "../editor/BookSettingsDialog";
+import { openBookSettings } from "../editor/bookSettingsState";
 import { ChecksButton } from "../editor/ChecksPanel";
 import { useChecks, useChecksWatcher } from "../editor/checksState";
 import { useDraftPanel } from "../editor/draftState";
@@ -31,8 +33,8 @@ import { exportDialogText } from "../text/export";
 import { bookText, problemReason } from "../text/book";
 import { editsText, overlayOpen, typing } from "./overlay";
 import { closeBook, saveCopy } from "./session";
-import { appMenuEntries } from "./appMenu";
-import { applyTheme, currentThemeSetting, type ThemeSetting } from "./theme";
+import { appMenuEntries, openSettings } from "./appMenu";
+import { applyTheme, useThemeSetting, type ThemeSetting } from "./theme";
 import { UpdateBanner } from "./UpdateBanner";
 import "./BookWindow.css";
 
@@ -143,7 +145,7 @@ export function BookWindow() {
   const draftOpen = useDraftPanel((s) => s.open);
   const [renaming, setRenaming] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [theme, setTheme] = useState<ThemeSetting>(currentThemeSetting);
+  const theme = useThemeSetting();
   const columns = useColumns();
   const regions = useRef<(HTMLElement | null)[]>([]);
 
@@ -212,10 +214,7 @@ export function BookWindow() {
     }
   };
 
-  const chooseTheme = (setting: ThemeSetting) => {
-    setTheme(setting);
-    void applyTheme(setting, api);
-  };
+  const chooseTheme = (setting: ThemeSetting) => void applyTheme(setting, api);
   const themes: [ThemeSetting, string][] = [
     ["system", appText.themeSystem],
     ["dark", appText.themeDark],
@@ -224,6 +223,7 @@ export function BookWindow() {
   const menu: MenuEntry[] = [
     { id: "copy", label: bookText.saveCopy, icon: "copy", onSelect: () => void copy() },
     { id: "rename", label: bookText.rename, icon: "pencil", onSelect: () => setRenaming(true) },
+    { id: "book-settings", label: editorText.bookSettingsButton, icon: "sliders", onSelect: openBookSettings },
     "separator",
     {
       id: "theme",
@@ -275,6 +275,9 @@ export function BookWindow() {
             disabledReason={canRedo ? undefined : bookText.nothingToRedo}
             onClick={() => useBook.getState().redo()}
           />
+          <Button size="sm" icon="sliders" onClick={openBookSettings}>
+            {editorText.bookSettings}
+          </Button>
           <Button
             size="sm"
             aria-pressed={draftOpen}
@@ -295,6 +298,7 @@ export function BookWindow() {
           <Button kind="primary" size="sm" onClick={() => setExporting(true)}>
             {exportDialogText.button}
           </Button>
+          <IconButton icon="settings" label={appText.settings} onClick={openSettings} />
           <MenuButton label={bookText.menu} icon="more" entries={menu} />
         </div>
       </header>
@@ -370,6 +374,7 @@ export function BookWindow() {
       </div>
       {renaming && <RenameDialog title={title} onClose={() => setRenaming(false)} />}
       <ExportDialog open={exporting} onClose={() => setExporting(false)} />
+      <BookSettingsDialog />
     </div>
   );
 }

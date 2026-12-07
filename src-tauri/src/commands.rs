@@ -431,6 +431,12 @@ pub async fn settings_set_columns(library: u32, side: u32) -> Result<(), String>
     settings_io(move || tidings_core::appdata::set_columns(library, side)).await
 }
 
+/// Remembers the side panel's layout (JSON text), changing nothing else.
+#[tauri::command]
+pub async fn settings_set_panels(panels: String) -> Result<(), String> {
+    settings_io(move || tidings_core::appdata::set_panels(&panels)).await
+}
+
 /// Takes a book off the recent list, changing nothing else.
 #[tauri::command]
 pub async fn settings_forget_recent(path: String) -> Result<(), String> {

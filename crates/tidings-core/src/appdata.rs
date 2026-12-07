@@ -18,6 +18,10 @@ pub struct Settings {
     pub side_width: Option<u32>,
     /// Blurb's colour profile, once chosen and found to be a CMYK profile.
     pub blurb_profile: Option<String>,
+    /// The side panel's sections, per panel: their order and which are
+    /// folded or hidden. JSON text the page reads, so a layout it cannot
+    /// read loses only itself; empty until a section is moved.
+    pub panels: String,
 }
 
 /// How many recent books are kept.
@@ -32,6 +36,7 @@ impl Default for Settings {
             library_width: None,
             side_width: None,
             blurb_profile: None,
+            panels: String::new(),
         }
     }
 }
@@ -176,6 +181,21 @@ pub fn set_blurb_profile(path: Option<&str>) -> std::io::Result<()> {
     set_blurb_profile_in(&data_dir(), path)
 }
 
+/// `set_panels` for a given data folder.
+pub fn set_panels_in(dir: &Path, json: &str) -> std::io::Result<()> {
+    serde_json::from_str::<serde_json::Value>(json).map_err(std::io::Error::other)?;
+    let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut s = load_settings_in(dir);
+    s.panels = json.to_string();
+    save_settings_in(dir, &s)
+}
+
+/// Remembers the side panel's layout (JSON text, refused unless it is
+/// JSON), changing nothing else, under the settings lock.
+pub fn set_panels(json: &str) -> std::io::Result<()> {
+    set_panels_in(&data_dir(), json)
+}
+
 /// `forget_recent` for a given data folder.
 pub fn forget_recent_in(dir: &Path, path: &str) -> std::io::Result<()> {
     let _guard = SETTINGS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -232,6 +252,7 @@ mod tests {
             library_width: Some(300),
             side_width: None,
             blurb_profile: Some("C:/p/Blurb_ICC_Profile.icc".into()),
+            panels: r#"{"book":{"order":[],"folded":[],"hidden":[]}}"#.into(),
         };
         save_settings_in(&sub, &s).unwrap();
         assert_eq!(load_settings_in(&sub), s);
@@ -383,5 +404,26 @@ mod tests {
         assert_eq!((s.theme.as_str(), s.recent_books.len()), ("dark", 1));
         set_blurb_profile_in(d.path(), None).unwrap();
         assert_eq!(load_settings_in(d.path()).blurb_profile, None);
+    }
+
+    #[test]
+    fn the_panel_layout_starts_empty_and_set_panels_changes_only_it() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(load_settings_in(d.path()).panels, "");
+        set_theme_in(d.path(), "dark").unwrap();
+        note_recent_in(d.path(), "a.tidings");
+        let json = r#"{"photo":{"order":["place","photo"],"folded":[],"hidden":["place"]}}"#;
+        set_panels_in(d.path(), json).unwrap();
+        let s = load_settings_in(d.path());
+        assert_eq!(s.panels, json);
+        assert_eq!((s.theme.as_str(), s.recent_books.len()), ("dark", 1));
+    }
+
+    #[test]
+    fn set_panels_refuses_text_that_is_not_json_and_keeps_what_was_there() {
+        let d = tempfile::tempdir().unwrap();
+        set_panels_in(d.path(), r#"{"book":{}}"#).unwrap();
+        assert!(set_panels_in(d.path(), "{ not json").is_err());
+        assert_eq!(load_settings_in(d.path()).panels, r#"{"book":{}}"#);
     }
 }

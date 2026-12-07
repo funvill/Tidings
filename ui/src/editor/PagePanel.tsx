@@ -9,6 +9,7 @@ import { editorText } from "../text/editor";
 import { LayoutGallery } from "./LayoutGallery";
 import { ColourChoice, liveChange } from "./panelParts";
 import { deleteLayout, saveLayout, useAllLayouts } from "./savedLayouts";
+import { Sections } from "./Sections";
 
 /** The longest name a saved layout takes. */
 const NAME_MAX = 60;
@@ -128,7 +129,7 @@ export function PagePanel({ book, index, side }: { book: Book; index: number; si
     showToast({ kind: "success", message: editorText.layoutSaved(name) });
   };
 
-  return (
+  const main = (
     <>
       <div className="td-panel__actions">
         <Button
@@ -167,6 +168,10 @@ export function PagePanel({ book, index, side }: { book: Book; index: number; si
         checked={spread.locked}
         onChange={(on) => st().change(on ? editorText.lockSpread : editorText.unlockSpread, (d) => setLocked(d, spread.id, on))}
       />
+    </>
+  );
+  const layouts = (
+    <>
       <div className="td-panel__actions">
         <Button
           size="sm"
@@ -177,7 +182,13 @@ export function PagePanel({ book, index, side }: { book: Book; index: number; si
           {editorText.saveAsLayout}
         </Button>
       </div>
-      <LayoutGallery layouts={here} current={current?.id ?? null} onChoose={choose} onDelete={setDeleting} />
+      <LayoutGallery layouts={here} current={current?.id ?? null} onChoose={choose} onDelete={setDeleting} titled={false} />
+    </>
+  );
+
+  return (
+    <>
+      <Sections kind="page" parts={{ page: main, layouts }} />
       {saving && <SaveLayoutDialog taken={all.map((d) => d.name)} onSave={save} onClose={() => setSaving(false)} />}
       <Dialog
         open={deleting !== null}

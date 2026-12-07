@@ -20,6 +20,8 @@ export interface SettingsApi {
   setTheme(theme: string): Promise<void>;
   /** Changes only the book window's column widths, in CSS pixels. */
   setColumns(library: number, side: number): Promise<void>;
+  /** Changes only the side panel's layout: JSON text the page reads back (see editor/panelLayout.ts). */
+  setPanels(json: string): Promise<void>;
   /** Takes one book off the recent list, changing nothing else. */
   forgetRecent(path: string): Promise<void>;
   /** Remembers Blurb's colour profile once it is found to be a whole CMYK profile; null forgets it. Rejects with an ExportProblem (ProfileUnreadable, ProfileUnusable). */

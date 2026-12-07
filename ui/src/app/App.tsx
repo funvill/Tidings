@@ -4,6 +4,7 @@ import { Toasts } from "../controls";
 import { AboutDialog } from "./AboutDialog";
 import { BookWindow } from "./BookWindow";
 import { CloseFailedDialog } from "./CloseFailedDialog";
+import { SettingsDialog } from "./SettingsDialog";
 import { startSession } from "./session";
 import { StartScreen } from "./StartScreen";
 import { checkAtStartup } from "./updates";
@@ -27,6 +28,7 @@ export function App({ autosaveDelayMs }: AppProps) {
       {hasBook ? <BookWindow key={path ?? ""} /> : <StartScreen />}
       <CloseFailedDialog />
       <AboutDialog />
+      <SettingsDialog />
       <Toasts />
     </>
   );

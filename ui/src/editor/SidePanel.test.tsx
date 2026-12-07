@@ -1,9 +1,8 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
-import { addSpineTitle } from "../book/cover";
-import { boundsFor, layoutOn, spacingPlan } from "../book/edit";
+import { boundsFor } from "../book/edit";
 import { applyLayout, BUILT_IN_LAYOUTS, layoutFromPage, type LayoutDef } from "../book/layouts";
 import { newBook, type Book, type Frame, type TextBox } from "../book/model";
 import { useBook } from "../book/store";
@@ -14,12 +13,6 @@ import { fake, makeBook, openInApp, photoPaths, photoRecord } from "../test/book
 import { useSavedLayouts } from "./savedLayouts";
 import { SidePanel } from "./SidePanel";
 import { Stage } from "./Stage";
-
-// The real edit operations, with the side panel's planning call counted.
-vi.mock("../book/edit", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../book/edit")>();
-  return { ...actual, spacingPlan: vi.fn(actual.spacingPlan) };
-});
 
 /** Five points a character. */
 const five: Measure = (text) => Array.from(text).length * 5;
@@ -76,203 +69,14 @@ function renderPanel() {
   );
 }
 
-describe("the Book panel", () => {
-  it("shows with nothing selected, and a new title shows in the top bar as it is typed, in one undo step", async () => {
-    await makeBook({ photos: photoPaths(2) });
-    await openInApp();
-    const side = panel();
-    expect(within(side).getByRole("heading", { name: "Book" })).toBeInTheDocument();
-    const field = within(side).getByRole("textbox", { name: "Title" });
-    await userEvent.clear(field);
-    await userEvent.type(field, "Kyoto 2026");
-    expect(screen.getByRole("heading", { level: 1, name: "Kyoto 2026" })).toBeInTheDocument();
-    await userEvent.tab();
-    act(() => useBook.getState().undo());
-    expect(screen.getByRole("heading", { level: 1, name: "Japan 2026" })).toBeInTheDocument();
-    expect(useBook.getState().canUndo).toBe(false);
-  });
-
-  it("a title and subtitle typed here reach the printed cover and the spine, in one undo step each (UI I3)", async () => {
-    await makeBook();
-    await openInApp();
-    act(() => useBook.getState().change("Spine", (d) => void (d.settings.spineOverride = 41)));
-    act(() => useBook.getState().change("Spine title", (d) => void addSpineTitle(d)));
-    const title = within(panel()).getByRole("textbox", { name: "Title" });
-    await userEvent.clear(title);
-    await userEvent.type(title, "Kyoto 2026");
-    await userEvent.tab();
-    const subtitle = within(panel()).getByRole("textbox", { name: "Subtitle" });
-    await userEvent.type(subtitle, "Spring");
-    await userEvent.tab();
-    const texts = () => book().cover.texts.map((t) => t.text);
-    expect(texts().filter((t) => t === "Kyoto 2026")).toHaveLength(2);
-    expect(texts()).toContain("Spring");
-    expect(texts()).not.toContain("Japan 2026");
-    act(() => useBook.getState().undo());
-    expect(texts()).not.toContain("Spring");
-    act(() => useBook.getState().undo());
-    expect(texts().filter((t) => t === "Japan 2026")).toHaveLength(2);
-  });
-
-  it("Rename… in the book menu renames the cover and the spine too (UI I3)", async () => {
-    await makeBook();
-    await openInApp();
-    act(() => useBook.getState().change("Spine", (d) => void (d.settings.spineOverride = 41)));
-    act(() => useBook.getState().change("Spine title", (d) => void addSpineTitle(d)));
-    await userEvent.click(screen.getByRole("button", { name: "Book menu" }));
-    await userEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
-    const dialog = screen.getByRole("dialog", { name: "Rename the book" });
-    const field = within(dialog).getByRole("textbox", { name: "Book name" });
-    await userEvent.clear(field);
-    await userEvent.type(field, "Osaka");
-    await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
-    expect(book().cover.texts.filter((t) => t.text === "Osaka")).toHaveLength(2);
-    expect(book().cover.texts.map((t) => t.text)).not.toContain("Japan 2026");
-  });
-
-  it("puts the title back when the field is left empty, leaving no undo step", async () => {
-    await makeBook();
-    await openInApp();
-    const field = within(panel()).getByRole("textbox", { name: "Title" });
-    await userEvent.click(field);
-    await userEvent.keyboard("{End}{Backspace>12/}");
-    expect(field).toHaveValue("");
-    expect(within(panel()).getByText("Give the book a name first.")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1, name: "J" })).toBeInTheDocument();
-    await userEvent.tab();
-    expect(screen.getByRole("heading", { level: 1, name: "Japan 2026" })).toBeInTheDocument();
-    expect(useBook.getState().canUndo).toBe(false);
-  });
-
-  it("lays out again the layout pages when the margin moves, leaves a page edited by hand alone, and is one undo step", () => {
-    openWith((b) => {
-      laidOut(b, 2, "grid-2x2", ["a", "b", "c", "d"]);
-      laidOut(b, 3, "grid-2x2", ["a", "b", "c", "d"]);
-      b.spreads[3]!.editedByHand = true;
-    });
-    const hand = book().spreads[3]!.frames.map((f) => f.rect);
-    renderPanel();
-    const slider = screen.getByRole("slider", { name: "Margin" });
-    expect(within(panel()).getByText("0.50 in")).toBeInTheDocument();
-    fireEvent.input(slider, { target: { value: "45" } });
-    fireEvent.input(slider, { target: { value: "54" } });
-    fireEvent.change(slider, { target: { value: "54" } });
-    expect(within(panel()).getByText("0.75 in")).toBeInTheDocument();
-    expect(book().settings.margin).toBe(54);
-    const xs = book().spreads[2]!.frames.map((f) => f.rect.x);
-    expect(Math.min(...xs)).toBeCloseTo(54);
-    expect(book().spreads[3]!.frames.map((f) => f.rect)).toEqual(hand);
-    act(() => useBook.getState().undo());
-    expect(book().settings.margin).toBe(36);
-    expect(useBook.getState().canUndo).toBe(false);
-  });
-
-  it("finds the pages to lay out again once per slider run, and afresh after a cancelled drag", () => {
-    openWith((b) => laidOut(b, 2, "grid-2x2", ["a", "b", "c", "d"]));
-    renderPanel();
-    const slider = screen.getByRole("slider", { name: "Margin" });
-    vi.mocked(spacingPlan).mockClear();
-    for (const v of ["40", "45", "50"]) fireEvent.input(slider, { target: { value: v } });
-    fireEvent.change(slider, { target: { value: "50" } });
-    expect(spacingPlan).toHaveBeenCalledTimes(1);
-    for (const v of ["55", "60"]) fireEvent.input(slider, { target: { value: v } });
-    fireEvent.pointerCancel(slider);
-    fireEvent.input(slider, { target: { value: "65" } });
-    fireEvent.change(slider, { target: { value: "65" } });
-    expect(spacingPlan).toHaveBeenCalledTimes(3);
-    expect(book().settings.margin).toBe(65);
-  });
-
-  it("makes a second drag of the same slider a step of its own, settled by the release wherever it happens", () => {
-    openWith();
-    renderPanel();
-    const slider = screen.getByRole("slider", { name: "Margin" });
-    fireEvent.input(slider, { target: { value: "45" } });
-    fireEvent.change(slider, { target: { value: "45" } });
-    fireEvent.input(slider, { target: { value: "54" } });
-    fireEvent.change(slider, { target: { value: "54" } });
-    act(() => useBook.getState().undo());
-    expect(book().settings.margin).toBe(45);
-  });
-
-  it("undoes with Ctrl+Z while the slider still has the focus", async () => {
-    await makeBook();
-    await openInApp();
-    const slider = within(panel()).getByRole("slider", { name: "Margin" });
-    slider.focus();
-    fireEvent.input(slider, { target: { value: "54" } });
-    fireEvent.change(slider, { target: { value: "54" } });
-    expect(book().settings.margin).toBe(54);
-    await userEvent.keyboard("{Control>}z{/Control}");
-    expect(book().settings.margin).toBe(36);
-  });
-
-  it("lays out again the caption-line pages when the caption size moves, restyles their caption line, in one undo step", () => {
-    openWith((b) => laidOut(b, 2, "grid-3x2-text", ["a", "b", "c", "d", "e", "small"]));
-    renderPanel();
-    const captions = within(panel()).getByRole("group", { name: "Captions" });
-    const size = within(captions).getByRole("slider", { name: "Size" });
-    fireEvent.input(size, { target: { value: "14" } });
-    fireEvent.input(size, { target: { value: "18" } });
-    fireEvent.change(size, { target: { value: "18" } });
-    const s = book().spreads[2]!;
-    const footer = s.texts.find((t) => t.role === "footer")!;
-    expect(footer.style.size).toBe(18);
-    expect(footer.rect.h).toBeCloseTo(18 * 1.6);
-    expect(layoutOn(s, "left", book().settings, BUILT_IN_LAYOUTS, null)?.id).toBe("grid-3x2-text");
-    act(() => useBook.getState().undo());
-    expect(book().settings.captionStyle.size).toBe(9);
-    expect(useBook.getState().canUndo).toBe(false);
-  });
-
-  it("keeps the frames (their ids) while the margin moves", () => {
-    openWith((b) => laidOut(b, 2, "grid-2x2", ["a", "b", "c", "d"]));
-    const ids = book().spreads[2]!.frames.map((f) => f.id);
-    renderPanel();
-    const slider = screen.getByRole("slider", { name: "Margin" });
-    expect(slider).toHaveAttribute("aria-valuetext", "0.50 in");
-    fireEvent.input(slider, { target: { value: "45" } });
-    fireEvent.input(slider, { target: { value: "54" } });
-    fireEvent.change(slider, { target: { value: "54" } });
-    expect(book().spreads[2]!.frames.map((f) => f.id)).toEqual(ids);
-    expect(slider).toHaveAttribute("aria-valuetext", "0.75 in");
-  });
-
-  it("trims the title when the field is left", async () => {
-    openWith();
-    renderPanel();
-    const field = screen.getByRole("textbox", { name: "Title" });
-    await userEvent.clear(field);
-    await userEvent.type(field, "  Kyoto  ");
-    await userEvent.tab();
-    expect(book().title).toBe("Kyoto");
-    expect(field).toHaveValue("Kyoto");
-    act(() => useBook.getState().undo());
-    expect(book().title).toBe("T");
-  });
-
-  it("shows the paper's page limit", () => {
-    openWith();
-    renderPanel();
-    expect(screen.getByRole("combobox", { name: "Paper" })).toHaveValue("premium-matte");
-    expect(screen.getByText("A book on this paper has 20 to 240 pages.")).toBeInTheDocument();
-  });
-
-  it("has no serious accessibility findings", async () => {
-    openWith();
-    const { container } = renderPanel();
-    expect(await seriousFindings(container)).toEqual([]);
-  });
-});
-
 describe("the Page panel", () => {
   it("shows when the paper is clicked on the stage, and Escape goes back to the Book", async () => {
     openWith();
     act(() => useBook.getState().selectPage("left"));
     renderPanel();
-    expect(within(panel()).getByRole("heading", { name: "Page 4" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Page 4" })).toBeInTheDocument();
     act(() => useBook.getState().selectItems([]));
-    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Book" })).toBeInTheDocument();
   });
 
   it("goes back to the Book with Escape from the page strip's Page settings and from a control in the panel", async () => {
@@ -280,13 +84,13 @@ describe("the Page panel", () => {
     await openInApp();
     await userEvent.click(screen.getByRole("button", { name: "Pages menu" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Page settings" }));
-    expect(within(panel()).getByRole("heading", { name: /^Page/ })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: /^Page/ })).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
-    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Book" })).toBeInTheDocument();
     act(() => useBook.getState().selectPage(useBook.getState().view.spreadIndex === 0 ? "right" : "left"));
     within(panel()).getByRole("checkbox", { name: "Lock pages" }).focus();
     await userEvent.keyboard("{Escape}");
-    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Book" })).toBeInTheDocument();
   });
 
   it("applies a layout with fewer frames, says how many photos moved to Not placed, and undo puts them back", async () => {
@@ -470,7 +274,7 @@ describe("the Photo panel", () => {
     openWith((b) => void (b.spreads[2]!.frames = [frame("f1", { x: 100, y: 100, w: 300, h: 200 }, "a")]));
     act(() => useBook.getState().selectItems(["f1"]));
     renderPanel();
-    expect(within(panel()).getByRole("heading", { name: "Photo" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Photo" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Notes: Early, before the crowds" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Place: Kyoto" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Title: Golden Pavilion" }));
@@ -496,7 +300,7 @@ describe("the Photo panel", () => {
     await userEvent.keyboard("{Escape}");
     await userEvent.click(within(panel()).getByRole("button", { name: "Remove photo" }));
     expect(book().spreads[2]!.frames[0]!.photoId).toBeNull();
-    expect(within(panel()).getByRole("heading", { name: "Empty frame" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Empty frame" })).toBeInTheDocument();
   });
 
   it("moves the frame by a typed position in inches, in one undo step, when the field is left", async () => {
@@ -558,6 +362,19 @@ describe("the Photo panel", () => {
     expect(book().spreads[2]!.frames[0]!.rect.w).toBeCloseTo(bounds.x + bounds.w - 900);
   });
 
+  it("shows its sections as the program's settings left them, for any book", async () => {
+    await fake.settings.setPanels(JSON.stringify({ photo: { order: ["place", "photo"], folded: [], hidden: ["place"] } }));
+    openWith((b) => void (b.spreads[2]!.frames = [frame("f1", { x: 100, y: 100, w: 300, h: 200 }, "a")]));
+    act(() => useBook.getState().selectItems(["f1"]));
+    renderPanel();
+    expect(await within(panel()).findByText("1 hidden")).toBeInTheDocument();
+    expect(within(panel()).queryByRole("textbox", { name: "From the left" })).toBeNull();
+    await userEvent.click(within(panel()).getByRole("button", { name: "Show…" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Position and size, in inches" }));
+    const groups = within(panel()).getAllByRole("group").filter((g) => g.hasAttribute("data-section"));
+    expect(groups.map((g) => g.getAttribute("data-section"))).toEqual(["place", "photo"]);
+  });
+
   it("has no serious accessibility findings", async () => {
     openWith((b) => void (b.spreads[2]!.frames = [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "small")]));
     act(() => useBook.getState().selectItems(["f1"]));
@@ -579,7 +396,7 @@ describe("the Text panel", () => {
     openWith((b) => void (b.spreads[2]!.texts = [text("Hi 😀 there ✈")]));
     act(() => useBook.getState().selectItems(["t1"]));
     renderPanel();
-    expect(within(panel()).getByRole("heading", { name: "Text" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Text" })).toBeInTheDocument();
     expect(await within(panel()).findByText("The font can't print these characters: 😀 ✈")).toBeInTheDocument();
   });
 

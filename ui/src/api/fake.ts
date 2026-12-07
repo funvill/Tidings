@@ -109,6 +109,7 @@ export function createFakeApi(): FakeApi {
     library_width: null,
     side_width: null,
     blurb_profile: null,
+    panels: "",
   });
   let settings: Settings = freshSettings();
   const disk = new Map<string, Stored>();
@@ -168,6 +169,10 @@ export function createFakeApi(): FakeApi {
       }),
       setColumns: vi.fn(async (library: number, side: number) => {
         settings = { ...settings, library_width: library, side_width: side };
+      }),
+      setPanels: vi.fn(async (panels: string) => {
+        JSON.parse(panels);
+        settings = { ...settings, panels };
       }),
       forgetRecent: vi.fn(async (path: string) => {
         settings = { ...settings, recent_books: settings.recent_books.filter((p) => p !== path) };
