@@ -90,7 +90,7 @@ const RUN_DAYS = 7;
 const LINE = 1.3;
 const TITLE_LAYOUT = 'title-page';
 /** The layout id of a spread that is only blank padding. */
-const BLANK_LAYOUT = 'blank-page';
+export const BLANK_LAYOUT = 'blank-page';
 
 // -------------------------------------------------------------------- dates
 
