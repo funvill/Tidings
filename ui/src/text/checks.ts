@@ -96,6 +96,8 @@ export const checksText = {
   levelWord: { error: "Error", warning: "Warning", note: "Note" } as Record<CheckLevel, string>,
   nothingToFix: "Nothing to fix",
   nothingToFixHint: "The book is ready to export.",
+  fontsWaiting: "Text checks wait for the fonts to load.",
+  coverageWaiting: "Checks for characters the fonts lack wait for the list of characters.",
   waiting: "Checking the book…",
   intro: "Errors stop the Blurb export; warnings and notes don't.",
   goTo: (sentence: string) => sentence,

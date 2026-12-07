@@ -28,6 +28,8 @@ interface ChecksState {
   open: boolean;
   /** The item a row last went to, so selecting it does not close the panel. */
   jumpedTo: string | null;
+  /** Checks the last run skipped: text layout until the fonts load, characters until their coverage is known. */
+  waiting: { fonts: boolean; coverage: boolean };
   show(): void;
   hide(): void;
 }
@@ -36,6 +38,7 @@ export const useChecks = create<ChecksState>()((set) => ({
   checks: null,
   open: false,
   jumpedTo: null,
+  waiting: { fonts: false, coverage: false },
   show: () => set({ open: true, jumpedTo: null }),
   hide: () => set({ open: false, jumpedTo: null }),
 }));
@@ -111,7 +114,7 @@ export function watchChecks(
   const run = () => {
     cancelIdle = null;
     waited = 0;
-    useChecks.setState({ checks: compute(measure, coverage) });
+    useChecks.setState({ checks: compute(measure, coverage), waiting: { fonts: measure === null, coverage: coverage === null } });
   };
   const fire = () => {
     timer = undefined;
@@ -150,12 +153,19 @@ export function useChecksWatcher(given?: Measure | null): void {
   useEffect(() => watchChecks(measure, coverageRecord(coverage)), [measure, coverage]);
 }
 
-/** Goes to a check's spread (or the cover) and selects its item; the panel stays open. */
+/**
+ * Goes to a check's spread (or the cover) and selects its item; the panel
+ * stays open. A row left over from before an edit whose item has gone only
+ * goes to the spread; the checks run again after that edit anyway.
+ */
 export function goToCheck(check: Check): void {
   const st = useBook.getState();
-  if (check.spreadIndex === null) return;
-  st.goToSpread(check.spreadIndex === "cover" ? COVER_INDEX : check.spreadIndex);
-  if (check.itemId !== null) {
+  if (check.spreadIndex === null || st.book === null) return;
+  const index = check.spreadIndex === "cover" ? COVER_INDEX : check.spreadIndex;
+  st.goToSpread(index);
+  const spread = index === COVER_INDEX ? st.book.cover : st.book.spreads[index];
+  const there = spread !== undefined && [...spread.frames, ...spread.texts].some((item) => item.id === check.itemId);
+  if (check.itemId !== null && there) {
     useChecks.setState({ jumpedTo: check.itemId });
     useBook.getState().selectItems([check.itemId]);
   }

@@ -27,7 +27,7 @@ function open(edit: (b: Book) => void = () => {}, missing: string[] = []): Book 
 }
 
 beforeEach(() => {
-  useChecks.setState({ checks: null, open: false, jumpedTo: null });
+  useChecks.setState({ checks: null, open: false, jumpedTo: null, waiting: { fonts: false, coverage: false } });
 });
 
 describe("watchChecks", () => {
@@ -106,6 +106,37 @@ describe("ChecksPanel", () => {
     await userEvent.click(within(warnings).getByRole("button", { name: "Warning: Page 10 has an empty frame." }));
     expect(useBook.getState().view.spreadIndex).toBe(5);
     expect(useBook.getState().selection.items).toEqual([empty!.id]);
+  });
+
+  it("a stale row whose item has gone goes to the spread and selects nothing", () => {
+    open();
+    goToCheck({ level: "warning", code: "empty-frame", spreadIndex: 4, itemId: "gone", text: "" });
+    expect(useBook.getState().view.spreadIndex).toBe(4);
+    expect(useBook.getState().selection.items).toEqual([]);
+  });
+
+  it("says the book is ready only when no check had to wait", () => {
+    open((b) => b.spreads[1]!.frames.push(frame("p1", 100)));
+    useChecks.setState({ checks: checksNow(null, null), waiting: { fonts: true, coverage: true } });
+    const view = render(<ChecksPanel />);
+    expect(screen.getByText("Nothing to fix")).toBeInTheDocument();
+    expect(screen.queryByText("The book is ready to export.")).toBeNull();
+    expect(screen.getByText("Text checks wait for the fonts to load.")).toBeInTheDocument();
+    expect(screen.getByText("Checks for characters the fonts lack wait for the list of characters.")).toBeInTheDocument();
+    view.unmount();
+    useChecks.setState({ checks: checksNow(measure, {}), waiting: { fonts: false, coverage: false } });
+    render(<ChecksPanel />);
+    expect(screen.getByText("The book is ready to export.")).toBeInTheDocument();
+  });
+
+  it("the watcher says which checks wait", () => {
+    open();
+    const stop = watchChecks(null, null, { compute: () => [] });
+    expect(useChecks.getState().waiting).toEqual({ fonts: true, coverage: true });
+    stop();
+    const again = watchChecks(measure, {}, { compute: () => [] });
+    expect(useChecks.getState().waiting).toEqual({ fonts: false, coverage: false });
+    again();
   });
 
   it("a row about the cover goes to the cover", () => {

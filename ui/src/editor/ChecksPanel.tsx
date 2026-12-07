@@ -23,6 +23,7 @@ export function byLevel(checks: readonly Check[]): Record<CheckLevel, Check[]> {
  */
 export function ChecksPanel() {
   const checks = useChecks((s) => s.checks);
+  const waiting = useChecks((s) => s.waiting);
   if (checks === null) return <p className="td-panel__hint">{checksText.waiting}</p>;
   const groups = byLevel(checks);
   const clean = groups.error.length === 0 && groups.warning.length === 0;
@@ -32,7 +33,9 @@ export function ChecksPanel() {
         <div className="td-checks__clean" role="status">
           <Icon name="check" size="lg" className="td-checks__clean-icon" />
           <h3 className="td-checks__clean-heading">{checksText.nothingToFix}</h3>
-          <p className="td-panel__hint">{checksText.nothingToFixHint}</p>
+          {!waiting.fonts && !waiting.coverage && <p className="td-panel__hint">{checksText.nothingToFixHint}</p>}
+          {waiting.fonts && <p className="td-panel__hint">{checksText.fontsWaiting}</p>}
+          {waiting.coverage && <p className="td-panel__hint">{checksText.coverageWaiting}</p>}
         </div>
       ) : (
         <p className="td-panel__hint">{checksText.intro}</p>
