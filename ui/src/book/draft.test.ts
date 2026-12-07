@@ -152,8 +152,15 @@ function checkInvariants(photos: DraftPhoto[], result: DraftResult, paper: Paper
   }
 }
 
-/** The aim a page holds, at most: the density, rounded up, and never more than 8 (the layouts run 1 to 8 without a gap). */
-const aimOf = (density: number) => Math.ceil(Math.min(density, 8));
+/** The plain layouts' photo counts: what the draft deals with the caption line off. */
+const PLAIN_COUNTS = [...new Set(BUILT_IN_LAYOUTS.filter((d) => d.scope === 'page' && !d.bleed && d.frames.length > 0 && !d.footerLines).map((d) => d.frames.length))].sort((a, b) => a - b);
+
+/** The photos a page aims for: the density when layouts hold the counts either side of it, else the fullest count not over it. */
+const aimFor = (density: number) =>
+  PLAIN_COUNTS.includes(Math.floor(density)) && PLAIN_COUNTS.includes(Math.ceil(density)) ? density : ([...PLAIN_COUNTS].reverse().find((c) => c <= density) ?? 1);
+
+/** The aim a page holds, at most: the aim, rounded up. */
+const aimOf = (density: number) => Math.ceil(aimFor(density));
 
 /**
  * With no target and room on the paper: no ordinary page holds more than the
@@ -183,7 +190,7 @@ function checkUntargeted(
   const byId = new Map(group.photos.map((p) => [p.id, p]));
   const mode = resolveGroupBy(group.photos, group.groupBy);
   const keyOf = (p: DraftPhoto) => (mode === 'none' ? 'all' : p.taken === null ? 'undated' : p.taken.slice(0, mode === 'day' ? 10 : 7));
-  const aim = Math.min(density, 8);
+  const aim = aimFor(density);
   const photosIn = new Map<string, number>();
   const pagesIn = new Map<string, number>();
   const features = new Set(r.features ?? []);
@@ -629,6 +636,20 @@ describe('makeDraft: layout choice', () => {
         if (Math.max(...def.frames.map((f) => f.y + f.h)) < 1 - 1e-9) continue;
         const bottom = Math.max(...page.frames.map((f) => f.rect.y + f.rect.h));
         expect(bottom, `page ${page.number} (${id})`).toBeCloseTo(FOLD - SETTINGS.margin, 6);
+      }
+    }
+  });
+
+  it('the dense setting puts 9 or more photos a page, with the caption line off and no strip left blank (I7)', () => {
+    const photos = library(160, 41, 1);
+    for (const density of [9, 12]) {
+      const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ density, groupBy: 'none' }), TITLE);
+      const counts = pagesOf(r).map((p) => photosOn(p).length);
+      expect(Math.max(...counts), `density ${density}`).toBeGreaterThanOrEqual(9);
+      for (const s of r.spreads) expect(s.texts.filter((t) => t.role === 'footer'), `density ${density}`).toEqual([]);
+      for (const page of pagesOf(r)) {
+        if (photosOn(page).length === 0) continue;
+        expect(page.frames.length, `density ${density} page ${page.number}`).toBe(photosOn(page).length);
       }
     }
   });

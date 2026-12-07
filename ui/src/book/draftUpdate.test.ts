@@ -178,6 +178,23 @@ describe('updateDraft', () => {
     expectSound(next);
   });
 
+  it('uses the draft\'s gallery: no empty frame and no blank caption strip, dense or default, for 1 to 12 new photos (I1)', () => {
+    for (const density of [6, 12]) {
+      const old = photos(160, { days: 1 });
+      const book = drafted(old, opts({ density }));
+      for (let n = 1; n <= 12; n++) {
+        const extra = photos(n, { days: 1, from: 160, prefix: 'n' });
+        const { book: next } = updateDraft(book, [...old, ...extra], LAYOUTS);
+        const label = `density ${density}, ${n} new`;
+        for (const s of next.spreads) {
+          expect(s.frames.filter((f) => f.photoId === null), label).toEqual([]);
+          expect(s.texts.filter((t) => t.role === 'footer'), label).toEqual([]);
+        }
+        expect(placedIds(next).filter((id) => id.startsWith('n')), label).toHaveLength(n);
+      }
+    }
+  });
+
   it('returns the same book and a zero summary when every photo is on a page', () => {
     const list = photos(30);
     const book = deepFreeze(drafted(list));

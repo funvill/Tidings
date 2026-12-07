@@ -51,6 +51,12 @@ const COUNTS: Record<string, number> = {
   'seven-side': 7,
   'seven-mixed': 7,
   'eight-tall': 8,
+  'grid-3x3': 9,
+  ten: 10,
+  eleven: 11,
+  'grid-3x4': 12,
+  'grid-4x3': 12,
+  'grid-4x4': 16,
 };
 
 /** The mixed layouts added for the draft: how many wide, tall and square frames each makes on a page. */

@@ -9,7 +9,7 @@
 // and photos always give the same result and no id is used twice.
 
 import { BLURB_12, maxPages } from './blurb';
-import { BLANK_LAYOUT, DEFAULT_DRAFT, footerFor, groupPhotos, makeDraft, orderPhotos, resolveGroupBy, type DraftOptions, type DraftPhoto } from './draft';
+import { BLANK_LAYOUT, DEFAULT_DRAFT, footerFor, galleryOf, groupPhotos, makeDraft, orderPhotos, resolveGroupBy, type DraftOptions, type DraftPhoto } from './draft';
 import { coverCrop } from './edit';
 import { applyLayout, inReadingOrder, onSide, textOnSide, type LayoutDef } from './layouts';
 import { pageCount, usedPhotoIds, type Book, type BookSettings, type Frame, type Rect, type Spread } from './model';
@@ -132,11 +132,6 @@ class Ids {
     for (const f of spread.frames) f.id = this.next('f');
     for (const t of spread.texts) t.id = this.next('t');
   }
-}
-
-/** The layouts an ordinary page of photos uses: page layouts with frames, no bleed. */
-function regularOf(layouts: readonly LayoutDef[]): LayoutDef[] {
-  return layouts.filter((d) => d.scope === 'page' && !d.bleed && d.frames.length > 0);
 }
 
 /** An empty spread as the draft leaves padding: no frames, the blank-page layout. */
@@ -371,7 +366,8 @@ class Updater {
     private readonly rank: Map<string, number>,
   ) {
     this.list = [...book.spreads];
-    this.regular = regularOf(layouts);
+    // The draft's own gallery: with the caption line off, no layout with a strip for one.
+    this.regular = galleryOf(layouts, options.footerFromPhotos).regular;
     this.counts = [...new Set(this.regular.map((d) => d.frames.length))].sort((a, b) => a - b);
     this.removed = new Set(book.removed ?? []);
     this.ids = new Ids(options.seed, idsIn([...book.spreads, book.cover]));
@@ -391,12 +387,16 @@ class Updater {
     return [...this.counts].reverse().find((c) => c <= this.options.density) ?? this.counts[0] ?? 1;
   }
 
+  /** The most photos a page takes with every smaller count a layout too, so any deal up to it fills its frames. */
   get most(): number {
-    return this.counts[this.counts.length - 1] ?? 0;
+    let n = 0;
+    while (this.counts.includes(n + 1)) n++;
+    return n;
   }
 
-  nextCount(over: number): number | undefined {
-    return this.counts.find((c) => c > over);
+  /** Whether every count is one a layout has, so no page is left with empty frames. */
+  hasLayouts(counts: readonly number[]): boolean {
+    return counts.every((c) => c === 0 || this.counts.includes(c));
   }
 
   only(index: number): Page | null {
@@ -583,7 +583,7 @@ class Updater {
     const n = photos.length;
     let candidates = this.regular.filter((d) => d.frames.length === n);
     if (candidates.length === 0) {
-      const next = this.nextCount(n) ?? this.most;
+      const next = this.counts.find((c) => c > n) ?? (this.counts[this.counts.length - 1] as number);
       candidates = this.regular.filter((d) => d.frames.length === next);
     }
     const fits = candidates.map((d) => this.fit(d, this.rectsOf(d, side, only), photos));
@@ -699,9 +699,10 @@ export function updateDraft(book: Book, photos: DraftPhoto[], layouts: LayoutDef
     if (pages.length > 0) {
       const now = pages.map((page) => u.photosOn(page));
       const base = Math.max(u.aim, ...now.map((n) => n.length));
-      const cap = u.nextCount(base) ?? base;
+      // One more photo a page, and only counts a layout has: never a larger layout with frames left empty.
+      const cap = base + 1;
       const all = [...now.flat(), ...rest].sort((a, b) => (rank.get(a.id) ?? 0) - (rank.get(b.id) ?? 0));
-      if (all.length <= pages.length * cap) {
+      if (all.length <= pages.length * cap && u.hasLayouts(evenCounts(all.length, pages.length))) {
         let at = 0;
         evenCounts(all.length, pages.length).forEach((n, k) => {
           const page = pages[k] as PageRef;

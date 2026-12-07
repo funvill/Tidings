@@ -136,6 +136,14 @@ export const BUILT_IN_LAYOUTS: LayoutDef[] = [
   def('seven-mixed', 'Three tall over four wide', [...grid(3, 1, { x: 0, y: 0, w: 1, h: 0.4 }), ...grid(2, 2, { x: 0, y: 0.4, w: 1, h: 0.6 })]),
   def('eight', 'Eight photos', grid(2, 4)),
   def('eight-tall', 'Eight tall photos', grid(4, 2)),
+  // Plain grids with no caption line, so the dense setting reaches 9 or more a page with the line off.
+  // Ten and eleven keep the counts 1 to 12 without a gap, so a dense page is never dealt a count no layout has.
+  def('grid-3x3', '3 × 3 grid', grid(3, 3)),
+  def('ten', 'Ten photos', rows([3, 4, 3])),
+  def('eleven', 'Eleven photos', rows([4, 3, 4])),
+  def('grid-3x4', '3 × 4 grid', grid(3, 4)),
+  def('grid-4x3', '4 × 3 grid', grid(4, 3)),
+  def('grid-4x4', '4 × 4 grid', grid(4, 4)),
   def('grid-5x5-text', '5 × 5 grid with caption line', grid(5, 5), withFooter),
   def('captions-5x4', '5 × 4 grid with a caption under each photo', grid(5, 4), {
     captions: true,

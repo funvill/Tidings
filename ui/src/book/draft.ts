@@ -274,7 +274,7 @@ function dealCounts(count: number, pages: number, available: readonly number[], 
 /** A feature page: one photo on a page of its own, or one across a spread. */
 type Feature = 'single' | 'spread';
 
-interface Gallery {
+export interface Gallery {
   regular: LayoutDef[];
   counts: number[];
   /** Page layouts of one frame, bleeding ones too: where a favourite may go. */
@@ -283,7 +283,8 @@ interface Gallery {
   spread: LayoutDef | null;
 }
 
-function galleryOf(all: readonly LayoutDef[], footers: boolean): Gallery {
+/** The layouts the draft deals with: with no caption line from the photos, none with a strip for one. Update draft uses the same. */
+export function galleryOf(all: readonly LayoutDef[], footers: boolean): Gallery {
   // With no caption line from the photos, a layout with a strip for one would leave it blank.
   const plain = all.filter((d) => !d.footerLines && !d.texts.some((t) => t.role === 'footer'));
   const usable = (list: readonly LayoutDef[]) => list.some((d) => d.scope === 'page' && !d.bleed && d.frames.length > 0);
