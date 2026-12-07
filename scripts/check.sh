@@ -34,8 +34,9 @@ step "Third-party notices"
 # The licence rules, then whether notices/THIRD-PARTY-NOTICES.txt still
 # matches the crates and packages the program ships (offline once Cargo has
 # fetched them). After a dependency changes, run scripts/notices.sh.
-# Also that build-installer.sh never prints the signing key, even traced.
-node --test scripts/notices.test.mjs scripts/build-installer.test.mjs
+# Also that build-installer.sh never prints the signing key, even traced,
+# and that release.sh refuses a bad release (in throwaway repositories).
+node --test scripts/notices.test.mjs scripts/build-installer.test.mjs scripts/release.test.mjs
 node scripts/notices.mjs --check
 
 step "Page types"
