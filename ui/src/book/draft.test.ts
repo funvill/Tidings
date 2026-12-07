@@ -940,3 +940,26 @@ describe('makeDraft: crop quality', () => {
     }
   });
 });
+
+describe('makeDraft: another variation', () => {
+  it('a new seed gives a different book of an ordinary library, as good as the first', () => {
+    const rnd = mulberry32(77);
+    const photos = Array.from({ length: 120 }, (_, i) => {
+      const tall = rnd() < 0.35;
+      return photo(`v${i}`, { width: tall ? 2000 : 3000, height: tall ? 3000 : 2000, taken: dayStamp(Math.floor(rnd() * 365), Math.floor(rnd() * 24)) });
+    });
+    const shape = (r: DraftResult) => pagesOf(r).map((p) => `${layoutOf(p)}:${photosOn(p).join(',')}`).join('|');
+    const books = [1, 2, 3, 4, 5, 6, 7, 8].map((seed) => makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ seed }), TITLE));
+    const first = shape(books[0]!);
+    const differ = books.slice(1).filter((r) => shape(r) !== first).length;
+    expect(differ).toBeGreaterThanOrEqual(6);
+    books.forEach((r, i) => {
+      checkInvariants(photos, r, 'premium-matte', `seed ${i + 1}`);
+      checkUntargeted(r, 6, 'premium-matte', `seed ${i + 1}`, { photos, groupBy: 'auto' });
+      const q = quality(photos, r);
+      expect(q.halfShare, `seed ${i + 1}`).toBeLessThan(0.2);
+      expect(q.featureOverHalf - q.featureOverHalfTooWide, `seed ${i + 1}`).toBe(0);
+    });
+    expect(makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ seed: 3 }), TITLE)).toEqual(books[2]);
+  });
+});

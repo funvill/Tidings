@@ -72,8 +72,15 @@ const BAD_FIT = Math.log(2);
 const NEAR_TIE = 0.1;
 /** What one photo a page more or fewer than the even deal costs, against the crops it saves (as share of a photo). */
 const UNEVEN = 0.08;
-/** The most the seed adds to a page's cost, to break ties between page breaks. */
-const TIE_BREAK = 0.02;
+/**
+ * The most the seed adds to a page's cost (as share of a photo cropped away).
+ * Page breaks that crop within about this much of each other count as alike,
+ * so the seed chooses among them, and Another variation (the next seed) moves
+ * where a group's fuller and emptier pages fall. It is more than two steps
+ * from even, so the seed may also choose aim − 1 / aim + 1 splits that crop
+ * about as well.
+ */
+const TIE_BREAK = 0.35;
 /** A swap that puts photos back in date order may cost this much shape mismatch (as |ln ratio|): about the gap's effect on a frame. */
 const SWAP_SLACK = 0.05;
 /** A footer names the days when they span at most this many; otherwise the months. */
