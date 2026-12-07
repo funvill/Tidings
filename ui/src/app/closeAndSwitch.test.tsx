@@ -6,6 +6,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
+import { COVER_INDEX } from "../book/cover";
 import { useBook } from "../book/store";
 import { BOOK_PATH, fake, makeBook, openInApp } from "../test/book";
 import { exportStarted } from "./exportRun";
@@ -41,6 +42,20 @@ describe("text still being typed", () => {
     await waitFor(() => expect(api.windowCloseNow).toHaveBeenCalled());
     expect(titleOnDisk(BOOK_PATH)).toBe("Typed before closing");
     field.remove();
+  });
+
+  it("is saved from the cover's spine width field when the window closes with no blur", async () => {
+    await makeBook();
+    await openInApp();
+    act(() => useBook.getState().goToSpread(COVER_INDEX));
+    const field = await screen.findByRole("textbox", { name: "Blurb's spine width (pt)" });
+    await userEvent.click(field);
+    await userEvent.type(field, "40");
+    expect(field).toHaveFocus();
+    act(() => fake.control.emitCloseRequested());
+    await waitFor(() => expect(api.windowCloseNow).toHaveBeenCalled());
+    const saved = JSON.parse(fake.control.readBook(BOOK_PATH)!.docJson) as { settings: { spineOverride: number | null } };
+    expect(saved.settings.spineOverride).toBe(40);
   });
 
   it("is saved when the book is closed", async () => {
@@ -107,6 +122,19 @@ describe("after a failed save", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
     await waitFor(() => expect(useBook.getState().path).toBe(OTHER));
     expect(api.windowCloseNow).not.toHaveBeenCalled();
+  });
+});
+
+describe("closing the window during an export", () => {
+  it("says the export is being stopped first, and closes once it has", async () => {
+    await makeBook();
+    await openInApp();
+    const finished = exportStarted(vi.fn());
+    act(() => fake.control.emitCloseRequested());
+    expect(await screen.findByText("Stopping the export first. Tidings closes once it has stopped.")).toBeInTheDocument();
+    expect(api.windowCloseNow).not.toHaveBeenCalled();
+    finished();
+    await waitFor(() => expect(api.windowCloseNow).toHaveBeenCalled());
   });
 });
 
