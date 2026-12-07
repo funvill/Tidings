@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { previewUrl } from "../api";
+import { previewUrl, thumbUrl } from "../api";
 import { newBook, type Book, type Frame } from "../book/model";
 import type { Measure } from "../book/textLayout";
 import { photoRecord } from "../test/book";
@@ -223,6 +223,17 @@ describe("SpreadView", () => {
     const badge = f.querySelector(".td-frame__badge") as HTMLElement;
     expect(badge.querySelector(".td-icon")).not.toBeNull();
     expect(badge).toHaveAttribute("title", "Low resolution, 90 DPI");
+  });
+
+  it("shows the small thumbnail behind the preview while the preview loads", () => {
+    const book = bookWith(2, [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "a")]);
+    const { container } = show(book, 2);
+    const img = container.querySelector("img") as HTMLImageElement;
+    expect(img.getAttribute("src")).toBe(previewUrl("a", 7));
+    expect(img.style.backgroundImage).toContain(thumbUrl("a", 7));
+    expect(img.style.backgroundSize).toBe("100% 100%");
+    // The stage's photos are always wanted, so they load at once.
+    expect(img).not.toHaveAttribute("loading", "lazy");
   });
 
   it("says when a preview can't be shown, with an icon and words", () => {

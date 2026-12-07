@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { previewUrl, type PhotoRecord } from "../api";
+import { previewUrl, thumbUrl, type PhotoRecord } from "../api";
 import { LOW_DPI_WARN } from "../book/dpi";
 import { Icon } from "../icons";
 import { editorText } from "../text/editor";
@@ -22,11 +22,17 @@ const preview = (p: PhotoRecord) => previewUrl(p.id, p.modified);
  * What a frame prints: its border fill, then its photo in a window cut to
  * the printed rect, the whole picture placed behind it by the crop. Drawn in
  * spread space; no interaction here.
+ *
+ * A preview shows the small thumbnail, usually made already, as its
+ * background until the preview itself has loaded and covers it. A picture
+ * given by `url` (the strip's thumbnails) loads only when it comes near the
+ * view.
  */
-export const FramePicture = memo(function FramePicture({ drawing, photo, zoom, url = preview, sayFailure = true }: FramePictureProps) {
+export const FramePicture = memo(function FramePicture({ drawing, photo, zoom, url, sayFailure = true }: FramePictureProps) {
   const [failed, setFailed] = useState<string | null>(null);
   const shown = drawing.photo;
-  const src = photo === undefined ? null : url(photo);
+  const src = photo === undefined ? null : (url ?? preview)(photo);
+  const behind = url === undefined && photo !== undefined ? `url("${thumbUrl(photo.id, photo.modified)}")` : undefined;
   return (
     <>
       {drawing.border !== null && (
@@ -39,11 +45,13 @@ export const FramePicture = memo(function FramePicture({ drawing, photo, zoom, u
             alt=""
             draggable={false}
             decoding="async"
+            loading={url === undefined ? undefined : "lazy"}
             style={{
               left: px(-shown.crop.x * (shown.rect.w / shown.crop.w), zoom),
               top: px(-shown.crop.y * (shown.rect.h / shown.crop.h), zoom),
               width: px(shown.rect.w / shown.crop.w, zoom),
               height: px(shown.rect.h / shown.crop.h, zoom),
+              ...(behind === undefined ? {} : { backgroundImage: behind, backgroundSize: "100% 100%" }),
             }}
             onError={() => setFailed(src)}
           />

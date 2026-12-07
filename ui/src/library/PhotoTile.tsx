@@ -75,6 +75,7 @@ export const PhotoTile = memo(function PhotoTile({
           src={url}
           alt=""
           draggable={false}
+          loading="lazy"
           decoding="async"
           onError={() => {
             noteThumbFailure(url);
