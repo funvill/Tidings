@@ -13,6 +13,8 @@ import {
   type MenuEntry,
 } from "../controls";
 import { Icon } from "../icons";
+import { BookSettingsDialog } from "../editor/BookSettingsDialog";
+import { openBookSettings, useBookSettings } from "../editor/bookSettingsState";
 import { ChecksButton } from "../editor/ChecksPanel";
 import { useChecks, useChecksWatcher } from "../editor/checksState";
 import { useDraftPanel } from "../editor/draftState";
@@ -189,6 +191,7 @@ export function BookWindow() {
   // Another book opens on its Book panel.
   useEffect(() => () => useDraftPanel.getState().hide(), []);
   useEffect(() => () => useChecks.getState().hide(), []);
+  useEffect(() => () => useBookSettings.setState({ open: false }), []);
   // The print checks, worked out again after each change.
   useChecksWatcher();
 
@@ -221,6 +224,7 @@ export function BookWindow() {
   const menu: MenuEntry[] = [
     { id: "copy", label: bookText.saveCopy, icon: "copy", onSelect: () => void copy() },
     { id: "rename", label: bookText.rename, icon: "pencil", onSelect: () => setRenaming(true) },
+    { id: "book-settings", label: editorText.bookSettingsButton, icon: "sliders", onSelect: openBookSettings },
     "separator",
     {
       id: "theme",
@@ -272,6 +276,9 @@ export function BookWindow() {
             disabledReason={canRedo ? undefined : bookText.nothingToRedo}
             onClick={() => useBook.getState().redo()}
           />
+          <Button size="sm" icon="sliders" onClick={openBookSettings}>
+            {editorText.bookSettings}
+          </Button>
           <Button
             size="sm"
             aria-pressed={draftOpen}
@@ -368,6 +375,7 @@ export function BookWindow() {
       </div>
       {renaming && <RenameDialog title={title} onClose={() => setRenaming(false)} />}
       <ExportDialog open={exporting} onClose={() => setExporting(false)} />
+      <BookSettingsDialog />
     </div>
   );
 }

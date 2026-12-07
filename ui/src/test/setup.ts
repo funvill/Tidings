@@ -7,6 +7,7 @@ import { useSettingsOpen } from "../app/appMenu";
 import { resetSession } from "../app/session";
 import { resetCoverage } from "../editor/coverage";
 import { useDrag } from "../editor/dragStore";
+import { useBookSettings } from "../editor/bookSettingsState";
 import { useDraftPanel } from "../editor/draftState";
 import { forgetPanelLayout } from "../editor/panelLayout";
 import { resetSavedLayouts } from "../editor/savedLayouts";
@@ -35,6 +36,7 @@ afterEach(() => {
   useToasts.setState({ toasts: [] });
   useDraftPanel.getState().hide();
   useSettingsOpen.setState({ open: false });
+  useBookSettings.setState({ open: false });
   // The shared fake shell starts every test empty.
   (api as FakeApi).control.reset();
 });
