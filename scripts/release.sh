@@ -9,7 +9,8 @@
 #
 # It refuses, before writing anything: a version that is not MAJOR.MINOR.PATCH
 # or lower than the current one, a branch other than main, uncommitted
-# changes, an existing tag, and an empty "## Unreleased" in CHANGELOG.md.
+# changes to tracked files, a main that differs from origin's (it fetches
+# origin main to compare), an existing tag, and an empty "## Unreleased" in CHANGELOG.md.
 # The current version itself is accepted while it has no tag (the first
 # release, 0.1.0): then only the changelog changes.
 #
@@ -82,7 +83,17 @@ fi
 branch=$(git symbolic-ref -q --short HEAD || echo "(no branch)")
 [ "$branch" = main ] || fail "on the branch $branch, not main. A release is made from main."
 
-[ -z "$(git status --porcelain)" ] || fail "there are uncommitted changes. Commit or put them aside first."
+# Untracked files are left alone: only the release's own files are committed.
+[ -z "$(git status --porcelain --untracked-files=no)" ] || fail "there are uncommitted changes. Commit or put them aside first."
+
+# The release commit goes on top of what GitHub has, and nothing else: a
+# local commit that is not pushed, or one that was pushed from elsewhere
+# and not pulled, is refused.
+git fetch -q origin main || fail "could not fetch main from origin. A release needs origin's main to compare with."
+local_head=$(git rev-parse HEAD)
+remote_head=$(git rev-parse FETCH_HEAD)
+[ "$local_head" = "$remote_head" ] ||
+  fail "main is not the same as origin/main (here ${local_head:0:12}, origin ${remote_head:0:12}). Push or pull first."
 
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
   fail "the tag $tag already exists."

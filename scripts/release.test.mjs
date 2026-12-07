@@ -67,7 +67,8 @@ function git(repo, env, ...args) {
   return r.stdout.trim();
 }
 
-// A repository on main with one commit, holding a copy of the script.
+// A repository on main with one commit, holding a copy of the script, and
+// a bare repository beside it as its origin, already holding main.
 function fixture({ changelog = CHANGELOG } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "tidings-release-"));
   const repo = path.join(root, "repo");
@@ -81,7 +82,11 @@ function fixture({ changelog = CHANGELOG } = {}) {
   git(repo, env, "init", "-q", "-b", "main");
   git(repo, env, "add", ".");
   git(repo, env, "commit", "-q", "-m", "Start");
-  return { root, repo, env };
+  const origin = path.join(root, "origin.git");
+  git(root, env, "init", "-q", "--bare", "-b", "main", origin);
+  git(repo, env, "remote", "add", "origin", origin);
+  git(repo, env, "push", "-q", "origin", "main");
+  return { root, repo, env, origin };
 }
 
 function release(fx, ...args) {
@@ -238,11 +243,67 @@ test("versions compare as numbers, not text", () => {
   }
 });
 
-test("a dirty tree is refused", () => {
+test("a changed tracked file is refused", () => {
+  const fx = fixture();
+  try {
+    fs.appendFileSync(path.join(fx.repo, "CHANGELOG.md"), "- A stray edit.\n");
+    const r = release(fx, "0.2.0");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /uncommitted changes/);
+    assert.equal(read(fx, "Cargo.toml"), CARGO);
+    assert.equal(git(fx.repo, fx.env, "tag", "--list"), "");
+    assert.equal(git(fx.repo, fx.env, "rev-list", "--count", "HEAD"), "1");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("untracked files are ignored and left out of the commit", () => {
   const fx = fixture();
   try {
     fs.writeFileSync(path.join(fx.repo, "stray.txt"), "x");
-    refused(fx, release(fx, "0.2.0"), /uncommitted changes/);
+    const r = release(fx, "0.2.0");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(git(fx.repo, fx.env, "show", "--name-only", "--format=", "HEAD").split("\n").sort(), ["CHANGELOG.md", "Cargo.toml"]);
+    assert.equal(git(fx.repo, fx.env, "status", "--porcelain"), "?? stray.txt");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("main ahead of origin/main is refused", () => {
+  const fx = fixture();
+  try {
+    git(fx.repo, fx.env, "commit", "-q", "--allow-empty", "-m", "Not pushed");
+    const r = release(fx, "0.2.0");
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /not the same as origin\/main/);
+    assert.equal(read(fx, "Cargo.toml"), CARGO);
+    assert.equal(git(fx.repo, fx.env, "tag", "--list"), "");
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("main behind origin/main is refused, after fetching it", () => {
+  const fx = fixture();
+  try {
+    // Someone else pushes to main; this clone has not fetched it.
+    const other = path.join(fx.root, "other");
+    git(fx.root, fx.env, "clone", "-q", fx.origin, other);
+    git(other, fx.env, "commit", "-q", "--allow-empty", "-m", "Elsewhere");
+    git(other, fx.env, "push", "-q", "origin", "main");
+    refused(fx, release(fx, "0.2.0"), /not the same as origin\/main/);
+  } finally {
+    cleanup(fx);
+  }
+});
+
+test("a repository whose origin cannot be fetched is refused", () => {
+  const fx = fixture();
+  try {
+    git(fx.repo, fx.env, "remote", "set-url", "origin", path.join(fx.root, "missing.git"));
+    refused(fx, release(fx, "0.2.0"), /could not fetch main from origin/);
   } finally {
     cleanup(fx);
   }
