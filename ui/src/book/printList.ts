@@ -42,8 +42,9 @@ import type { PrintItem } from '../api/bindings/PrintItem';
 import type { PrintJob } from '../api/bindings/PrintJob';
 import type { PrintPage } from '../api/bindings/PrintPage';
 import type { RectPt } from '../api/bindings/RectPt';
-import { BLURB_12, coverPanels, pageSide, pageTrimBox } from './blurb';
-import { boundsFor, coverCrop, fitCrop } from './edit';
+import { BLURB_12, pageSide, pageTrimBox } from './blurb';
+import { bookSpine, coverGeometry } from './cover';
+import { coverCrop, fitCrop } from './edit';
 import { pageCount, type Book, type BookSettings, type Color, type Crop, type Frame, type Rect, type Spread, type TextStyle } from './model';
 import { ASCENT, cleanText, layoutText, LINE_HEIGHT, type Measure } from './textLayout';
 
@@ -386,11 +387,10 @@ function spreadOuter(book: Book, spreadIndex: number): OuterTrim {
   return { top: 0, bottom: TRIM, left: has.left ? 0 : null, right: has.right ? 2 * TRIM : null };
 }
 
-/** The cover's trim inside its wrap, in cover space. */
+/** The cover's trim, in cover space (cover.ts): the origin is its top-left. */
 function coverOuter(book: Book): OuterTrim {
-  const { coverWrap, coverTrimH } = BLURB_12;
-  const panels = coverPanels(spineOf(book));
-  return { top: coverWrap, bottom: coverWrap + coverTrimH, left: coverWrap, right: panels.front.x + panels.front.w };
+  const { trim } = coverGeometry(spineOf(book));
+  return { top: trim.y, bottom: trim.y + trim.h, left: trim.x, right: trim.x + trim.w };
 }
 
 const isSpread = (book: Book, spreadIndex: number) => Number.isInteger(spreadIndex) && spreadIndex >= 0 && spreadIndex < book.spreads.length;
@@ -422,7 +422,7 @@ export function hasBorder(book: Book, spreadIndex: number, frame: Frame): boolea
 export function printedFrame(book: Book, spreadIndex: number, frame: Frame, photo: { width: number; height: number } | undefined): PrintedFrame {
   const space: FrameSpace = isSpread(book, spreadIndex)
     ? { outer: spreadOuter(book, spreadIndex), bleed: BLEED, fold: null }
-    : { outer: coverOuter(book), bleed: 0, fold: null };
+    : { outer: coverOuter(book), bleed: BLURB_12.coverWrap, fold: null };
   return frameGeometry(book.settings, frame, photo, space);
 }
 
@@ -497,26 +497,26 @@ function trimMarks(page: { width: number; height: number; trim: Rect }): PrintIt
   return marks.filter(usable).map((rect) => ({ Fill: { rect, color: SRGB_BLACK } }));
 }
 
-/** The cover's spine: the override, else the table's, else none for a page count the table refuses. */
+/** The cover's spine: the override, else the table's (bookSpine). */
 function spineOf(book: Book): number {
-  const { coverBoardW, coverWrap } = BLURB_12;
-  return Math.max(0, boundsFor(book, -1).w - 2 * (coverBoardW + coverWrap));
+  return bookSpine(book).pt;
 }
 
 function coverRegion(book: Book, panel: 'front' | 'back', b: number): { region: Region; trim: RectPt } {
-  const spine = spineOf(book);
-  const panels = coverPanels(spine);
-  const p = panels[panel];
+  const g = coverGeometry(spineOf(book));
+  const p = g[panel];
   const cover = book.cover;
   const paper = (panel === 'front' ? cover.paper.right : cover.paper.left) ?? book.settings.paperColor;
+  const outer = coverOuter(book);
   const region: Region = {
     spread: cover,
     paper,
     offset: { x: b - p.x, y: b - p.y },
     width: p.w + 2 * b,
     height: p.h + 2 * b,
-    // The cover's own trim decides a frame's border; cover frames are not extended (the cover has its wrap).
-    space: { outer: coverOuter(book), bleed: 0, fold: null },
+    // The cover's own trim decides a frame's border; a frame at the panel's top,
+    // bottom or outer edge runs into the page's bleed, never at the spine fold.
+    space: { outer: { ...outer, left: panel === 'back' ? outer.left : null, right: panel === 'front' ? outer.right : null }, bleed: b, fold: null },
     inks: 'srgb',
     onPage: () => true,
   };

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { PrintItem } from '../api/bindings/PrintItem';
 import type { PrintJob } from '../api/bindings/PrintJob';
-import { coverPanels, spinePt } from './blurb';
+import { spinePt } from './blurb';
+import { coverGeometry } from './cover';
 import { applyLayout, BUILT_IN_LAYOUTS, type LayoutDef } from './layouts';
 import { newBook, type Book, type Frame, type Rect, type TextBox } from './model';
 import { blurbPagesJob, CAPTION_LINE, frameParts, hasBorder, pageItems, plainJob, printedFrame, type PrintContext } from './printList';
@@ -362,7 +363,7 @@ describe('plainJob', () => {
   it('with covers puts the front panel first and the back panel last', () => {
     const b = book();
     const spine = spinePt('premium-matte', 20);
-    const { front, back } = coverPanels(spine);
+    const { front, back } = coverGeometry(spine);
     b.cover.frames.push(frame({ x: front.x + 100, y: front.y + 100, w: 200, h: 150 }, 'p1'));
     b.cover.frames.push(frame({ x: back.x + 300, y: back.y + 50, w: 200, h: 150 }, 'p2', { border: false }));
     const job = plainJob(b, ctx, { bleed: false, marks: false, covers: true });
@@ -777,10 +778,12 @@ describe('printedFrame', () => {
     expect(printedFrame(b, 1, f, undefined)).toEqual({ border: null, photo: null, caption: { x: 100, y: 250, w: 200, h: 14.4 } });
   });
 
-  it('on the cover, nothing is extended', () => {
+  it('on the cover, a frame at the trim runs out into the 22 pt wrap and nothing extends at the spine folds', () => {
     const b = book();
     const f = frame({ x: 0, y: 0, w: 300, h: 200 }, 'p2', { border: false });
-    expect(printedFrame(b, -1, f, { width: 1500, height: 1000 }).photo!.rect).toEqual({ x: 0, y: 0, w: 300, h: 200 });
+    expect(printedFrame(b, -1, f, { width: 1500, height: 1000 }).photo!.rect).toEqual({ x: -22, y: -22, w: 322, h: 222 });
+    const atFold = frame({ x: 858 + 33, y: 100, w: 300, h: 200 }, 'p2', { border: false });
+    expect(printedFrame(b, -1, atFold, { width: 1500, height: 1000 }).photo!.rect).toEqual({ x: 891, y: 100, w: 300, h: 200 });
   });
 });
 

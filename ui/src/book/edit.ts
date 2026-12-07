@@ -9,7 +9,8 @@
 // to null.
 
 import { current, isDraft } from 'immer';
-import { BLURB_12, coverSize, maxPages, spinePt } from './blurb';
+import { BLURB_12, coverSize, maxPages } from './blurb';
+import { bookSpine } from './cover';
 import { applyLayout, inReadingOrder, layoutsFor, onSide, shuffleLayout, textOnSide, type LayoutDef } from './layouts';
 import { pageCount, usedPhotoIds, type Book, type BookSettings, type Color, type Crop, type Frame, type Rect, type Spread, type TextBox, type TextStyle } from './model';
 import type { Handle } from './snap';
@@ -23,21 +24,15 @@ export const MIN_SIZE = 18;
  * Where items may be on a spread: the trim plus bleed on every side but the
  * binding. The first spread has only its right page and the last only its
  * left, so the missing page is outside the bounds. Index -1 is the cover,
- * which has its own space: the whole cover PDF rectangle, wrap included.
+ * which has its own space (cover.ts): the origin at the trim's top-left and
+ * the whole cover PDF rectangle, wrap included, as the bounds.
  */
 export function boundsFor(book: Book, spreadIndex: number): Rect {
   const { bleed, trim } = BLURB_12;
   if (spreadIndex < 0 || spreadIndex >= book.spreads.length) {
-    let spine = book.settings.spineOverride ?? 0;
-    if (book.settings.spineOverride === null) {
-      try {
-        spine = spinePt(book.settings.paper, pageCount(book));
-      } catch {
-        spine = 0;
-      }
-    }
-    const { w, h } = coverSize(spine);
-    return { x: 0, y: 0, w, h };
+    const { w, h } = coverSize(bookSpine(book).pt);
+    const wrap = BLURB_12.coverWrap;
+    return { x: -wrap, y: -wrap, w, h };
   }
   const x0 = spreadIndex === 0 ? trim : -bleed;
   const x1 = spreadIndex === book.spreads.length - 1 ? trim : 2 * trim + bleed;

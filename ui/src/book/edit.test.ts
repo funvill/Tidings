@@ -524,7 +524,10 @@ describe('bounds', () => {
 
   it('the cover has its own, larger space and an item does not jump', () => {
     const b = bookOf12();
-    const w = boundsFor(b, -1).w;
+    // cover space: the origin at the trim's top-left, the 22 pt wrap beyond every edge
+    const bounds = boundsFor(b, -1);
+    expect([bounds.x, bounds.y, bounds.h]).toEqual([-22, -22, 918]);
+    const w = bounds.w;
     expect(w).toBeGreaterThan(1760);
     const id = addFrame(b, b.cover.id, R(1750, 400), null);
     expect(frameOf(b, id).rect.x).toBe(1750);
@@ -532,8 +535,8 @@ describe('bounds', () => {
     expect(frameOf(b, id).rect).toEqual(R(1750, 400));
     resizeItem(b, id, 'e', 0, 0);
     expect(frameOf(b, id).rect).toEqual(R(1750, 400));
-    const t = addTextBox(b, b.cover.id, R(1760, 100));
-    expect(b.cover.texts.find((x) => x.id === t)!.rect.x).toBe(1760);
+    const t = addTextBox(b, b.cover.id, R(1740, 100));
+    expect(b.cover.texts.find((x) => x.id === t)!.rect.x).toBe(1740);
   });
 });
 
