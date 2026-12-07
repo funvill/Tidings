@@ -3,9 +3,12 @@ import { editsText, overlayOpen } from "../app/overlay";
 import { spreadPages } from "../book/model";
 import { useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
+import { checksText } from "../text/checks";
 import { editorText } from "../text/editor";
 import { useBookFonts } from "./bookFonts";
 import { BookPanel } from "./BookPanel";
+import { ChecksPanel } from "./ChecksPanel";
+import { useChecks } from "./checksState";
 import { DraftPanel } from "./DraftPanel";
 import { useDraftPanel } from "./draftState";
 import { PagePanel } from "./PagePanel";
@@ -35,11 +38,15 @@ export function SidePanel({ measure: given }: SidePanelProps) {
   const headingId = useId();
 
   const draftOpen = useDraftPanel((s) => s.open);
+  const checksOpen = useChecks((s) => s.open);
 
   useEffect(() => void loadSavedLayouts(), []);
   // Selecting something on the pages shows its panel in place of the Draft.
   useEffect(() => {
     if (items.length > 0 || page !== null) useDraftPanel.getState().hide();
+    // The Checks panel stays for the item one of its rows went to.
+    const jumped = useChecks.getState().jumpedTo;
+    if (page !== null || (items.length > 0 && !(items.length === 1 && items[0] === jumped))) useChecks.getState().hide();
   }, [items, page]);
   // Escape goes back from the Draft or a page to the Book wherever the focus
   // is (the strip, a control in this panel), unless a key handler, a menu or
@@ -71,7 +78,10 @@ export function SidePanel({ measure: given }: SidePanelProps) {
 
   let heading: string;
   let body: ReactNode;
-  if (draftOpen) {
+  if (checksOpen) {
+    heading = checksText.panel;
+    body = <ChecksPanel />;
+  } else if (draftOpen) {
     heading = editorText.panelDraft;
     body = <DraftPanel book={book} />;
   } else if (frame !== undefined) {

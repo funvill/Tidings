@@ -1,0 +1,118 @@
+/* The Checks panel. A level is told by its icon and word; its row has a
+   tint and an even border all round, never a bar down one side. */
+
+.td-checks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.td-checks__clean {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-5) 0;
+  text-align: center;
+}
+
+.td-checks__clean-icon {
+  color: var(--ok);
+}
+
+.td-checks__clean-heading {
+  font: var(--text-lg);
+  color: var(--text);
+}
+
+.td-checks__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.td-checks__heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--text-sm);
+  font-weight: 600;
+  color: var(--text);
+}
+
+.td-checks__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.td-checks__row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  font: var(--text-sm);
+  color: var(--text);
+  text-align: start;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+button.td-checks__row {
+  cursor: pointer;
+}
+
+button.td-checks__row:hover {
+  border-color: var(--line-strong);
+}
+
+.td-checks__row--error {
+  background: var(--error-soft);
+}
+
+.td-checks__row--warning {
+  background: var(--warn-soft);
+}
+
+.td-checks__row--note {
+  background: var(--info-soft);
+}
+
+.td-checks__icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.td-checks__icon--error {
+  color: var(--error);
+}
+
+.td-checks__icon--warning {
+  color: var(--warn);
+}
+
+.td-checks__icon--note {
+  color: var(--select);
+}
+
+.td-checks__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.td-checks__button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.td-checks__count {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}

@@ -12,6 +12,8 @@ import {
   type MenuEntry,
 } from "../controls";
 import { Icon } from "../icons";
+import { ChecksButton } from "../editor/ChecksPanel";
+import { useChecks, useChecksWatcher } from "../editor/checksState";
 import { useDraftPanel } from "../editor/draftState";
 import { ExportDialog } from "../editor/ExportDialog";
 import { PageStrip } from "../editor/PageStrip";
@@ -182,6 +184,9 @@ export function BookWindow() {
   useEffect(() => watchMissingOnFocus(), []);
   // Another book opens on its Book panel.
   useEffect(() => () => useDraftPanel.getState().hide(), []);
+  useEffect(() => () => useChecks.getState().hide(), []);
+  // The print checks, worked out again after each change.
+  useChecksWatcher();
 
   const copy = async () => {
     const to = await api.pickNewBook(bookText.copySuggestion(title));
@@ -273,11 +278,13 @@ export function BookWindow() {
                 return;
               }
               useBook.getState().selectItems([]);
+              useChecks.getState().hide();
               useDraftPanel.getState().show();
             }}
           >
             {editorText.draftButton}
           </Button>
+          <ChecksButton />
           <Button kind="primary" size="sm" onClick={() => setExporting(true)}>
             {exportDialogText.button}
           </Button>

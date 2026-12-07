@@ -265,6 +265,11 @@ export const useBook = create<BookState>()((set, get) => {
   };
 });
 
+/** Whether a run of changes sharing a key (a slider dragged, a field typed in) is open, until `settle()`. */
+export function runOpen(): boolean {
+  return runKey !== null;
+}
+
 /** Saves the open book now if it has unsaved edits. Call before the window closes. */
 export function flushAutosave(): Promise<void> {
   return flushHook?.() ?? Promise.resolve();
