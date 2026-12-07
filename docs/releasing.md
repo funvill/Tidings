@@ -2,7 +2,7 @@
 
 How Tidings is packaged, how it updates itself, and the steps the owner takes to publish a version. Design section 12 decided the shape: installers as Owlbum's, the updater as Owlbum's, and the signing key and the first release left to the owner. Owlbum's own account of the same work is its `docs/08-desktop-and-release.md`; where Tidings differs, this file says so.
 
-Nothing in the repository creates a signing key, a tag or a release. Every step under [Publishing a version](#publishing-a-version) is done by a person.
+Nothing in the repository creates a signing key or publishes a release. A person makes the key once, runs `scripts/release.sh` to commit and tag a version, and pushes the tag; GitHub Actions then builds a **draft** release, which a person tests and publishes (see [Publishing a version](#publishing-a-version)).
 
 ## What ships
 
@@ -75,71 +75,123 @@ The updater cannot work without a key pair; it verifies every download and this 
 
 | Item | Where it lives |
 |---|---|
-| Private key and its password | **Never in the repository.** The owner keeps them in a password manager. For a release build they are given to the build as the environment variables `TAURI_SIGNING_PRIVATE_KEY` (the key's text or the path to its file) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, or as GitHub Actions secrets of the same names if a release workflow is added later. If they are lost, installed copies can never be updated again. |
+| Private key and its password | **Never in the repository.** The owner keeps them in a password manager. For a release build they are given to the build as the environment variables `TAURI_SIGNING_PRIVATE_KEY` (the key's text or the path to its file) and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, or, for the release workflow, as GitHub Actions secrets of the same names. If they are lost, installed copies can never be updated again. |
 | Public key | `plugins.updater.pubkey` in `src-tauri/tauri.release.conf.json`. It is public; it is committed. |
 
-To make the key, once, on the owner's computer, in a folder outside the repository:
-
-```
-npm --prefix ui run tauri -- signer generate -w <a folder outside the repository>/tidings.key
-```
-
-It asks for a password and writes `tidings.key` (private) and `tidings.key.pub` (public). Put the private key and password in the password manager. Copy the whole text of `tidings.key.pub` over `REPLACE_WITH_UPDATER_PUBLIC_KEY` and commit that change. `bash scripts/check.sh` still passes: the release-check test then checks that the real key is accepted.
+The owner makes the key once; see [One-time setup](#one-time-setup).
 
 **The first published version must already carry the real key.** A copy installed without it has the updater off and can only be updated by hand.
 
-**Before the first publish, turn on `requireSignedVersion`.** It makes the updater refuse an update whose signature was made for another version than `latest.json` announces, so an old genuine installer cannot be passed off as a new one. It only works if Tauri's signer writes the version into the signature's trusted comment. After the first release build, open one `.sig` file (it is base64: decode it) and check that its `trusted comment:` line names the version. If it does, add `"requireSignedVersion": true` beside `pubkey` in `src-tauri/tauri.release.conf.json` and build again; if it does not, leave it off, because every update would then be refused.
+**Before the first publish, turn on `requireSignedVersion`.** It makes the updater refuse an update whose signature was made for another version than `latest.json` announces, so an old genuine installer cannot be passed off as a new one. It only works if Tauri's signer writes the version into the signature's trusted comment. After the first release build, download one `.sig` file from the draft (it is base64: decode it) and check that its `trusted comment:` line names the version. If it does, add `"requireSignedVersion": true` beside `pubkey` in `src-tauri/tauri.release.conf.json` and build that version again (see [Building a version again](#building-a-version-again)); if it does not, leave it off, because every update would then be refused.
+
+## The workflows
+
+Two GitHub Actions workflows live in `.github/workflows/`.
+
+- **`checks.yml`** runs the gate, `bash scripts/check.sh`, on every push to `main`, every pull request and by hand (workflow_dispatch), on Windows and on Ubuntu 22.04. Node comes from `ui/.nvmrc`, Rust from `rust-toolchain.toml`; npm's and Cargo's caches are kept between runs. On Linux it first installs Tauri's build packages.
+- **`release.yml`** runs when a tag `v*` is pushed. It never publishes. One build at a time (each adds its platforms to the draft's `latest.json`, and two at once could lose one's entries), each:
+  1. refuses a tag whose commit is not on `main`;
+  2. refuses to start while the secret `TAURI_SIGNING_PRIVATE_KEY` is unset or the public key in `tauri.release.conf.json` is still the placeholder, pointing here;
+  3. refuses a tag whose release is already published;
+  4. refuses a tag that is not `v` plus the version in `Cargo.toml`;
+  5. installs the page's packages and checks the notices (`node scripts/notices.mjs --check`);
+  6. checks again that the release is not published, then builds with `tauri-apps/tauri-action` and `--config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.release.conf.json`: the NSIS installer on Windows (`--bundles nsis`), the `.deb` and the AppImage on Ubuntu 22.04 (`--bundles deb,appimage`). Each installer is signed with the key and uploaded with its `.sig` to a **draft** release named "Tidings vX", and `latest.json` is written from the signatures.
+
+  A last job then checks the draft: it must still be a draft and hold `Tidings_V_x64-setup.exe`, `Tidings_V_amd64.AppImage` and `Tidings_V_amd64.deb`, each with its `.sig`, and `latest.json`, whose `windows-x86_64` and `linux-x86_64` (the AppImage) entries must have a URL and a signature. A missing `linux-x86_64-deb` entry is a warning: a `.deb` install would then be offered the AppImage.
+
+  The signing key and the GitHub token are handed only to the steps that use them, never to the whole job, so `npm ci`'s install scripts never see them, and the checkout keeps no token. The third-party actions are pinned to commits, with the tag named beside each.
+
+The workflow writes `latest.json` itself, in the shape the updater reads:
+
+```json
+{
+  "version": "0.2.0",
+  "notes": "See CHANGELOG.md for what changed in this version.",
+  "pub_date": "2027-01-15T12:00:00Z",
+  "platforms": {
+    "windows-x86_64": { "signature": "<text of the .exe.sig>", "url": ".../v0.2.0/Tidings_0.2.0_x64-setup.exe" },
+    "linux-x86_64": { "signature": "<text of the .AppImage.sig>", "url": ".../v0.2.0/Tidings_0.2.0_amd64.AppImage" },
+    "linux-x86_64-deb": { "signature": "<text of the .deb.sig>", "url": ".../v0.2.0/Tidings_0.2.0_amd64.deb" }
+  }
+}
+```
 
 ## Publishing a version
 
-All of this is manual; there is no release workflow yet.
+### One-time setup
 
-1. **Bump the version** in `Cargo.toml` (`[workspace.package] version`), run `cargo update --workspace` so `Cargo.lock` follows, and turn the `Unreleased` section of `CHANGELOG.md` into that version's section.
-2. **Run the gate:** `bash scripts/check.sh`. It also fails if the notices are stale.
-3. **Build the release installer** with the key in the environment (on Windows, then on Linux for the `.deb` and AppImage). Use only `bash scripts/build-installer.sh --release` for a release, never `tauri build` by hand: it checks the notices and, before the long build, that `TAURI_SIGNING_PRIVATE_KEY` is set (it never prints it), and the build itself refuses the placeholder public key.
+Done once, by the owner, before the first release.
+
+1. **Make the key**, on the owner's computer, in a folder outside the repository:
 
    ```
-   export TAURI_SIGNING_PRIVATE_KEY="<path to tidings.key, or its text>"
-   export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<its password>"
-   bash scripts/build-installer.sh --release
+   npm --prefix ui run tauri -- signer generate -w <a folder outside the repository>/tidings.key
    ```
 
-   Beside each installer Tauri writes a `.sig` file, its signature.
-4. **Write `latest.json`** for the feed. Each `signature` is the whole text of that installer's `.sig` file; each `url` is where the release will serve it:
+   It asks for a password and writes `tidings.key` (private) and `tidings.key.pub` (public). Put the private key and the password in the password manager.
+2. **Commit the public key.** Copy the whole text of `tidings.key.pub` over `REPLACE_WITH_UPDATER_PUBLIC_KEY` in `src-tauri/tauri.release.conf.json` and commit that change. `bash scripts/check.sh` still passes: the release-check test then checks that the real key is accepted.
+3. **Add the two repository secrets**, from the repository's folder, with the GitHub CLI, in Git Bash (PowerShell has no `<`; there, use `Get-Content -Raw <file> | gh secret set TAURI_SIGNING_PRIVATE_KEY`). The first reads the key's text from the file; the second asks for the password without showing it:
 
-   ```json
-   {
-     "version": "0.2.0",
-     "notes": "What changed, in a sentence or two.",
-     "pub_date": "2027-01-15T12:00:00Z",
-     "platforms": {
-       "windows-x86_64": {
-         "signature": "<text of Tidings_0.2.0_x64-setup.exe.sig>",
-         "url": "https://github.com/funvill/Tidings/releases/download/v0.2.0/Tidings_0.2.0_x64-setup.exe"
-       },
-       "linux-x86_64": {
-         "signature": "<text of Tidings_0.2.0_amd64.AppImage.sig>",
-         "url": "https://github.com/funvill/Tidings/releases/download/v0.2.0/Tidings_0.2.0_amd64.AppImage"
-       },
-       "linux-x86_64-deb": {
-         "signature": "<text of Tidings_0.2.0_amd64.deb.sig>",
-         "url": "https://github.com/funvill/Tidings/releases/download/v0.2.0/Tidings_0.2.0_amd64.deb"
-       }
-     }
-   }
+   ```
+   gh secret set TAURI_SIGNING_PRIVATE_KEY < <a folder outside the repository>/tidings.key
+   gh secret set TAURI_SIGNING_PRIVATE_KEY_PASSWORD
    ```
 
-   The `linux-x86_64-deb` entry lets a `.deb` install update with the `.deb` rather than the AppImage. Leave out a platform that was not built.
-5. **Before the first Linux release, check what the AppImage bundles.** An AppImage carries the libraries it needs inside it, which may include WebKitGTK, GTK and other LGPL libraries. List them (`./Tidings_V_amd64.AppImage --appimage-extract`, then look in `squashfs-root/usr/lib`). If LGPL libraries are inside, the owner decides between shipping them, with `notices/webview.txt` extended to name each one, its licence and where its source is, or dropping the AppImage and publishing the `.deb` only (remove `appimage` from the targets in `src-tauri/tauri.bundle.conf.json`). For now the AppImage target stays, flagged for this decision.
-6. **Tag and publish:** tag the commit `v0.2.0`, push the tag, create a **draft** GitHub release for it, upload the installers, their `.sig` files and `latest.json`, check the file list, then publish. Publishing is what makes the feed offer it.
+   Nothing else needs a secret: the workflow uploads to the draft with the token GitHub gives every run.
+
+### Each release
+
+1. **Write the changelog.** Everything the version changes goes under `## Unreleased` in `CHANGELOG.md`, committed on `main`.
+2. **Make the release commit and tag:**
+
+   ```
+   bash scripts/release.sh 0.2.0 --dry-run   # shows the changes, writes nothing
+   bash scripts/release.sh 0.2.0
+   ```
+
+   It refuses a version that is not `MAJOR.MINOR.PATCH` (so no pre-releases such as `0.2.0-beta.1`) or lower than the current one (the current one itself only while it has no tag; see [The first release](#the-first-release)), a branch other than `main`, uncommitted changes to tracked files (untracked files are ignored and left out), a `main` that is not the same commit as origin's (it fetches `origin main` to compare: push or pull first), an existing tag `v0.2.0` and an empty `## Unreleased`. Otherwise it sets `[workspace.package] version` in `Cargo.toml`, runs `cargo update --workspace` so `Cargo.lock` follows, turns `## Unreleased` into `## 0.2.0 (<today>)` under a fresh empty `## Unreleased`, commits "Release 0.2.0" and makes the annotated tag `v0.2.0`. It pushes nothing; it prints the commands.
+3. **Run the gate** (`bash scripts/check.sh`), then **push the commit and the tag:**
+
+   ```
+   git push origin main
+   git push origin v0.2.0
+   ```
+
+   The tag starts `release.yml`. Watch it under the repository's Actions tab.
+4. **Test the draft.** When both builds and the check pass, the draft release holds the installers, their `.sig` files and `latest.json`. Install each one and try it.
+5. **Before the first Linux release, check what the AppImage bundles.** An AppImage carries the libraries it needs inside it, which may include WebKitGTK, GTK and other LGPL libraries. List them (`./Tidings_V_amd64.AppImage --appimage-extract`, then look in `squashfs-root/usr/lib`). If LGPL libraries are inside, the owner decides between shipping them, with `notices/webview.txt` extended to name each one, its licence and where its source is, or dropping the AppImage and publishing the `.deb` only (remove `appimage` from the targets in `src-tauri/tauri.bundle.conf.json`, from `--bundles` in `release.yml`, and from the check job's file list and `linux-x86_64` entry). For now the AppImage target stays, flagged for this decision.
+6. **Publish** the draft on GitHub (edit the notes first if wanted), and only once the workflow's last job, "Check the draft", is green: until then the draft may be missing a file or a `latest.json` entry, and the builds refuse to touch a published release, so a fix would mean a new version. Publishing is what makes the feed offer it.
 7. **Try one update end to end** the first time: install the previous version, publish the new one, and check that Tidings offers it, installs it and starts again, on Windows and on Linux.
+
+### The first release
+
+`Cargo.toml` already says `0.1.0` and `CHANGELOG.md` calls its `Unreleased` section the first version, 0.1.0. `bash scripts/release.sh 0.1.0` releases it as it is: while the current version has no tag, the script accepts it, leaves `Cargo.toml` and `Cargo.lock` alone, dates the changelog, commits "Release 0.1.0" and tags `v0.1.0`. Once that tag exists, 0.1.0 is refused like any other existing tag, and every later version must be greater.
+
+### Building a version again
+
+The workflow never changes a published release, and `release.sh` refuses an existing tag. To build a draft again (after turning on `requireSignedVersion`, or after a failed build):
+
+1. Delete the draft on GitHub (or `gh release delete v0.2.0`; it is still a draft).
+2. Delete the tag, here and on GitHub: `git tag -d v0.2.0` and `git push origin :refs/tags/v0.2.0`.
+3. Commit the fix on `main`, then tag again by hand (the version and changelog are already set): `git tag -a v0.2.0 -m "Tidings 0.2.0"`, and push `main` and the tag.
+
+## Building a release on this computer
+
+If GitHub Actions is not available, a release can still be built locally, with the key in the environment (on Windows, then on Linux for the `.deb` and AppImage). Use only `bash scripts/build-installer.sh --release`, never `tauri build` by hand: it checks the notices and, before the long build, that `TAURI_SIGNING_PRIVATE_KEY` is set (it never prints it), and the build itself refuses the placeholder public key.
+
+```
+export TAURI_SIGNING_PRIVATE_KEY="<path to tidings.key, or its text>"
+export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="<its password>"
+bash scripts/build-installer.sh --release
+```
+
+Beside each installer Tauri writes a `.sig` file. `latest.json` must then be written by hand in the shape above (each `signature` is the whole text of that installer's `.sig`; each `url` is `https://github.com/funvill/Tidings/releases/download/vV/<file>`), and the installers, signatures and `latest.json` uploaded to a draft release for the tag before publishing it.
 
 ## What stays manual
 
-- Making the signing key and keeping it safe.
-- Bumping the version and the changelog.
-- Building the installers (no CI workflow builds or signs them yet).
-- Writing `latest.json`, tagging, uploading and publishing the release.
+- Making the signing key, keeping it safe, and adding the two secrets.
+- Writing the changelog, running `scripts/release.sh`, and pushing `main` and the tag.
+- Testing the draft and publishing it.
 - Code signing, which version 1 does not do.
 - Deciding, before the first Linux release, whether the AppImage may carry the LGPL libraries it bundles, or only the `.deb` is published.
 - Turning on `requireSignedVersion` once a `.sig` is seen to carry the version.

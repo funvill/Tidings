@@ -1,0 +1,209 @@
+# Builds the installers and a DRAFT release when a person pushes a version
+# tag, as scripts/release.sh prepares it (docs/releasing.md, "Each
+# release"). It never publishes: a person reads the draft, tests it and
+# publishes it by hand, once the check job is green. It runs no tests; they
+# run in checks.yml and locally before the tag is pushed.
+#
+# Two builds, one after the other: the Windows installer (NSIS) and the
+# Linux packages (.deb and AppImage, on Ubuntu 22.04 so they run there and
+# on newer releases). Then a check that the draft holds every file.
+#
+# The signing key and the GitHub token are given only to the steps that
+# need them, never to the whole job, so npm's install scripts never see
+# them. Third-party actions are pinned to a commit; the comment names its
+# tag.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      # One at a time: each run adds its platforms to the draft's latest.json
+      # (download, merge, upload), and two at once could lose one's entries.
+      max-parallel: 1
+      matrix:
+        include:
+          - name: Windows installer
+            os: windows-latest
+            bundles: nsis
+          - name: Linux packages
+            os: ubuntu-22.04
+            bundles: deb,appimage
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      # The whole history, so the tag's commit can be checked against main.
+      # No token is left in the checkout's git configuration.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Only a commit on main is released.
+      - name: The tag is on main
+        shell: bash
+        run: |
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::The tag $TAG points at a commit that is not on main. Make releases on main with scripts/release.sh (docs/releasing.md)."
+            exit 1
+          fi
+
+      # Fail in seconds, not after the build: the signing key's secrets must
+      # be set and the release configuration must carry the real public key.
+      # (The build refuses the placeholder too: src-tauri/src/release_check.rs.)
+      - name: Signing key check
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::The updater's signing key is not set. Add the repository secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (docs/releasing.md, One-time setup)."
+            exit 1
+          fi
+          pubkey=$(node -e 'const c=require("./src-tauri/tauri.release.conf.json");console.log((c.plugins&&c.plugins.updater&&c.plugins.updater.pubkey)||"")')
+          if [ -z "$pubkey" ] || [ "$pubkey" = REPLACE_WITH_UPDATER_PUBLIC_KEY ]; then
+            echo "::error::plugins.updater.pubkey in src-tauri/tauri.release.conf.json is still the placeholder or empty. Paste the public key there and commit it before tagging (docs/releasing.md, One-time setup)."
+            exit 1
+          fi
+
+      - name: No published release for this tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          if [ "$draft" = "false" ]; then
+            echo "::error::The release $TAG is already published; this workflow never changes a published release."
+            exit 1
+          fi
+
+      # Tauri's Linux build packages; patchelf and file for the AppImage.
+      - name: System packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev libxdo-dev libssl-dev patchelf file
+
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: ui/.nvmrc
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      # rustup reads rust-toolchain.toml and installs the pinned version.
+      - name: Rust toolchain
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+
+      # The tag must name the version in Cargo.toml ([workspace.package]),
+      # which the installers' names and the updater's feed carry.
+      - name: Version check
+        shell: bash
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).packages.find(p=>p.name==="tidings").version))')
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The tag $TAG does not match the version $version in Cargo.toml. Make releases with scripts/release.sh (docs/releasing.md)."
+            exit 1
+          fi
+
+      - name: Page packages
+        run: npm ci
+        working-directory: ui
+
+      # The installers ship notices/THIRD-PARTY-NOTICES.txt: it must match
+      # what is built. This fetches the crates on a fresh runner.
+      - name: Third-party notices
+        run: node scripts/notices.mjs --check
+
+      # Again, just before uploading: someone may have published the draft
+      # while this build (or the one before it) ran.
+      - name: Still no published release for this tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2>/dev/null || echo none)
+          if [ "$draft" = "false" ]; then
+            echo "::error::The release $TAG was published while this workflow ran; this workflow never changes a published release."
+            exit 1
+          fi
+
+      - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0.6.2
+        env:
+          # tauri-action uploads to the draft with GITHUB_TOKEN.
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          # The CLI script itself: tauri-action rewrites a script that starts
+          # with npm (it adds its own "run" and "--"), as Owlbum found.
+          tauriScript: node ui/node_modules/@tauri-apps/cli/tauri.js
+          args: --bundles ${{ matrix.bundles }} --config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.release.conf.json
+          tagName: ${{ github.ref_name }}
+          releaseName: Tidings ${{ github.ref_name }}
+          releaseBody: See CHANGELOG.md for what changed in this version.
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+
+  check:
+    name: Check the draft
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Every file is in the draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=${TAG#v}
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > release.json
+          missing=0
+          for f in \
+            "Tidings_${version}_x64-setup.exe" "Tidings_${version}_x64-setup.exe.sig" \
+            "Tidings_${version}_amd64.AppImage" "Tidings_${version}_amd64.AppImage.sig" \
+            "Tidings_${version}_amd64.deb" "Tidings_${version}_amd64.deb.sig" \
+            latest.json; do
+            if ! jq -e --arg f "$f" '.assets[] | select(.name == $f)' release.json > /dev/null; then
+              echo "::error::The draft release $TAG has no $f."
+              missing=1
+            fi
+          done
+          [ "$missing" = 0 ] || exit 1
+          [ "$(jq -r .isDraft release.json)" = true ] || { echo "::error::$TAG is not a draft."; exit 1; }
+
+      - name: latest.json names every platform
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json
+          jq -e '.platforms["windows-x86_64"].url and .platforms["windows-x86_64"].signature' latest.json > /dev/null \
+            || { echo "::error::latest.json has no entry for Windows."; exit 1; }
+          # Linux updates by default with the AppImage (Tauri's default entry).
+          jq -e '(.platforms["linux-x86_64"].url | endswith(".AppImage")) and .platforms["linux-x86_64"].signature' latest.json > /dev/null \
+            || { echo "::error::latest.json has no linux-x86_64 entry for the AppImage."; exit 1; }
+          # A .deb install updates with the .deb through its own entry, when
+          # tauri-action writes one (a warning, as in Owlbum).
+          jq -e '.platforms["linux-x86_64-deb"].url and .platforms["linux-x86_64-deb"].signature' latest.json > /dev/null \
+            || echo "::warning::latest.json has no linux-x86_64-deb entry: a .deb install would be offered the AppImage."
+          jq -r '.platforms | keys[]' latest.json

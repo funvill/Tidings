@@ -12,7 +12,7 @@ node_modules/
 *.tsbuildinfo
 
 # Local files
-.claude/settings.local.json
+.claude/
 /acceptance-out/
 .env
 .env.*
