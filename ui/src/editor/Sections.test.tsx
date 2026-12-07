@@ -128,7 +128,10 @@ describe("a panel's sections", () => {
     expect(outside).not.toHaveBeenCalled();
     expect(document.querySelector(".td-section--before")).toBeNull();
     fireEvent.pointerUp(from, { clientY: 280, pointerId: 1 });
+    // The release still makes a click; it is not a fold.
+    fireEvent.click(from, { detail: 1 });
     expect(order()).toEqual(["cover", "designs", "spine", "layouts"]);
+    expect(toggle("Cover")).toHaveAttribute("aria-expanded", "true");
   });
 
   it("treats a press without a move as a click, and a cancelled drag as nothing", () => {

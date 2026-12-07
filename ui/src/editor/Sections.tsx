@@ -96,6 +96,9 @@ export function Sections({ kind, parts }: SectionsProps) {
       e.preventDefault();
       e.stopPropagation();
       setDrag(null);
+      // The release that follows still makes a click; that is not a fold.
+      // The next press clears this if no click comes.
+      dragged.current = true;
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
