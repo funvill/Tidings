@@ -10,3 +10,4 @@ The first version, 0.1.0: make a printed photo book from your photos, with an au
 - About Tidings and Check for updates in the "…" menus. About shows the version and the licences of the software and fonts in Tidings.
 - Updates: Tidings checks for a new version when it starts and from the menu, and offers it in a banner with Restart and update and Later. Only installed copies of a published release check; nothing else in Tidings uses the network.
 - Installers: a per-user Windows installer, and a `.deb` and an AppImage for Linux. Opening a `.tidings` file opens it in Tidings.
+- Releases: GitHub Actions runs the checks on Windows and Linux for every push to main and every pull request, and a pushed version tag builds the signed installers and `latest.json` into a draft release. `scripts/release.sh` sets the version, dates the changelog, commits and tags (docs/releasing.md).
