@@ -225,6 +225,8 @@ The draft uses **every** photo in the library and decides only how to arrange th
 - **Update draft** fits photos added since the last draft into the book. Pages edited by hand and pages the person locked are never changed; other pages may be laid out again. A summary says what was added and where.
 - Each of these is one undo step.
 
+Kept pages (locked, or edited by hand where the action keeps those) keep their order, but not their page numbers: the new pages flow round them by date. Each kept page goes after the new pages of photos taken before its earliest dated photo, and a kept page with no dated photo stays after the kept page before it. Padding to the book's fewest pages goes at the end, before the last page, never between pages, and **Update draft** does not leave a new blank page facing one with photos where a free page of photos beside it can share its photos.
+
 ## 9. Editing
 
 ### The window (my call)

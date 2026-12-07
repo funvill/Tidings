@@ -297,7 +297,7 @@ export const editorText = {
   startAgainBody: "Every page that isn't locked will be replaced.",
   startAgain: "Start again",
   keepMyPages: "Keep my pages",
-  draftKeepsHint: "Locked pages and pages you edited by hand stay as they are.",
+  draftKeepsHint: "Update draft and Another variation leave locked pages and pages you edited by hand as they are.",
   draftEmptyHint: (n: number) => `${photos(n)} in the library and no page holds one yet.`,
   draftPlaced: (n: number, pages: number) => `Placed ${photos(n)} on ${pagesCount(pages)}`,
   draftAdded: (n: number, changed: number[], added: number) => `Added ${photos(n)} to ${wherePlaced(changed, added)}`,

@@ -18,7 +18,7 @@ import { pageCount, usedPhotoIds, type Book, type BookSettings, type Frame, type
 export interface UpdateSummary {
   /** Photos put on pages. */
   added: number;
-  /** Pages the book grew by. */
+  /** New pages made for the photos: the book may not have grown by them, when padding they replace was taken out. */
   pagesAdded: number;
   /** Pages that were in the book before and now hold a photo just added, by their number in the new book. */
   pagesChanged: number[];
@@ -163,28 +163,68 @@ function aspect(p: DraftPhoto): number {
 
 // ------------------------------------------------- redrafting around spreads
 
+/** The fewest pages a book is drafted to: the paper's minimum, or the page count the person set. */
+function fewestPages(settings: BookSettings, options: DraftOptions): number {
+  const wanted = options.targetPages === null ? MIN_PAGES : Math.ceil(options.targetPages / 2) * 2;
+  return Math.min(maxPages(settings.paper), Math.max(MIN_PAGES, wanted));
+}
+
+/** When the earliest dated photo on a spread was taken, as the draft orders photos; null when none is dated. */
+function earliestOn(spread: Spread, taken: ReadonlyMap<string, string | null>): string | null {
+  let best: string | null = null;
+  for (const f of spread.frames) {
+    const t = f.photoId === null ? null : (taken.get(f.photoId) ?? null);
+    if (t !== null && DATED.test(t) && (best === null || t < best)) best = t;
+  }
+  return best;
+}
+
+const DATED = /^\d{4}-\d{2}-\d{2}/;
+
+/**
+ * The draft's spreads with the kept ones among them by date: each kept
+ * spread after the drafted spreads of photos taken before its earliest
+ * dated photo. Kept spreads keep their order; one with no dated photo
+ * follows the kept spread before it (the first, its old place).
+ */
+function amongByDate(drafted: Spread[], kept: ReadonlyArray<{ spread: Spread; index: number }>, taken: ReadonlyMap<string, string | null>): Spread[] {
+  const keys = drafted.map((s) => earliestOn(s, taken));
+  const out: Spread[] = [];
+  let at = 0;
+  kept.forEach(({ spread, index }, k) => {
+    const own = earliestOn(spread, taken);
+    let pos = 0;
+    if (own === null) pos = k === 0 ? Math.min(index - 1, drafted.length) : at;
+    else keys.forEach((d, j) => d !== null && d < own && (pos = j + 1));
+    // Never before a kept spread that came before it.
+    while (at < pos) out.push(drafted[at++] as Spread);
+    out.push(spread);
+  });
+  while (at < drafted.length) out.push(drafted[at++] as Spread);
+  return out;
+}
+
 /**
  * A new draft of the photos not on kept spreads, fitted round them. Kept
- * spreads stay the same objects at the same index; a kept first spread stays
- * first and a kept last spread last. The draft's own padding at its end is
- * dropped and made again only as far as the book needs it.
+ * spreads stay the same objects and keep their order, and the new pages flow
+ * round them by date; a kept first spread stays first and a kept last spread
+ * last. The draft's own padding at its end is dropped and made again only as
+ * far as the book needs it, before the last spread.
  */
 function redraft(book: Book, photos: readonly DraftPhoto[], layouts: LayoutDef[], options: DraftOptions, kept: (s: Spread) => boolean): Book {
   const { spreads, settings } = book;
   const last = spreads.length - 1;
   const keptFirst = spreads.length > 0 && kept(spreads[0] as Spread);
   const keptLast = last > 0 && kept(spreads[last] as Spread);
-  const keptMiddle = new Map<number, Spread>();
-  for (let i = 1; i < last; i++) if (kept(spreads[i] as Spread)) keptMiddle.set(i, spreads[i] as Spread);
+  const keptMiddle: Array<{ spread: Spread; index: number }> = [];
+  for (let i = 1; i < last; i++) if (kept(spreads[i] as Spread)) keptMiddle.push({ spread: spreads[i] as Spread, index: i });
   const keptAll = spreads.filter(kept);
   const onKept = photosOn(keptAll);
   const free = visiblePhotos(book, photos).filter((p) => !onKept.has(p.id));
-  const keptPages = 2 * keptMiddle.size + (keptFirst ? 1 : 0) + (keptLast ? 1 : 0);
+  const taken = new Map(photos.map((p) => [p.id, p.taken]));
+  const keptPages = 2 * keptMiddle.length + (keptFirst ? 1 : 0) + (keptLast ? 1 : 0);
   const most = maxPages(settings.paper) / 2 + 1;
-  const furthest = Math.max(0, ...keptMiddle.keys());
-  // The fewest pages: the paper's minimum, or the page count the person set.
-  const wanted = options.targetPages === null ? MIN_PAGES : Math.ceil(options.targetPages / 2) * 2;
-  const fewest = Math.min(maxPages(settings.paper), Math.max(MIN_PAGES, wanted));
+  const fewest = fewestPages(settings, options);
 
   // With page 1 kept the draft still makes a title page, so its first page
   // holds no photo and can be left out.
@@ -197,20 +237,20 @@ function redraft(book: Book, photos: readonly DraftPhoto[], layouts: LayoutDef[]
     const first = drafted[0] as Spread;
     const end = drafted[drafted.length - 1] as Spread;
     const middle = drafted.slice(1, -1);
-    while (middle.length > 0 && isEmpty(middle[middle.length - 1] as Spread)) middle.pop();
-    const queue = [...middle];
+    // The draft's padding, kept to pad with as the draft does.
+    const pads: Spread[] = [];
+    while (middle.length > 0 && isEmpty(middle[middle.length - 1] as Spread)) pads.unshift(middle.pop() as Spread);
+    const like = pads[0];
+    const pad = () => pads.shift() ?? (like !== undefined ? copyOf(like) : padSpread(layouts, settings, null));
     if (keptLast && !isEmpty(end)) {
       // The draft's last page goes on a spread of two, beside an empty page.
-      const pad = padOf(layouts);
-      if (pad !== null) applyLayout(end, 'right', pad, settings, null);
-      queue.push(end);
+      const def = padOf(layouts);
+      if (def !== null) applyLayout(end, 'right', def, settings, null);
+      middle.push(end);
     }
-    const out: Spread[] = [keptFirst ? (spreads[0] as Spread) : first];
-    while (queue.length > 0 || out.length <= furthest) {
-      const here = keptMiddle.get(out.length);
-      out.push(here ?? queue.shift() ?? padSpread(layouts, settings, null));
-    }
-    while (2 * (out.length + 1) - 2 < fewest) out.push(padSpread(layouts, settings, null));
+    const out: Spread[] = [keptFirst ? (spreads[0] as Spread) : first, ...amongByDate(middle, keptMiddle, taken)];
+    // Padding goes at the end, never between pages.
+    while (2 * (out.length + 1) - 2 < fewest) out.push(pad());
     if (cut) {
       for (let i = out.length - 1; out.length + 1 > most && i > 0; i--) if (!kept(out[i] as Spread)) out.splice(i, 1);
     }
@@ -246,7 +286,8 @@ function variationSummary(before: Book, after: Book, visible: readonly DraftPhot
 
 /**
  * The draft again with the next seed, over the photos not on locked spreads
- * or spreads edited by hand. Those spreads keep their places.
+ * or spreads edited by hand. Those spreads keep their order, the new pages
+ * flowing round them by date.
  */
 export function anotherVariation(book: Book, photos: DraftPhoto[], layouts: LayoutDef[]): { book: Book; summary: UpdateSummary } {
   const options = draftOptionsOf(book);
@@ -283,6 +324,15 @@ export function startAgain(book: Book, photos: DraftPhoto[], layouts: LayoutDef[
   return redraft(book, photos, layouts, options, (s) => s.locked);
 }
 
+/**
+ * Make the draft, on a book with no photo placed yet: the draft with these
+ * settings round the spreads that are locked or edited by hand, so a page
+ * the person wrote on first is kept.
+ */
+export function makeTheDraft(book: Book, photos: DraftPhoto[], layouts: LayoutDef[], options: DraftOptions): Book {
+  return redraft(book, photos, layouts, options, (s) => s.locked || s.editedByHand);
+}
+
 // ------------------------------------------------------------- update draft
 
 interface PageRef {
@@ -303,12 +353,10 @@ interface Fit {
 class Updater {
   readonly list: Spread[];
   private readonly own = new Set<Spread>();
+  /** Spreads this update added. */
   readonly fresh = new Set<Spread>();
-  /** Pages added to spreads the book had (its last spread's new right-hand page), by spread id and side. */
-  readonly added = new Set<string>();
+  /** Pages this update added, still in the book. */
   pagesAdded = 0;
-  /** Pages that took a new photo: the spread (as it is now) and its side. */
-  readonly touched: Array<{ spread: Spread; side: Page }> = [];
   private readonly regular: LayoutDef[];
   private readonly counts: number[];
   private readonly rects = new Map<string, Rect[]>();
@@ -416,26 +464,33 @@ class Updater {
     return spread;
   }
 
+  /** Lays an empty page on a side of a spread this update owns, as the draft leaves empty pages. */
+  private padSide(spread: Spread, side: Page): void {
+    const pad = padOf(this.layouts);
+    if (pad === null) return;
+    applyLayout(spread, side, pad, this.book.settings, null);
+    for (const f of spread.frames.slice(spread.frames.length - pad.frames.length)) f.id = this.ids.next('f');
+    for (const t of spread.texts.slice(spread.texts.length - pad.texts.length)) t.id = this.ids.next('t');
+  }
+
   /**
    * Grows the book by `count` spreads' worth of pages straight after the
-   * spread at `after`, and returns the new pages in order. After the last
+   * page `after`, and returns the new pages in order. After the last
    * spread, when it is free, that spread gains its right-hand page and the new
    * spreads follow it, the last of them a single page; a kept last spread
-   * stays last and the pages go before it.
+   * stays last and the pages go before it. After a left-hand page of a free
+   * spread, what was on its right-hand page moves to the right-hand page of
+   * the last new spread, so the new pages follow that left-hand page at once
+   * and every later page keeps its side.
    */
-  grow(after: number, count: number): Array<{ index: number; side: Page }> {
+  grow(after: { index: number; side: Page }, count: number): Array<{ index: number; side: Page }> {
     if (count <= 0) return [];
     const last = this.list.length - 1;
     const out: Array<{ index: number; side: Page }> = [];
-    if (after >= last && this.isFree({ index: last, side: 'left', spread: this.list[last] as Spread })) {
-      const old = this.mutable(last);
-      const pad = padOf(this.layouts);
-      if (pad !== null) {
-        applyLayout(old, 'right', pad, this.book.settings, null);
-        for (const f of old.frames.slice(old.frames.length - pad.frames.length)) f.id = this.ids.next('f');
-        for (const t of old.texts.slice(old.texts.length - pad.texts.length)) t.id = this.ids.next('t');
-      }
-      this.added.add(`${old.id}\u0000right`);
+    const page = (index: number, side: Page): PageRef => ({ index, side, spread: this.list[index] as Spread });
+    this.pagesAdded += 2 * count;
+    if (after.index >= last && this.isFree(page(last, 'left'))) {
+      this.padSide(this.mutable(last), 'right');
       out.push({ index: last, side: 'right' });
       for (let k = 1; k <= count; k++) {
         const final = k === count;
@@ -443,15 +498,45 @@ class Updater {
         out.push({ index: last + k, side: 'left' });
         if (!final) out.push({ index: last + k, side: 'right' });
       }
-    } else {
-      const at = Math.max(1, Math.min(after + 1, last));
-      for (let k = 0; k < count; k++) {
-        this.add(at + k, null);
-        out.push({ index: at + k, side: 'left' }, { index: at + k, side: 'right' });
-      }
+      return out;
     }
-    this.pagesAdded += 2 * count;
+    const at = Math.max(1, Math.min(after.index + 1, last));
+    const split = after.side === 'left' && at === after.index + 1 && this.isFree(page(after.index, 'left')) && !this.crossesFold(page(after.index, 'left'));
+    for (let k = 0; k < count; k++) this.add(at + k, null);
+    if (!split) {
+      for (let k = 0; k < count; k++) out.push({ index: at + k, side: 'left' }, { index: at + k, side: 'right' });
+      return out;
+    }
+    const from = this.mutable(after.index);
+    const to = this.mutable(at + count - 1);
+    to.frames = [...to.frames.filter((f) => !onSide(f.rect, 'right')), ...from.frames.filter((f) => onSide(f.rect, 'right'))];
+    to.texts = [...to.texts.filter((t) => !textOnSide(t.rect, 'right')), ...from.texts.filter((t) => textOnSide(t.rect, 'right'))];
+    to.paper = { ...to.paper, right: from.paper.right };
+    from.frames = from.frames.filter((f) => !onSide(f.rect, 'right'));
+    from.texts = from.texts.filter((t) => !textOnSide(t.rect, 'right'));
+    from.paper = { ...from.paper, right: null };
+    this.padSide(from, 'right');
+    out.push({ index: after.index, side: 'right' });
+    for (let k = 0; k < count; k++) {
+      out.push({ index: at + k, side: 'left' });
+      if (k < count - 1) out.push({ index: at + k, side: 'right' });
+    }
     return out;
+  }
+
+  /**
+   * Takes out up to `count` blank free spreads from just before the last
+   * spread, keeping at least `fewest` pages: the padding the pages added
+   * have made unneeded.
+   */
+  trim(count: number, fewest: number): void {
+    for (let i = this.list.length - 2; count > 0 && i >= 1 && 2 * this.list.length - 2 > fewest; i--) {
+      const left = { index: i, side: 'left' as const, spread: this.list[i] as Spread };
+      if (!this.isFree(left) || !this.isBlank(left) || !this.isBlank({ ...left, side: 'right' })) break;
+      if (this.fresh.has(this.list[i] as Spread)) this.pagesAdded -= 2;
+      this.list.splice(i, 1);
+      count--;
+    }
   }
 
   private refreshFooter(spread: Spread, side: Page): void {
@@ -472,7 +557,6 @@ class Updater {
     target.crop = coverCrop(photo.width, photo.height, target.rect.w, target.rect.h);
     target.caption = this.caption(photo);
     this.refreshFooter(spread, page.side);
-    this.touched.push({ spread, side: page.side });
   }
 
   private rectsOf(def: LayoutDef, side: Page, only: Page | null): Rect[] {
@@ -525,7 +609,7 @@ class Updater {
   }
 
   /** Lays a page out again for these photos, keeping the captions and borders of photos that were on the spread. */
-  lay(index: number, side: Page, photos: readonly DraftPhoto[], fresh: ReadonlySet<string>): void {
+  lay(index: number, side: Page, photos: readonly DraftPhoto[]): void {
     const spread = this.mutable(index);
     const only = this.only(index);
     const was = this.before;
@@ -548,7 +632,6 @@ class Updater {
     });
     for (const t of texts) t.id = this.ids.next('t');
     this.refreshFooter(spread, side);
-    if (photos.some((p) => fresh.has(p.id))) this.touched.push({ spread, side });
   }
 }
 
@@ -573,7 +656,9 @@ export function updateDraft(book: Book, photos: DraftPhoto[], layouts: LayoutDef
   const visible = visiblePhotos(book, photos);
   const onPages = photosOn(book.spreads);
   const waiting = visible.filter((p) => !onPages.has(p.id));
-  if (waiting.length === 0) return { book, summary: { added: 0, pagesAdded: 0, pagesChanged: [], notPlaced: notPlacedIn(book, visible) } };
+  const unchanged = () => ({ book, summary: { added: 0, pagesAdded: 0, pagesChanged: [], notPlaced: notPlacedIn(book, visible) } });
+  // A book with no spreads has no pages to place anything round.
+  if (waiting.length === 0 || book.spreads.length === 0) return unchanged();
 
   const ordered = orderPhotos(visible);
   const rank = new Map(ordered.map((p, i) => [p.id, i]));
@@ -630,7 +715,7 @@ export function updateDraft(book: Book, photos: DraftPhoto[], layouts: LayoutDef
         let at = 0;
         evenCounts(all.length, pages.length).forEach((n, k) => {
           const page = pages[k] as PageRef;
-          u.lay(page.index, page.side, all.slice(at, at + n), waitingIds);
+          u.lay(page.index, page.side, all.slice(at, at + n));
           at += n;
         });
         return;
@@ -653,36 +738,72 @@ export function updateDraft(book: Book, photos: DraftPhoto[], layouts: LayoutDef
     }
     const short = need - targets.length;
     if (short > 0) {
-      const after = targets.length > 0 ? (targets[targets.length - 1] as { index: number }).index : (all[anchor] as PageRef).index;
+      const after = targets.length > 0 ? (targets[targets.length - 1] as { index: number; side: Page }) : (all[anchor] as PageRef);
       targets.push(...u.grow(after, Math.min(Math.ceil(short / 2), Math.max(0, most - u.list.length))));
     }
     const fits = rest.slice(0, targets.length * u.most);
-    const used = Math.min(targets.length, fits.length);
-    let at = 0;
-    evenCounts(fits.length, Math.max(1, used)).forEach((n, k) => {
-      const target = targets[k];
-      if (target === undefined || n === 0) return;
-      u.lay(target.index, target.side, fits.slice(at, at + n), waitingIds);
-      at += n;
-    });
+    const deal = (list: readonly DraftPhoto[], over: ReadonlyArray<{ index: number; side: Page }>) => {
+      let at = 0;
+      evenCounts(list.length, over.length).forEach((n, k) => {
+        const target = over[k] as { index: number; side: Page };
+        u.lay(target.index, target.side, list.slice(at, at + n));
+        at += n;
+      });
+    };
+    if (fits.length >= targets.length) {
+      deal(fits, targets);
+      return;
+    }
+    // Fewer photos than pages (a lone photo given a new spread): a free page
+    // of photos beside the new pages shares them, so no page is left blank
+    // facing one with photos.
+    const spare = targets.length - fits.length;
+    const now = u.pages();
+    const find = (t: { index: number; side: Page }) => now.findIndex((p) => p.index === t.index && p.side === t.side);
+    const shares = (page: PageRef | undefined): page is PageRef =>
+      page !== undefined && u.isFree(page) && !u.crossesFold(page) && u.photosOn(page).length > spare && u.emptyFrames(page).length === 0;
+    const after = now[find(targets[targets.length - 1] as { index: number; side: Page }) + 1];
+    const before = now[find(targets[0] as { index: number; side: Page }) - 1];
+    if (shares(after)) {
+      deal(fits, targets.slice(0, fits.length));
+      deal(u.photosOn(after), [...targets.slice(fits.length), after]);
+    } else if (shares(before)) {
+      deal(u.photosOn(before), [before, ...targets.slice(0, spare)]);
+      deal(fits, targets.slice(spare));
+    } else if (fits.length > 0) {
+      deal(fits, targets.slice(0, fits.length));
+    }
   });
 
-  if (!u.changed) return { book, summary: { added: 0, pagesAdded: 0, pagesChanged: [], notPlaced: notPlacedIn(book, visible) } };
+  if (!u.changed) return unchanged();
+  // The padding the new pages made unneeded.
+  u.trim(u.fresh.size, fewestPages(book.settings, options));
   const next: Book = { ...book, spreads: u.list, draft: { ...options } };
   const nowOn = photosOn(next.spreads);
-  const pagesChanged = new Set<number>();
-  for (const { spread, side } of u.touched) {
-    if (u.fresh.has(spread) || u.added.has(`${spread.id}\u0000${side}`)) continue;
-    const i = next.spreads.indexOf(spread);
-    if (i >= 0) pagesChanged.add(side === 'left' ? 2 * i : 2 * i + 1);
-  }
   return {
     book: next,
     summary: {
       added: waiting.filter((p) => nowOn.has(p.id)).length,
       pagesAdded: u.pagesAdded,
-      pagesChanged: [...pagesChanged].sort((a, b) => a - b),
+      pagesChanged: changedPages(book, next.spreads, waitingIds),
       notPlaced: notPlacedIn(next, visible),
     },
   };
+}
+
+/** The pages the book had, on spreads it had, that now hold one of `fresh`, by their number in the new book. */
+function changedPages(book: Book, spreads: readonly Spread[], fresh: ReadonlySet<string>): number[] {
+  const old = new Set(book.spreads.map((s) => s.id));
+  const lastOld = book.spreads[book.spreads.length - 1]?.id;
+  const out: number[] = [];
+  spreads.forEach((s, i) => {
+    if (!old.has(s.id)) return;
+    const only = i === 0 ? 'right' : i === spreads.length - 1 ? 'left' : null;
+    for (const side of sidesOf(only)) {
+      // The old last spread's right-hand page is a page added.
+      if (side === 'right' && s.id === lastOld) continue;
+      if (s.frames.some((f) => f.photoId !== null && fresh.has(f.photoId) && onSide(f.rect, side))) out.push(side === 'left' ? 2 * i : 2 * i + 1);
+    }
+  });
+  return out;
 }

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_DRAFT, makeDraft } from "../book/draft";
+import { DEFAULT_DRAFT, makeDraft, suggestPages } from "../book/draft";
 import { BUILT_IN_LAYOUTS } from "../book/layouts";
 import { newBook, usedPhotoIds, type Book } from "../book/model";
 import { useBook } from "../book/store";
@@ -178,14 +178,82 @@ describe("the Draft panel", () => {
   });
 
   it("says so when Another variation finds no other arrangement, and makes no undo step", async () => {
-    // One shape, as from a single camera held one way: no seed drafts it differently.
-    openWith(lib(30, 0, [[3000, 2000]]), 30);
+    // One photo has one place in any draft: on the page after the title.
+    openWith(lib(1), 1);
     renderPanel();
+    const before = book();
     await userEvent.click(within(panel()).getByRole("button", { name: "Another variation" }));
     expect(toastTexts()).toContain(
       "These photos have no other arrangement with these settings. Try another number of photos per page or another grouping.",
     );
+    expect(book()).toBe(before);
     expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("shows in Pages the page count the draft reaches, and offers it as the suggestion", async () => {
+    // The first library size where the draft reaches another count than the plain estimate.
+    const reachedBy = (n: number) =>
+      makeDraft(
+        lib(n).map((p) => ({ id: p.id, width: p.width, height: p.height, taken: p.taken, favourite: p.favourite, title: p.info.title, place: p.info.place })),
+        newBook("Kyoto", "premium-matte").settings,
+        BUILT_IN_LAYOUTS,
+        DEFAULT_DRAFT,
+        { title: "Kyoto", subtitle: "" },
+      ).pageCount;
+    let n = 20;
+    while (n < 400 && reachedBy(n) === suggestPages(n, DEFAULT_DRAFT.density, "premium-matte")) n += 10;
+    const reached = reachedBy(n);
+    expect(reached).not.toBe(suggestPages(n, DEFAULT_DRAFT.density, "premium-matte"));
+    openWith(lib(n));
+    renderPanel();
+    const pages = within(panel()).getByRole("spinbutton", { name: "Pages" });
+    expect(pages).toHaveValue(reached);
+    await userEvent.clear(pages);
+    await userEvent.type(pages, "100");
+    await userEvent.tab();
+    expect(within(panel()).getByRole("button", { name: `Use the suggestion (${reached})` })).toBeInTheDocument();
+  });
+
+  it("says which actions keep locked and edited pages", () => {
+    openWith(lib(6), 6);
+    renderPanel();
+    expect(within(panel()).getByText("Update draft and Another variation leave locked pages and pages you edited by hand as they are.")).toBeInTheDocument();
+  });
+
+  it("makes no undo step when Start again gives the same pages", async () => {
+    openWith(lib(6), 6);
+    renderPanel();
+    const before = book();
+    await userEvent.click(within(panel()).getByRole("button", { name: "Start the draft again" }));
+    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Start again" }));
+    expect(book()).toBe(before);
+    expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("keeps the settings when Update draft has nothing to add", async () => {
+    openWith(lib(10), 10);
+    renderPanel();
+    const slider = within(panel()).getByRole("slider", { name: "Photos per page" });
+    fireEvent.input(slider, { target: { value: "3" } });
+    fireEvent.change(slider, { target: { value: "3" } });
+    await userEvent.click(within(panel()).getByRole("button", { name: "Update draft" }));
+    expect(toastTexts()).toContain("Every photo is already on a page");
+    expect(book().draft?.density).toBe(3);
+    act(() => useBook.getState().undo());
+    expect(book().draft?.density).toBe(DEFAULT_DRAFT.density);
+  });
+
+  it("keeps a page written on before any photo was placed through Make the draft", async () => {
+    openWith(lib(12), 0, (b) => {
+      const s = b.spreads[2]!;
+      s.id = "typed";
+      s.editedByHand = true;
+      s.texts = [{ id: "note", rect: { x: 100, y: 100, w: 500, h: 100 }, text: "Our trip", style: b.settings.textStyle, role: "free" }];
+    });
+    renderPanel();
+    await userEvent.click(within(panel()).getByRole("button", { name: "Make the draft" }));
+    expect(usedPhotoIds(book()).size).toBe(12);
+    expect(book().spreads.find((s) => s.id === "typed")?.texts[0]?.text).toBe("Our trip");
   });
 
   it("closes only the Start again dialog on Escape", async () => {

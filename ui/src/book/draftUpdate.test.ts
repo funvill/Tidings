@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { maxPages } from './blurb';
 import { DEFAULT_DRAFT, makeDraft, type DraftOptions, type DraftPhoto } from './draft';
-import { anotherVariation, draftOptionsOf, startAgain, updateDraft, type UpdateSummary } from './draftUpdate';
-import { BUILT_IN_LAYOUTS } from './layouts';
+import { anotherVariation, draftOptionsOf, makeTheDraft, startAgain, updateDraft, type UpdateSummary } from './draftUpdate';
+import { BUILT_IN_LAYOUTS, inReadingOrder } from './layouts';
 import { newBook, pageCount, readBook, usedPhotoIds, type Book, type Spread } from './model';
 
 const LAYOUTS = BUILT_IN_LAYOUTS;
@@ -31,14 +31,76 @@ function photos(count: number, { days = 3, prefix = 'p', from = 0 }: { days?: nu
   });
 }
 
+/** `count` photos of mixed shapes on these days of April 2026, in turn, a few hours apart. */
+function onDays(count: number, days: number[], prefix: string): DraftPhoto[] {
+  return Array.from({ length: count }, (_, i) => {
+    const day = days[i % days.length]!;
+    const hour = 8 + (Math.floor(i / days.length) % 12);
+    const [width, height] = SHAPES[(i * 7) % SHAPES.length]!;
+    return photo(`${prefix}${i}`, { taken: `2026-04-${day}T${String(hour).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00`, width, height });
+  });
+}
+
+/** Does a page hold nothing: no photo and no written text? */
+function pageBlank(spread: Spread, side: 'left' | 'right'): boolean {
+  const on = (x: number, w: number) => (side === 'left' ? x + w / 2 < 846 : x + w / 2 >= 846);
+  return !spread.frames.some((f) => f.photoId !== null && on(f.rect.x, f.rect.w)) && !spread.texts.some((t) => t.text.trim() !== '' && on(t.rect.x, t.rect.w));
+}
+
+/**
+ * Blank pages only at the end, before the last spread, in whole spreads:
+ * no spread in the middle of the book is blank, and none has one blank page
+ * facing a page with something on it.
+ */
+function expectNoGaps(book: Book): void {
+  const middle = book.spreads.slice(1, -1);
+  const blank = middle.map((s) => [pageBlank(s, 'left'), pageBlank(s, 'right')] as const);
+  const lastFull = blank.reduce((at, [l, r], i) => (l && r ? at : i), -1);
+  blank.forEach(([l, r], i) => {
+    if (i < lastFull) expect({ spread: i + 1, left: l, right: r }).toEqual({ spread: i + 1, left: false, right: false });
+  });
+}
+
+/** The pages of spreads the old book had, on pages it had, that now hold one of `fresh`: what pagesChanged should be. */
+function changedPages(before: Book, after: Book, fresh: ReadonlySet<string>): number[] {
+  const old = new Map(before.spreads.map((s, i) => [s.id, i]));
+  const lastOld = before.spreads[before.spreads.length - 1]?.id;
+  const out: number[] = [];
+  after.spreads.forEach((s, i) => {
+    if (!old.has(s.id)) return;
+    const sides: Array<'left' | 'right'> = i === 0 ? ['right'] : i === after.spreads.length - 1 ? ['left'] : ['left', 'right'];
+    for (const side of sides) {
+      // The old last spread's right-hand page is new.
+      if (s.id === lastOld && side === 'right') continue;
+      const holds = s.frames.some((f) => f.photoId !== null && fresh.has(f.photoId) && (side === 'left' ? f.rect.x + f.rect.w / 2 < 846 : f.rect.x + f.rect.w / 2 >= 846));
+      if (holds) out.push(side === 'left' ? 2 * i : 2 * i + 1);
+    }
+  });
+  return out;
+}
+
+/** The spread `kept` comes after every spread of photos dated before its earliest photo, and before every spread of photos dated after it. */
+function expectInDatePlace(book: Book, kept: Spread, list: readonly DraftPhoto[]): void {
+  const taken = new Map(list.map((p) => [p.id, p.taken]));
+  const dates = (s: Spread) => s.frames.flatMap((f) => (f.photoId === null ? [] : [taken.get(f.photoId) ?? null])).filter((t): t is string => t !== null).sort();
+  const at = book.spreads.indexOf(kept);
+  const own = dates(kept)[0]!;
+  book.spreads.forEach((s, i) => {
+    const d = dates(s);
+    if (s === kept || d.length === 0) return;
+    if (d[d.length - 1]! < own) expect(i).toBeLessThan(at);
+    if (d[0]! > own) expect(i).toBeGreaterThan(at);
+  });
+}
+
 function opts(patch: Partial<DraftOptions> = {}): DraftOptions {
   return { ...DEFAULT_DRAFT, ...patch };
 }
 
 /** A book drafted from `list`, as Make the draft leaves it. */
-function drafted(list: DraftPhoto[], options: DraftOptions = opts()): Book {
+function drafted(list: DraftPhoto[], options: DraftOptions = opts(), layouts = LAYOUTS): Book {
   const book = newBook('Kyoto', 'premium-matte');
-  const result = makeDraft(list, book.settings, LAYOUTS, options, { title: book.title, subtitle: book.subtitle });
+  const result = makeDraft(list, book.settings, layouts, options, { title: book.title, subtitle: book.subtitle });
   return { ...book, spreads: result.spreads, draft: { ...options } };
 }
 
@@ -230,6 +292,55 @@ describe('updateDraft', () => {
     expectSound(next);
   });
 
+  it('gives a lone photo of a new day a page between its neighbours, with no blank facing page and no more pages', () => {
+    // Days 10, 12 and 14 fill fewer than 20 pages: the book ends in blank padding.
+    const list = onDays(60, [10, 12, 14], 'a');
+    const book = deepFreeze(drafted(list));
+    expect(pageCount(book)).toBe(20);
+    const extra = photo('x', { taken: '2026-04-11T09:00:00' });
+    const { book: next, summary } = updateDraft(book, [...list, extra], LAYOUTS);
+    expect(placedIds(next)).toContain('x');
+    expect(pageCount(next)).toBe(20);
+    // The summary says where it went: new pages, or pages the book had.
+    expect(summary.pagesAdded + summary.pagesChanged.length).toBeGreaterThan(0);
+    expectNoGaps(next);
+    // Its page comes after every day-10 page and before every day-12 page.
+    const order = next.spreads.flatMap((s) => inReadingOrder(s.frames).flatMap((f) => (f.photoId === null ? [] : [f.photoId])));
+    const at = order.indexOf('x');
+    for (const p of list) {
+      const day = p.taken!.slice(8, 10);
+      if (day === '10') expect(order.indexOf(p.id)).toBeLessThan(at);
+      else expect(order.indexOf(p.id)).toBeGreaterThan(at);
+    }
+    expect(summary.pagesChanged).toEqual(changedPages(book, next, new Set(['x'])));
+    expectSound(next);
+  });
+
+  it('counts as changed only the pages the book had that now hold a new photo', () => {
+    const cases: Array<[DraftPhoto[], DraftPhoto[]]> = [
+      [photos(80), photos(25, { from: 80, days: 5 })],
+      [photos(150, { days: 3 }), Array.from({ length: 30 }, (_, i) => photo(`n${i}`, { taken: `2026-04-20T${String(8 + (i % 12)).padStart(2, '0')}:00:00` }))],
+      [photos(36, { days: 3 }), [photo('x', { taken: '2026-04-11T23:00:00' })]],
+      [onDays(60, [10, 12, 14], 'a'), onDays(9, [11, 13], 'b')],
+    ];
+    for (const [old, extra] of cases) {
+      const book = deepFreeze(drafted(old));
+      const { book: next, summary } = updateDraft(book, [...old, ...extra], LAYOUTS);
+      expect(summary.pagesChanged).toEqual(changedPages(book, next, new Set(extra.map((p) => p.id))));
+      expect(summary.pagesAdded).toBeGreaterThanOrEqual(pageCount(next) - pageCount(book));
+      if (summary.added > 0) expect(summary.pagesAdded + summary.pagesChanged.length).toBeGreaterThan(0);
+      expectNoGaps(next);
+      expectSound(next);
+    }
+  });
+
+  it('gives back a book with no spreads as it is', () => {
+    const book = deepFreeze({ ...newBook('K', 'premium-matte'), spreads: [] });
+    const { book: next, summary } = updateDraft(book, photos(3), LAYOUTS);
+    expect(next).toBe(book);
+    expect(summary.added).toBe(0);
+  });
+
   it('opens a book saved without draft settings with the defaults', () => {
     const list = photos(10);
     const book = deepFreeze({ ...drafted(list), draft: null });
@@ -239,7 +350,7 @@ describe('updateDraft', () => {
 });
 
 describe('anotherVariation', () => {
-  it('changes the free spreads, keeps the edited one at its index, and moves to the next seed', () => {
+  it('changes the free spreads, keeps the edited one, and moves to the next seed', () => {
     const list = photos(120, { days: 4 });
     let book = drafted(list, opts({ seed: 7 }));
     const [, e] = withPhotos(book);
@@ -248,7 +359,8 @@ describe('anotherVariation', () => {
 
     const { book: next } = anotherVariation(book, list, LAYOUTS);
 
-    expect(next.spreads[e!]).toBe(edited);
+    expect(next.spreads.indexOf(edited)).toBeGreaterThan(0);
+    expectInDatePlace(next, edited, list);
     expect(next.draft?.seed).toBe(8);
     const layoutsOf = (b: Book) => b.spreads.map((s) => s.frames.map((f) => `${f.photoId}@${Math.round(f.rect.x)},${Math.round(f.rect.y)}`).join(' '));
     expect(layoutsOf(next)).not.toEqual(layoutsOf(book));
@@ -283,23 +395,54 @@ describe('anotherVariation', () => {
     deepFreeze(large);
     const { book: next, summary } = anotherVariation(large, big, LAYOUTS);
     expectSound(next);
-    for (const i of marked) expect(next.spreads[i]).toBe(large.spreads[i]);
+    // The locked spreads are all there, in their order.
+    const at = marked.map((i) => next.spreads.indexOf(large.spreads[i]!));
+    expect(at.every((x) => x > 0)).toBe(true);
+    expect([...at].sort((x, y) => x - y)).toEqual(at);
     const used = usedPhotoIds(next);
     expect(summary.notPlaced).toBe(big.filter((p) => !used.has(p.id)).length);
   });
 
-  it('tries the next seeds, and gives the book back when none arranges a library of two shapes another way', () => {
-    // Landscapes and portraits from one camera: the draft uses its seed only
-    // to break near ties, and no seed near this one drafts these differently.
-    const list = Array.from({ length: 120 }, (_, i) =>
-      photo(`t${i}`, {
-        width: i % 3 === 0 ? 2000 : 3000,
-        height: i % 3 === 0 ? 3000 : 2000,
-        taken: `2026-04-${10 + (i % 4)}T${String(8 + (Math.floor(i / 4) % 12)).padStart(2, '0')}:00:00`,
-      }),
-    );
-    const book = deepFreeze(drafted(list));
-    const { book: next, summary } = anotherVariation(book, list, LAYOUTS);
+  it('flows the new pages round a locked spread by date, with no blank spreads, when most photos are gone', () => {
+    const list = photos(200, { days: 8 });
+    const book = mark(drafted(list), 18, 'locked');
+    const locked = book.spreads[18]!;
+    const onLocked = new Set(locked.frames.flatMap((f) => (f.photoId === null ? [] : [f.photoId])));
+    const removed = list.filter((p) => !onLocked.has(p.id)).slice(0, 150).map((p) => p.id);
+    const fewer = deepFreeze({ ...book, removed });
+    for (const next of [anotherVariation(fewer, list, LAYOUTS).book, startAgain(fewer, list, LAYOUTS, opts({ seed: 5 }))]) {
+      expect(next.spreads).toContain(locked);
+      expectNoGaps(next);
+      expectInDatePlace(next, locked, list);
+      expectSound(next);
+    }
+  });
+
+  it('puts an edited spread after the pages of photos dated before it', () => {
+    const list = onDays(60, [12, 13, 14], 'a');
+    const book = deepFreeze(mark(drafted(list), 3, 'editedByHand'));
+    const edited = book.spreads[3]!;
+    const earlier = onDays(80, [11], 'b');
+    const { book: next } = anotherVariation(book, [...list, ...earlier], LAYOUTS);
+    const at = next.spreads.indexOf(edited);
+    expect(at).toBeGreaterThan(0);
+    for (const p of earlier) expect(next.spreads.findIndex((s) => s.frames.some((f) => f.photoId === p.id))).toBeLessThan(at);
+    expectInDatePlace(next, edited, [...list, ...earlier]);
+    expectNoGaps(next);
+    expectSound(next);
+  });
+
+  it('tries the next seeds, and gives the book back when no seed arranges the photos another way', () => {
+    // With one layout, of one photo, every page holds one photo in the one
+    // frame there is: no seed drafts these differently.
+    const one = LAYOUTS.filter((d) => d.id === 'large');
+    const list = photos(30);
+    const book = deepFreeze(drafted(list, opts(), one));
+    for (let seed = 2; seed <= 10; seed++) {
+      const again = startAgain(book, list, one, opts({ seed }));
+      expect(again.spreads.map((s) => s.frames.map((f) => [f.photoId, f.rect]))).toEqual(book.spreads.map((s) => s.frames.map((f) => [f.photoId, f.rect])));
+    }
+    const { book: next, summary } = anotherVariation(book, list, one);
     expect(next).toBe(book);
     expect(summary).toEqual(ZERO);
     // A library whose seeds do differ takes the next seed that changes the book.
@@ -336,7 +479,7 @@ describe('startAgain', () => {
     const next = startAgain(book, list, LAYOUTS, options);
 
     expect(next.spreads).not.toContain(book.spreads[e!]);
-    expect(next.spreads[l!]).toBe(book.spreads[l!]);
+    expect(next.spreads).toContain(book.spreads[l!]);
     expect(next.draft).toEqual(options);
     const placed = placedIds(next);
     for (const p of list) expect(placed.filter((id) => id === p.id)).toHaveLength(1);
@@ -358,6 +501,31 @@ describe('startAgain', () => {
     const list = photos(30);
     const next = startAgain(deepFreeze(newBook('K', 'premium-matte')), list, LAYOUTS, opts({ targetPages: 40 }));
     expect(pageCount(next)).toBe(40);
+  });
+});
+
+describe('makeTheDraft', () => {
+  it('keeps a page edited by hand before any photo was placed, and a locked one', () => {
+    const base = newBook('Kyoto', 'premium-matte');
+    const typed: Spread = {
+      ...base.spreads[1]!,
+      id: 'typed',
+      editedByHand: true,
+      texts: [{ id: 'note', rect: { x: 100, y: 100, w: 500, h: 100 }, text: 'Our trip', style: base.settings.textStyle, role: 'free' }],
+    };
+    const lockedEmpty: Spread = { ...base.spreads[1]!, id: 'shut', locked: true };
+    const spreads = [...base.spreads];
+    spreads[1] = typed;
+    spreads[2] = lockedEmpty;
+    const book = deepFreeze({ ...base, spreads });
+    const list = photos(30);
+    const next = makeTheDraft(book, list, LAYOUTS, opts());
+    expect(next.spreads).toContain(typed);
+    expect(next.spreads).toContain(lockedEmpty);
+    expect(placedIds(next).sort()).toEqual(list.map((p) => p.id).sort());
+    expectSound(next);
+    // Start again keeps only the locked one.
+    expect(startAgain(book, list, LAYOUTS, opts()).spreads).not.toContain(typed);
   });
 });
 

@@ -1,13 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { BLURB_12, maxPages } from "../book/blurb";
-import { suggestPages, type DraftOptions } from "../book/draft";
+import { makeDraft, type DraftOptions } from "../book/draft";
 import { draftOptionsOf } from "../book/draftUpdate";
 import { visibleLibrary } from "../book/library";
 import type { Book } from "../book/model";
 import { useBook } from "../book/store";
 import { Button, Checkbox, Dialog, SelectField, Slider, TextField } from "../controls";
 import { editorText } from "../text/editor";
-import { hasPlacedPhotos, runDraft, useDraftPanel, type DraftAction } from "./draftState";
+import { draftPhoto, hasPlacedPhotos, runDraft, useDraftPanel, type DraftAction } from "./draftState";
 import { useAllLayouts } from "./savedLayouts";
 
 const GROUPS: Array<{ value: DraftOptions["groupBy"]; label: string }> = [
@@ -38,7 +38,17 @@ export function DraftPanel({ book }: { book: Book }) {
   const photos = visibleLibrary({ library, book });
   const placed = hasPlacedPhotos(book, library);
   const max = maxPages(book.settings.paper);
-  const suggestion = suggestPages(photos.length, options.density, book.settings.paper);
+  const { settings, title, subtitle } = book;
+  const { density, groupBy, titlePage, captionsFromTitles, footerFromPhotos } = options;
+  // The book's seed: Another variation moves it on, and the panel's copy lags behind.
+  const seed = draftOptionsOf(book).seed;
+  // The pages the draft reaches with no target, worked out again only when
+  // the photos or the settings change.
+  const suggestion = useMemo(() => {
+    if (photos.length === 0) return BLURB_12.minPages;
+    const draftOptions: DraftOptions = { seed, density, groupBy, titlePage, captionsFromTitles, footerFromPhotos, targetPages: null };
+    return makeDraft(photos.map(draftPhoto), settings, all, draftOptions, { title, subtitle }).pageCount;
+  }, [photos, settings, all, title, subtitle, seed, density, groupBy, titlePage, captionsFromTitles, footerFromPhotos]);
   const set = (patch: Partial<DraftOptions>) => setOptions((o) => ({ ...o, ...patch }));
   const run = (action: DraftAction) => runDraft(action, options, all);
   const noPhotos = photos.length === 0 ? editorText.draftNoPhotos : undefined;
