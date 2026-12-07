@@ -4,11 +4,11 @@ import { newBook, type Book, type Frame, type Spread, type TextBox, type TextSty
 
 const style = (size: number): TextStyle => ({ family: 'Inter', bold: true, size, color: { kind: 'black' }, align: 'centre' });
 
-function frame(x: number, w: number, id = crypto.randomUUID()): Frame {
+function frame(x: number, w: number, id: string = crypto.randomUUID()): Frame {
   return { id, rect: { x, y: 100, w, h: 200 }, photoId: null, crop: null, caption: '', border: null };
 }
 
-function text(x: number, w: number, id = crypto.randomUUID()): TextBox {
+function text(x: number, w: number, id: string = crypto.randomUUID()): TextBox {
   return { id, rect: { x, y: 100, w, h: 600 }, text: 'Title', style: style(14), role: 'heading' };
 }
 
