@@ -11,6 +11,7 @@ import type { OpenedBook } from "./bindings/OpenedBook";
 import type { PhotoRecord } from "./bindings/PhotoRecord";
 import type { PrintJob } from "./bindings/PrintJob";
 import type { Settings } from "./bindings/Settings";
+import type { UpdateCheck } from "./bindings/UpdateCheck";
 
 /** What the program remembers between runs, kept in the data folder. */
 export interface SettingsApi {
@@ -106,5 +107,17 @@ export interface BookApi {
   onOpenRequest(handler: (request: OpenRequest) => void): Promise<() => void>;
 }
 
+/** The shell's commands for About and the updater (docs/releasing.md). */
+export interface AppApi {
+  /** Tidings' version, such as `0.1.0`, from the workspace's Cargo.toml. */
+  appVersion(): Promise<string>;
+  /** The third-party notices' text, from the program's resources. */
+  noticesText(): Promise<string>;
+  /** Asks the update feed for a newer version; Off in a build that cannot update itself, which asks nothing. Rejects with the reason as text. */
+  updateCheck(): Promise<UpdateCheck>;
+  /** Downloads and installs the update the last check found, then starts Tidings again. Save the book first. */
+  updateInstall(): Promise<void>;
+}
+
 /** Everything the page asks of the shell. */
-export interface Api extends ExportApi, BookApi {}
+export interface Api extends ExportApi, BookApi, AppApi {}

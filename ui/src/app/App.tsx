@@ -1,10 +1,12 @@
 import { useEffect } from "react";
 import { useBook } from "../book/store";
 import { Toasts } from "../controls";
+import { AboutDialog } from "./AboutDialog";
 import { BookWindow } from "./BookWindow";
 import { CloseFailedDialog } from "./CloseFailedDialog";
 import { startSession } from "./session";
 import { StartScreen } from "./StartScreen";
+import { checkAtStartup } from "./updates";
 
 interface AppProps {
   /** How long after an edit the book is saved; tests make it short. */
@@ -15,10 +17,13 @@ interface AppProps {
 export function App({ autosaveDelayMs }: AppProps) {
   const hasBook = useBook((s) => s.book !== null);
   useEffect(() => startSession({ delayMs: autosaveDelayMs }), [autosaveDelayMs]);
+  // The one quiet update check; it asks nothing in a build that cannot update itself.
+  useEffect(() => checkAtStartup(), []);
   return (
     <>
       {hasBook ? <BookWindow /> : <StartScreen />}
       <CloseFailedDialog />
+      <AboutDialog />
       <Toasts />
     </>
   );

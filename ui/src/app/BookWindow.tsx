@@ -29,7 +29,9 @@ import { exportDialogText } from "../text/export";
 import { bookText, problemReason } from "../text/book";
 import { editsText, overlayOpen, typing } from "./overlay";
 import { closeBook, saveCopy } from "./session";
+import { appMenuEntries } from "./appMenu";
 import { applyTheme, currentThemeSetting, type ThemeSetting } from "./theme";
+import { UpdateBanner } from "./UpdateBanner";
 import "./BookWindow.css";
 
 // At the 960 px narrowest window, both at their widest still leave the pages 188 px.
@@ -233,6 +235,8 @@ export function BookWindow() {
     },
     "separator",
     { id: "close", label: bookText.closeBook, icon: "close-album", onSelect: () => void closeBook() },
+    "separator",
+    ...appMenuEntries(),
   ];
 
   return (
@@ -291,6 +295,7 @@ export function BookWindow() {
           <MenuButton label={bookText.menu} icon="more" entries={menu} />
         </div>
       </header>
+      <UpdateBanner />
       <MissingBanner />
       <div className="td-book__columns">
         <section

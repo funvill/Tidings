@@ -9,6 +9,8 @@ import { NewBookDialog } from "./NewBookDialog";
 import { openBook } from "./session";
 import { applyTheme, currentThemeSetting, type ThemeSetting } from "./theme";
 import { TestBookDialog } from "./TestBookDialog";
+import { appMenuEntries } from "./appMenu";
+import { UpdateBanner } from "./UpdateBanner";
 import "./StartScreen.css";
 
 const themeOptions: SegmentOption[] = [
@@ -82,10 +84,15 @@ export function StartScreen() {
           <MenuButton
             label={bookText.more}
             icon="more"
-            entries={[{ id: "test-book", label: exportText.startButton, onSelect: () => setTestBookOpen(true) }]}
+            entries={[
+              { id: "test-book", label: exportText.startButton, onSelect: () => setTestBookOpen(true) },
+              "separator",
+              ...appMenuEntries(),
+            ]}
           />
         </div>
       </header>
+      <UpdateBanner />
       <main className="td-start__body">
         <div className="td-start__column">
           <EmptyState

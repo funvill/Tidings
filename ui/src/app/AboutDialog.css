@@ -1,0 +1,28 @@
+/* The About dialog and its notices (docs/releasing.md). */
+
+.td-about {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.td-about__name {
+  font: var(--text-xl);
+  letter-spacing: var(--tracking-heading);
+}
+
+/* The notices fill the extra-wide dialog and scroll inside it; the text can be selected and copied. */
+.td-notices__text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-4);
+  overflow: auto;
+  font: var(--text-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}

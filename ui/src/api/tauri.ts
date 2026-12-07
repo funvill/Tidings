@@ -76,4 +76,8 @@ export const tauriApi: Api = {
   windowCloseNow: () => call("window_close_now"),
   windowCloseKeep: () => call("window_close_keep"),
   onOpenRequest: (handler) => listen<OpenRequest>("open-request", (e) => handler(e.payload)),
+  appVersion: () => call("app_version"),
+  noticesText: () => call("notices_text"),
+  updateCheck: () => call("update_check"),
+  updateInstall: () => call("update_install"),
 };

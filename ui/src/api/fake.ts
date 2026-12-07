@@ -3,6 +3,8 @@
 // pickers and the clipboard give and send the shell's events. Every method is
 // a vi.fn, so a test can also assert on calls or replace one.
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { vi } from "vitest";
 import type { AddResult } from "./bindings/AddResult";
 import type { ExportProgress } from "./bindings/ExportProgress";
@@ -12,6 +14,7 @@ import type { PhotoRecord } from "./bindings/PhotoRecord";
 import type { PrintJob } from "./bindings/PrintJob";
 import type { Problem } from "./bindings/Problem";
 import type { Settings } from "./bindings/Settings";
+import type { UpdateCheck } from "./bindings/UpdateCheck";
 import type { Api } from "./types";
 
 const PICTURES = ["jpg", "jpeg", "png", "webp", "tif", "tiff", "heic", "heif", "avif"];
@@ -50,6 +53,8 @@ export interface FakeControls {
   deleteFile(path: string): void;
   /** Makes a book unopenable, as a damaged file would be. */
   corrupt(path: string): void;
+  /** What updateCheck answers from now on, or rejects with if it is a Problem. Starts as Off. */
+  setUpdateCheck(result: UpdateCheck | Problem): void;
   /** Forgets every book, queue, listener and recorded call. */
   reset(): void;
   /** A book as the "disk" holds it, open or not. */
@@ -67,6 +72,12 @@ const LATIN_RANGES: ReadonlyArray<readonly [number, number]> = [
   [0x2010, 0x2027],
   [0x20ac, 0x20ac],
 ];
+
+/** The workspace's version, as the shell reads it from Cargo.toml. */
+function workspaceVersion(): string {
+  const toml = readFileSync(resolve(process.cwd(), "../Cargo.toml"), "utf8");
+  return /\[workspace\.package\][\s\S]*?^version = "([^"]+)"/m.exec(toml)?.[1] ?? "0.0.0";
+}
 
 function problem(kind: string, fields: Record<string, unknown> = {}): Problem {
   return { kind, detail: JSON.stringify(fields) };
@@ -117,6 +128,7 @@ export function createFakeApi(): FakeApi {
   const closing: Handlers<undefined> = new Set();
   let closed = false;
   const progress: Handlers<ExportProgress> = new Set();
+  let updateAnswer: UpdateCheck | Problem = { kind: "off" };
 
   const listener = <T>(set: Handlers<T>) =>
     vi.fn(async (handler: (value: T) => void) => {
@@ -333,6 +345,13 @@ export function createFakeApi(): FakeApi {
       closed = true;
     }),
     windowCloseKeep: vi.fn(async () => {}),
+    appVersion: vi.fn(async () => workspaceVersion()),
+    noticesText: vi.fn(async () => "Third-party notices for Tidings\n\nOwlbum, Lucide, Inter, Source Serif 4, Caveat"),
+    updateCheck: vi.fn(async () => {
+      if ("detail" in updateAnswer) throw updateAnswer;
+      return updateAnswer;
+    }),
+    updateInstall: vi.fn(async () => {}),
   };
 
   const control: FakeControls = {
@@ -350,6 +369,9 @@ export function createFakeApi(): FakeApi {
     emitCloseRequested: () => closing.forEach((h) => h(undefined)),
     listeners: () => ({ filesDropped: dropped.size, openRequest: opened.size, closeRequested: closing.size }),
     windowClosed: () => closed,
+    setUpdateCheck: (result) => {
+      updateAnswer = result;
+    },
     emitExportProgress: (p) => progress.forEach((h) => h(p)),
     deleteFile: (path) => void gone.add(path),
     putFile: (path) => void present.add(path),
@@ -383,6 +405,7 @@ export function createFakeApi(): FakeApi {
     closing.clear();
     closed = false;
     progress.clear();
+    updateAnswer = { kind: "off" };
     // mockReset also drops what a test put in place of a method, and puts
     // back the fake's own.
     for (const method of [...Object.values(api), ...Object.values(api.settings)]) {
