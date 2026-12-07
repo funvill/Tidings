@@ -513,8 +513,10 @@ function layGroup(
     }
     for (; next < pages.length; next++) seq.push({ kind: 'photos', photos: (pages[next] as { photos: DraftPhoto[] }).photos });
 
+    // A page swapped past a panorama is out of date order by one; it is never moved twice.
     let page = start;
     let again = false;
+    const moved = new Set<PageItem>();
     for (let i = 0; i < seq.length; i++) {
       const item = seq[i] as PageItem;
       if (item.kind !== 'spread') {
@@ -529,8 +531,17 @@ function layGroup(
       if (after !== undefined && after.kind === 'photos' && spreadFits(page + 1, bookPages)) {
         seq[i] = after;
         seq[i + 1] = item;
+        moved.add(after);
         page += 3;
         i++;
+        continue;
+      }
+      const prior = seq[i - 1];
+      if (prior !== undefined && prior.kind === 'photos' && !moved.has(prior) && spreadFits(page - 1, bookPages)) {
+        seq[i - 1] = item;
+        seq[i] = prior;
+        moved.add(prior);
+        page += 2;
         continue;
       }
       fallback.add(item.photo.id);
@@ -591,9 +602,9 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
       bookPages = wanted;
       features = chooseFeatures(ordered, g, Math.floor(bookPages * FEATURE_SHARE), offset);
     }
-    const natural = featureCost(features) + byAim();
-    // A small set is not spread thinner than the density just to fill the 20-page minimum.
-    usable = Math.min(bookPages - title, title + natural >= MIN_PAGES - 1 ? bookPages - title : natural);
+    // Just the pages the groups need at the aim; the rest of an even book of
+    // at least 20 is padding at the end, so no photos are spread thinner.
+    usable = Math.min(bookPages - title, featureCost(features) + byAim());
   }
 
   const needed = () => groups.reduce((sum, group) => sum + Math.ceil(regularOf(group) / most), 0);
@@ -653,21 +664,29 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
     spare--;
   }
 
+  // Pages a group does not use (a panorama that could not take its spread)
+  // go to the padding at the end, never to the next group.
   const pages: PageItem[] = title ? [{ kind: 'title' }] : [];
-  let carry = 0;
   groups.forEach((group, i) => {
     let featPages = 0;
     for (const p of group) {
       const kind = features.get(p.id);
       if (kind !== undefined) featPages += cost(kind);
     }
-    const budget = (share[i] as number) + featPages + carry;
+    const budget = (share[i] as number) + featPages;
     const phase = rng();
     const deal = (list: DraftPhoto[], n: number) => dealByFit(list, n, g, frames, aim, options.seed, phase);
-    const laid = layGroup(group, features, budget, (share[i] as number) + carry, pages.length + 1, bookPages, aim, deal);
+    const laid = layGroup(group, features, budget, share[i] as number, pages.length + 1, bookPages, aim, deal);
     pages.push(...laid.items);
-    carry = budget - laid.used;
   });
+  if (target === null || !Number.isFinite(target)) {
+    // Without a target, no more padding than an even book of at least 20 needs,
+    // as long as no spread ends up on the last page.
+    let fewest = clampPages(pages.length, paper);
+    const lastSpread = pages.reduce((at, item, k) => (item.kind === 'spread' ? k + 1 : at), 0);
+    while (lastSpread > 0 && lastSpread + 1 > fewest - 1) fewest += 2;
+    bookPages = Math.min(bookPages, fewest);
+  }
   while (pages.length < bookPages) pages.push({ kind: 'empty' });
   return { pages, notPlaced };
 }
@@ -703,11 +722,21 @@ function fit(def: LayoutDef, rects: readonly Rect[], photos: readonly DraftPhoto
   const out: Array<DraftPhoto | null> = rects.map(() => null);
 
   // A wide favourite is better served by the widest frame, which the matching by shape gives it.
-  const favourites = photos.filter((p) => p.favourite && aspect(p) < WIDE);
-  const others = photos.filter((p) => !favourites.includes(p));
+  // A favourite takes the largest free frame unless it would lose over half
+  // there; then it is matched by shape with the rest.
+  const missIn = (p: DraftPhoto, f: number) => Math.abs(Math.log(aspect(p)) - shape(f));
   const bySize = [...frames].sort((a, b) => area(b) - area(a) || frames.indexOf(a) - frames.indexOf(b));
-  const favFrames = bySize.slice(0, favourites.length);
-  favourites.forEach((p, k) => (out[favFrames[k] as number] = p));
+  const favFrames: number[] = [];
+  const favourites: DraftPhoto[] = [];
+  for (const p of photos) {
+    if (!p.favourite || aspect(p) >= WIDE) continue;
+    const f = bySize.find((i) => !favFrames.includes(i));
+    if (f === undefined || missIn(p, f) > BAD_FIT) continue;
+    favFrames.push(f);
+    favourites.push(p);
+    out[f] = p;
+  }
+  const others = photos.filter((p) => !favourites.includes(p));
 
   // Matching the photos and the frames each sorted by shape gives the least
   // total difference of shapes.
@@ -771,12 +800,13 @@ class Drafter {
    * The page for a favourite on its own: the large frame when it loses less
    * than half there, otherwise the one-photo layout its shape fits best.
    */
-  single(photo: DraftPhoto, side: 'left' | 'right', only: 'left' | 'right' | null): LayoutDef {
+  single(photo: DraftPhoto, side: 'left' | 'right', only: 'left' | 'right' | null): LayoutDef | null {
     const miss = (def: LayoutDef) => {
       const r = this.rectsOf(def, side, only)[0] as Rect;
       return Math.abs(Math.log(aspect(photo)) - Math.log(r.w / r.h));
     };
     if (this.g.large !== null && miss(this.g.large) <= BAD_FIT) return this.g.large;
+    if (this.g.singles.length === 0) return null;
     let best = this.g.singles[0] as LayoutDef;
     for (const def of this.g.singles) if (miss(def) < miss(best) - 1e-9) best = def;
     return best;
@@ -890,13 +920,21 @@ export function makeDraft(
           drafter.titlePage(spread, title);
           break;
         case 'photos': {
+          // A photo alone on its page: the large frame unless it loses over half there.
+          const alone = item.photos.length === 1 ? drafter.single(item.photos[0] as DraftPhoto, side, only) : null;
+          if (alone !== null) {
+            drafter.place(spread, side, alone, only, item.photos);
+            facing = alone.id;
+            break;
+          }
           const chosen = drafter.choose(item.photos, side, only, facing);
           drafter.place(spread, side, chosen.def, only, chosen.photos);
           facing = chosen.def.id;
           break;
         }
         case 'single': {
-          const def = drafter.single(item.photo, side, only);
+          // A favourite is a feature only when the gallery has a one-photo layout.
+          const def = drafter.single(item.photo, side, only) as LayoutDef;
           drafter.place(spread, side, def, only, [item.photo]);
           facing = def.id;
           break;

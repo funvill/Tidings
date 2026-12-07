@@ -89,6 +89,20 @@ function placedIds(result: DraftResult): string[] {
 
 const LOG2 = Math.log(2);
 
+/** The share of each placed photo its crop cuts away, summed. */
+function lossOf(photos: DraftPhoto[], r: DraftResult): number {
+  const byId = new Map(photos.map((p) => [p.id, p]));
+  let total = 0;
+  for (const s of r.spreads) {
+    for (const f of s.frames) {
+      if (f.photoId === null) continue;
+      const p = byId.get(f.photoId)!;
+      total += 1 - Math.exp(-Math.abs(Math.log(p.width / p.height) - Math.log(f.rect.w / f.rect.h)));
+    }
+  }
+  return total;
+}
+
 /** Every invariant a draft must hold, whatever the input. */
 function checkInvariants(photos: DraftPhoto[], result: DraftResult, paper: Paper, label: string): void {
   const { pageCount, spreads } = result;
@@ -145,14 +159,45 @@ const aimOf = (density: number) => Math.ceil(Math.min(density, 8));
  * With no target and room on the paper: no ordinary page holds more than the
  * aim, and no page with photos leaves a frame empty.
  */
-function checkUntargeted(r: DraftResult, density: number, paper: Paper, label: string): void {
+function checkUntargeted(
+  r: DraftResult,
+  density: number,
+  paper: Paper,
+  label: string,
+  group?: { photos: DraftPhoto[]; groupBy: DraftOptions['groupBy'] },
+): void {
   if (r.pageCount >= maxPages(paper)) return;
-  for (const page of pagesOf(r)) {
+  const pages = pagesOf(r);
+  for (const page of pages) {
     const here = photosOn(page);
     if (here.length === 0) continue;
     expect(here.length, `${label}: page ${page.number} over the aim`).toBeLessThanOrEqual(aimOf(density));
     expect(page.frames.length, `${label}: page ${page.number} leaves frames empty`).toBe(here.length);
   }
+  // No more padding than the even page count needs: at most one empty page at the end.
+  if (r.pageCount > 20) {
+    let trailing = 0;
+    for (let i = pages.length - 1; i >= 0 && photosOn(pages[i]!).length === 0 && pages[i]!.number > 1; i--) trailing++;
+    expect(trailing, `${label}: empty pages at the end`).toBeLessThanOrEqual(1);
+  }
+  if (group === undefined) return;
+  // Each group's ordinary pages are just what its ordinary photos need at the aim.
+  const byId = new Map(group.photos.map((p) => [p.id, p]));
+  const mode = resolveGroupBy(group.photos, group.groupBy);
+  const keyOf = (p: DraftPhoto) => (mode === 'none' ? 'all' : p.taken === null ? 'undated' : p.taken.slice(0, mode === 'day' ? 10 : 7));
+  const aim = Math.min(density, 8);
+  const photosIn = new Map<string, number>();
+  const pagesIn = new Map<string, number>();
+  for (const page of pages) {
+    const here = photosOn(page).map((id) => byId.get(id)!);
+    if (here.length === 0) continue;
+    const only = here.length === 1 ? here[0]! : null;
+    if (only !== null && (only.favourite || only.width / only.height >= 2)) continue;
+    const key = keyOf(here[0]!);
+    pagesIn.set(key, (pagesIn.get(key) ?? 0) + 1);
+    photosIn.set(key, (photosIn.get(key) ?? 0) + here.length);
+  }
+  for (const [key, n] of photosIn) expect(pagesIn.get(key), `${label}: group ${key} of ${n} photos`).toBe(Math.ceil(n / aim));
 }
 
 describe('suggestPages', () => {
@@ -413,23 +458,63 @@ describe('makeDraft: features', () => {
   });
 
   it('a panorama that cannot start a spread goes in the widest frame of an ordinary page', () => {
-    let widest = 0;
-    for (let before = 1; before <= 12; before++) {
-      // The panorama comes last, so no ordinary page follows it to swap with.
-      const photos = [...library(before, 53, 1), photo('pano', { width: 6000, height: 2000, taken: '2026-12-31T23:00:00' })];
-      const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ density: 2.5, groupBy: 'none' }), TITLE);
-      const spread = r.spreads.find((s) => s.frames.some((f) => f.photoId === 'pano'))!;
-      if (spread.layoutId !== 'spread-full') {
-        const page = pagesOf(r).find((p) => photosOn(p).includes('pano'))!;
-        expect(photosOn(page).length, `after ${before}`).toBeGreaterThan(1);
-        const aspectOf = (f: Frame) => f.rect.w / f.rect.h;
-        const frame = page.frames.find((f) => f.photoId === 'pano')!;
-        expect(aspectOf(frame), `after ${before}`).toBeCloseTo(Math.max(...page.frames.map(aspectOf)), 6);
-        widest++;
-      }
-      checkInvariants(photos, r, 'premium-matte', `pano after ${before}`);
-    }
-    expect(widest).toBeGreaterThan(0);
+    // Day 1 opens on page 3 with the panorama; a favourite's page follows it, so it has no page to swap with.
+    const photos = [
+      photo('a0', { taken: '2026-04-14T09:00:00' }),
+      photo('pano', { width: 6000, height: 2000, taken: '2026-04-15T09:00:00' }),
+      photo('fav', { favourite: true, taken: '2026-04-15T09:30:00' }),
+      photo('b1', { taken: '2026-04-15T10:00:00' }),
+      photo('b2', { width: 2000, height: 3000, taken: '2026-04-15T11:00:00' }),
+      photo('b3', { taken: '2026-04-15T12:00:00' }),
+    ];
+    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'day' }), TITLE);
+    expect(r.spreads.some((s) => s.layoutId === 'spread-full')).toBe(false);
+    const page = pagesOf(r).find((p) => photosOn(p).includes('pano'))!;
+    expect(photosOn(page).sort()).toEqual(['b1', 'b2', 'b3', 'pano']);
+    const aspectOf = (f: Frame) => f.rect.w / f.rect.h;
+    expect(aspectOf(page.frames.find((f) => f.photoId === 'pano')!)).toBeCloseTo(Math.max(...page.frames.map(aspectOf)), 6);
+    checkInvariants(photos, r, 'premium-matte', 'pano joins');
+  });
+
+  it('pages a spread could not use go to the end of the book, not to the next group', () => {
+    // Day 1 is a panorama alone that cannot start a spread: it has page 3.
+    const photos = [
+      photo('a0', { taken: '2026-04-14T09:00:00' }),
+      photo('pano', { width: 6000, height: 2000, taken: '2026-04-15T09:00:00' }),
+      ...Array.from({ length: 6 }, (_, i) => photo(`c${i}`, { taken: `2026-04-16T0${i}:00:00` })),
+    ];
+    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'day' }), TITLE);
+    const pages = pagesOf(r);
+    expect(photosOn(pages[1]!)).toEqual(['a0']);
+    expect(photosOn(pages[2]!)).toEqual(['pano']);
+    expect(photosOn(pages[3]!)).toEqual(['c0', 'c1', 'c2', 'c3', 'c4', 'c5']);
+    // Alone and unable to take a spread, it gets the one-photo layout it fits best: of the
+    // gallery's, the square large frame is a little nearer 3:1 than the full page (855 × 864).
+    expect(layoutOf(pages[2]!)).toBe('large');
+    checkInvariants(photos, r, 'premium-matte', 'pano alone');
+  });
+
+  it("the reviewer's case: six photos and a panorama, then six photos", () => {
+    const photos = [
+      ...Array.from({ length: 6 }, (_, i) => photo(`b${i}`, { taken: `2026-04-14T0${i}:00:00` })),
+      photo('pano', { width: 6000, height: 2000, taken: '2026-04-14T09:00:00' }),
+      ...Array.from({ length: 6 }, (_, i) => photo(`c${i}`, { taken: `2026-04-15T0${i}:00:00` })),
+    ];
+    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'day' }), TITLE);
+    const pages = pagesOf(r).map(photosOn).filter((p) => p.length > 0);
+    // The panorama gains a spread by swapping with the page before it, one page out of date order at most.
+    const spread = r.spreads.find((s) => s.frames.some((f) => f.photoId === 'pano'))!;
+    expect(spread.layoutId).toBe('spread-full');
+    expect(pages.filter((p) => p.some((id) => id.startsWith('c')))).toEqual([['c0', 'c1', 'c2', 'c3', 'c4', 'c5']]);
+    expect(pages.filter((p) => p.some((id) => id.startsWith('b')))).toEqual([['b0', 'b1', 'b2', 'b3', 'b4', 'b5']]);
+    checkUntargeted(r, 6, 'premium-matte', 'repro', { photos, groupBy: 'day' });
+  });
+
+  it('a photo alone on its page that loses over half in the large frame gets the best one-photo layout', () => {
+    // Six tall favourites on six days: five can be features, the sixth is an ordinary photo alone on its page.
+    const photos = Array.from({ length: 6 }, (_, i) => photo(`t${i}`, { width: 1000, height: 3000, favourite: true, taken: `2026-04-1${i}T09:00:00` }));
+    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'day' }), TITLE);
+    for (const page of pagesOf(r)) if (photosOn(page).length === 1) expect(layoutOf(page)).toBe('full-page');
   });
 
   it('a 2:1 photo gets a whole spread', () => {
@@ -475,17 +560,49 @@ describe('makeDraft: features', () => {
       const fav = here.filter((f) => favs.has(f.photoId!));
       if (fav.length === 0) continue;
       const areas = here.map((f) => f.rect.w * f.rect.h);
-      const largest = Math.max(...areas);
+      // The largest frame a square favourite loses at most half in.
+      const fits = here.filter((f) => Math.abs(Math.log(f.rect.w / f.rect.h)) <= LOG2);
+      const largest = Math.max(...fits.map((f) => f.rect.w * f.rect.h));
       const favLargest = Math.max(...fav.map((f) => f.rect.w * f.rect.h));
       expect(favLargest).toBeCloseTo(largest, 6);
       // Only a page whose frames differ in size proves anything.
-      if (Math.min(...areas) < largest * 0.9) checked++;
+      if (Math.min(...areas) < Math.max(...areas) * 0.9) checked++;
     }
     expect(checked).toBeGreaterThan(0);
   });
 });
 
 describe('makeDraft: layout choice', () => {
+  it('a favourite does not take the largest frame when it would lose over half there', () => {
+    const three = BUILT_IN_LAYOUTS.filter((d) => d.id === 'large' || d.id === 'three');
+    const photos = [
+      photo('fav', { width: 2000, height: 3000, favourite: true, taken: '2026-04-14T09:00:00' }),
+      photo('l1', { width: 3000, height: 2000, taken: '2026-04-14T10:00:00' }),
+      photo('l2', { width: 3000, height: 2000, taken: '2026-04-14T11:00:00' }),
+    ];
+    // Thirty more favourites, so the cap leaves 'fav' an ordinary photo on its page.
+    const many = [...photos, ...Array.from({ length: 30 }, (_, i) => photo(`x${i}`, { favourite: true, width: 3000, height: 3000, taken: `2026-04-13T09:${String(i).padStart(2, '0')}:00` }))];
+    const r = makeDraft(many, SETTINGS, three, opts({ density: 3, groupBy: 'day' }), TITLE);
+    const page = pagesOf(r).find((p) => photosOn(p).includes('fav'))!;
+    expect(photosOn(page)).toHaveLength(3);
+    // The top frame of 'three' is the largest and wide: a landscape takes it.
+    expect(page.frames[0]!.photoId).not.toBe('fav');
+  });
+
+  it('fits page breaks to the layouts, a photo either side of even, when that crops less', () => {
+    // Ten photos on two pages: an even deal is 5 + 5; 4 + 6 fits these shapes better.
+    const S: Record<string, [number, number]> = { L: [3000, 2000], P: [2000, 3000], S: [3000, 3000] };
+    const photos = [...'SSLPPLPLPL'].map((c, i) => photo(`p${i}`, { width: S[c]![0], height: S[c]![1], taken: `2026-04-14T10:${String(i).padStart(2, '0')}:00` }));
+    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'none' }), TITLE);
+    const pages = pagesOf(r).map(photosOn).filter((p) => p.length > 0);
+    expect(pages.map((p) => p.length)).toEqual([4, 6]);
+    // And it does crop less than the even deal: the same photos split 5 + 5 by day.
+    const even = photos.map((p, i) => ({ ...p, taken: `2026-04-${i < 5 ? 14 : 15}T10:${String(i).padStart(2, '0')}:00` }));
+    const r2 = makeDraft(even, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'day' }), TITLE);
+    expect(pagesOf(r2).map(photosOn).filter((p) => p.length > 0).map((p) => p.length)).toEqual([5, 5]);
+    expect(lossOf(photos, r)).toBeLessThan(lossOf(even, r2));
+  });
+
   it('six landscapes use the 2 × 3 grid and six portraits the 3 × 2', () => {
     const land = Array.from({ length: 6 }, (_, i) => photo(`l${i}`, { width: 3000, height: 2000 }));
     const r1 = makeDraft(land, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
@@ -644,7 +761,7 @@ describe('makeDraft: properties', () => {
         const settings = settingsFor(paper);
         const r = makeDraft(photos, settings, BUILT_IN_LAYOUTS, o, TITLE);
         checkInvariants(photos, r, paper, `n=${n} k=${k}`);
-        if (o.targetPages === null) checkUntargeted(r, o.density, paper, `n=${n} k=${k}`);
+        if (o.targetPages === null) checkUntargeted(r, o.density, paper, `n=${n} k=${k}`, { photos, groupBy: o.groupBy });
         if (n % 10 === 0) expect(makeDraft(photos, settings, BUILT_IN_LAYOUTS, o, TITLE)).toEqual(r);
       }
     }
@@ -749,7 +866,7 @@ function quality(photos: DraftPhoto[], r: DraftResult) {
   const seen = new Set<string>();
   const perPage = new Map<number, number>();
   const o = { photos: 0, half: 0, quarter: 0 };
-  // `wider`: feature photos over 4:1, which lose over half even across a 2:1 spread.
+  // `wider`: panoramas more than twice as wide as the spread's frame, which lose over half even across it.
   const f = { pages: 0, half: 0, wider: 0 };
   for (const page of pagesOf(r)) {
     const framed = page.frames.filter((fr) => fr.photoId !== null && !seen.has(fr.id));
@@ -766,7 +883,8 @@ function quality(photos: DraftPhoto[], r: DraftResult) {
       f.pages++;
       if (miss(framed[0]!) > LOG2) {
         f.half++;
-        if (only.width / only.height > 4) f.wider++;
+        const fr = framed[0]!;
+        if (fr.rect.w > FOLD && only.width / only.height > 2 * (fr.rect.w / fr.rect.h)) f.wider++;
       }
       continue;
     }
@@ -784,7 +902,7 @@ function quality(photos: DraftPhoto[], r: DraftResult) {
     ordinaryOverQuarter: `${o.quarter} (${((100 * o.quarter) / Math.max(1, o.photos)).toFixed(1)}%)`,
     featurePages: f.pages,
     featureOverHalf: f.half,
-    featureOverHalfWiderThan4to1: f.wider,
+    featureOverHalfTooWide: f.wider,
     halfShare: o.half / Math.max(1, o.photos),
   };
 }
@@ -792,21 +910,33 @@ function quality(photos: DraftPhoto[], r: DraftResult) {
 describe('makeDraft: crop quality', () => {
   const year = () => library(403, 2026, 365, { favourites: 25, panoramas: 4 });
   const trip = () => library(403, 2027, 45, { favourites: 25, panoramas: 4 });
+  /** The reviewer's mix: 56% 3:2, 30% 2:3, 7% 4:3, 5% square, 2% panoramas, 25 favourites. */
+  const mix = (seed: number, days: number): DraftPhoto[] => {
+    const rnd = mulberry32(seed);
+    return Array.from({ length: 403 }, (_, i) => {
+      const u = rnd();
+      const [w, h] = u < 0.56 ? [3000, 2000] : u < 0.86 ? [2000, 3000] : u < 0.93 ? [4000, 3000] : u < 0.98 ? [3000, 3000] : [5000 + Math.floor(rnd() * 4000), 2000];
+      const taken = dayStamp(Math.floor(rnd() * days), Math.floor(rnd() * 24));
+      return photo(`m${i}`, { width: w, height: h, taken, favourite: rnd() < 25 / 403 });
+    });
+  };
 
   it('measures the year mix and the 45-day trip', () => {
     for (const [name, photos] of [
       ['year', year()],
       ['trip', trip()],
+      ['mix year', mix(3101, 365)],
+      ['mix trip', mix(3102, 45)],
     ] as const) {
       const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
       checkInvariants(photos, r, 'premium-matte', name);
-      checkUntargeted(r, 6, 'premium-matte', name);
+      checkUntargeted(r, 6, 'premium-matte', name, { photos, groupBy: 'auto' });
       const q = quality(photos, r);
       console.log(`quality ${name}: ${JSON.stringify(q)}`);
       // Pinned loosely, so the crops cannot get worse unnoticed.
       expect(q.halfShare, name).toBeLessThan(0.2);
-      // Only a panorama wider than 4:1 may lose over half on its feature page.
-      expect(q.featureOverHalf - q.featureOverHalfWiderThan4to1, name).toBe(0);
+      // Only a panorama more than twice as wide as the spread's frame may lose over half on its feature page.
+      expect(q.featureOverHalf - q.featureOverHalfTooWide, name).toBe(0);
     }
   });
 });
