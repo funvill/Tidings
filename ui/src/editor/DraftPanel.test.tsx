@@ -78,13 +78,13 @@ describe("the Draft panel", () => {
     await makeBook({ photos: photoPaths(3) });
     await openInApp();
     await userEvent.click(screen.getByRole("button", { name: "Draft" }));
-    expect(within(panel()).getByRole("heading", { name: "Draft" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Draft" })).toBeInTheDocument();
     expect(within(panel()).getByText("3 photos in the book")).toBeInTheDocument();
     await userEvent.click(within(panel()).getByRole("button", { name: "Back to the book" }));
-    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Book" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Draft" }));
     await userEvent.keyboard("{Escape}");
-    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Book" })).toBeInTheDocument();
   });
 
   it("offers Make the draft when no photo is placed, places every photo in one undo step, and says so", async () => {
@@ -262,7 +262,7 @@ describe("the Draft panel", () => {
     await userEvent.click(within(panel()).getByRole("button", { name: "Start the draft again" }));
     await userEvent.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(within(panel()).getByRole("heading", { name: "Draft" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Draft" })).toBeInTheDocument();
   });
 
   it("says so when Update draft finds nothing to add, and makes no undo step", async () => {
@@ -327,7 +327,7 @@ describe("the Draft panel", () => {
     const frame = book().spreads[1]!.frames[0]!;
     act(() => useBook.getState().goToSpread(1));
     act(() => useBook.getState().selectItems([frame.id]));
-    expect(within(panel()).queryByRole("heading", { name: "Draft" })).not.toBeInTheDocument();
+    expect(within(panel()).queryByRole("heading", { level: 2, name: "Draft" })).not.toBeInTheDocument();
   });
 
   it("has no serious accessibility findings", async () => {

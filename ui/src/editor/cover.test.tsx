@@ -109,7 +109,7 @@ describe("the Cover panel", () => {
 
   it("is shown for the cover with nothing selected", () => {
     coverPanel();
-    expect(screen.getByRole("heading", { name: "Cover" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Cover" })).toBeInTheDocument();
   });
 
   it("Add the title to the spine is disabled on a 33 pt spine, with a tooltip saying why", async () => {

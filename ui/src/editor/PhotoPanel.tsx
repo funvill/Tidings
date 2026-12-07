@@ -11,8 +11,9 @@ import { useBook } from "../book/store";
 import { Button, Chip, TextField } from "../controls";
 import { editorText, longDate } from "../text/editor";
 import { missingChars, useCoverage } from "./coverage";
-import { Choice, Group, LiveText, liveChange, Note } from "./panelParts";
+import { Choice, LiveText, liveChange, Note } from "./panelParts";
 import { requestCrop } from "./requests";
+import { Sections } from "./Sections";
 import { inchesText, pointsFromInches } from "./units";
 
 const FOLD = BLURB_12.trim;
@@ -105,7 +106,7 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
     st().change(editorText.caption, (d) => setCaption(d, frame.id, next));
   };
 
-  return (
+  const main = (
     <>
       {missing && <Note tone="warn">{editorText.missingHint}</Note>}
       {photo === undefined && !missing && <p className="td-panel__hint">{editorText.emptyFrameHint}</p>}
@@ -156,14 +157,6 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
         onChange={(v) => st().change(editorText.photoBorder, (d) => setFrameBorder(d, frame.id, v === "same" ? null : v === "on"))}
       />
       {borderNote !== null && <Note tone="info">{borderNote}</Note>}
-      <Group title={editorText.placeAndSize}>
-        <div className="td-panel__grid">
-          <InchField label={editorText.fromLeft} points={r.x - x0} onCommit={(v) => changeIfAny(editorText.moveItems, index, (d) => moveItems(d, [frame.id], v + x0 - r.x, 0))} />
-          <InchField label={editorText.fromTop} points={r.y} onCommit={(v) => changeIfAny(editorText.moveItems, index, (d) => moveItems(d, [frame.id], 0, v - r.y))} />
-          <InchField label={editorText.width} points={r.w} onCommit={(v) => changeIfAny(editorText.resizeItem, index, (d) => resizeItem(d, frame.id, "e", Math.min(v, maxW) - r.w, 0))} />
-          <InchField label={editorText.height} points={r.h} onCommit={(v) => changeIfAny(editorText.resizeItem, index, (d) => resizeItem(d, frame.id, "s", 0, Math.min(v, maxH) - r.h))} />
-        </div>
-      </Group>
       <div className="td-panel__actions">
         <Button size="sm" icon="trash" danger disabledReason={frame.photoId === null ? editorText.noPhoto : undefined} onClick={() => st().change(editorText.removePhoto, (d) => clearFrame(d, frame.id))}>
           {editorText.removePhoto}
@@ -171,4 +164,13 @@ export function PhotoPanel({ book, index, frame, photo, missing }: PhotoPanelPro
       </div>
     </>
   );
+  const place = (
+        <div className="td-panel__grid">
+          <InchField label={editorText.fromLeft} points={r.x - x0} onCommit={(v) => changeIfAny(editorText.moveItems, index, (d) => moveItems(d, [frame.id], v + x0 - r.x, 0))} />
+          <InchField label={editorText.fromTop} points={r.y} onCommit={(v) => changeIfAny(editorText.moveItems, index, (d) => moveItems(d, [frame.id], 0, v - r.y))} />
+          <InchField label={editorText.width} points={r.w} onCommit={(v) => changeIfAny(editorText.resizeItem, index, (d) => resizeItem(d, frame.id, "e", Math.min(v, maxW) - r.w, 0))} />
+          <InchField label={editorText.height} points={r.h} onCommit={(v) => changeIfAny(editorText.resizeItem, index, (d) => resizeItem(d, frame.id, "s", 0, Math.min(v, maxH) - r.h))} />
+        </div>
+  );
+  return <Sections kind="photo" parts={{ photo: main, place }} />;
 }

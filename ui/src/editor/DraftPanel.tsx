@@ -9,6 +9,7 @@ import { Button, Checkbox, Dialog, SelectField, Slider, TextField } from "../con
 import { editorText } from "../text/editor";
 import { draftPhoto, hasPlacedPhotos, runDraft, useDraftPanel, type DraftAction } from "./draftState";
 import { useAllLayouts } from "./savedLayouts";
+import { Sections } from "./Sections";
 
 const GROUPS: Array<{ value: DraftOptions["groupBy"]; label: string }> = [
   { value: "auto", label: editorText.groupAuto },
@@ -61,14 +62,8 @@ export function DraftPanel({ book }: { book: Book }) {
     setPagesText(null);
   };
 
-  return (
+  const pagesPart = (
     <>
-      <div className="td-panel__actions">
-        <Button size="sm" icon="chevron-left" onClick={() => useDraftPanel.getState().hide()}>
-          {editorText.draftBack}
-        </Button>
-      </div>
-      <p className="td-panel__hint">{editorText.draftPhotoCount(photos.length)}</p>
       <div className="td-panel__stack">
         <Slider
           label={editorText.photosPerPage}
@@ -104,6 +99,10 @@ export function DraftPanel({ book }: { book: Book }) {
           </div>
         )}
       </div>
+    </>
+  );
+  const optionsPart = (
+    <>
       <SelectField
         label={editorText.groupBy}
         value={options.groupBy}
@@ -115,6 +114,18 @@ export function DraftPanel({ book }: { book: Book }) {
         <Checkbox label={editorText.draftCaptions} checked={options.captionsFromTitles} onChange={(captionsFromTitles) => set({ captionsFromTitles })} />
         <Checkbox label={editorText.draftFooters} checked={options.footerFromPhotos} onChange={(footerFromPhotos) => set({ footerFromPhotos })} />
       </div>
+    </>
+  );
+
+  return (
+    <>
+      <div className="td-panel__actions">
+        <Button size="sm" icon="chevron-left" onClick={() => useDraftPanel.getState().hide()}>
+          {editorText.draftBack}
+        </Button>
+      </div>
+      <p className="td-panel__hint">{editorText.draftPhotoCount(photos.length)}</p>
+      <Sections kind="draft" parts={{ draft: pagesPart, options: optionsPart }} />
       {placed ? (
         <div className="td-panel__stack">
           <div className="td-panel__actions">

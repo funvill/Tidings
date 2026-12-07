@@ -81,7 +81,7 @@ describe("the Book panel", () => {
     await makeBook({ photos: photoPaths(2) });
     await openInApp();
     const side = panel();
-    expect(within(side).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(side).getByRole("heading", { level: 2, name: "Book" })).toBeInTheDocument();
     const field = within(side).getByRole("textbox", { name: "Title" });
     await userEvent.clear(field);
     await userEvent.type(field, "Kyoto 2026");
@@ -270,9 +270,9 @@ describe("the Page panel", () => {
     openWith();
     act(() => useBook.getState().selectPage("left"));
     renderPanel();
-    expect(within(panel()).getByRole("heading", { name: "Page 4" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Page 4" })).toBeInTheDocument();
     act(() => useBook.getState().selectItems([]));
-    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Book" })).toBeInTheDocument();
   });
 
   it("goes back to the Book with Escape from the page strip's Page settings and from a control in the panel", async () => {
@@ -280,13 +280,13 @@ describe("the Page panel", () => {
     await openInApp();
     await userEvent.click(screen.getByRole("button", { name: "Pages menu" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Page settings" }));
-    expect(within(panel()).getByRole("heading", { name: /^Page/ })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: /^Page/ })).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
-    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Book" })).toBeInTheDocument();
     act(() => useBook.getState().selectPage(useBook.getState().view.spreadIndex === 0 ? "right" : "left"));
     within(panel()).getByRole("checkbox", { name: "Lock pages" }).focus();
     await userEvent.keyboard("{Escape}");
-    expect(within(panel()).getByRole("heading", { name: "Book" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Book" })).toBeInTheDocument();
   });
 
   it("applies a layout with fewer frames, says how many photos moved to Not placed, and undo puts them back", async () => {
@@ -470,7 +470,7 @@ describe("the Photo panel", () => {
     openWith((b) => void (b.spreads[2]!.frames = [frame("f1", { x: 100, y: 100, w: 300, h: 200 }, "a")]));
     act(() => useBook.getState().selectItems(["f1"]));
     renderPanel();
-    expect(within(panel()).getByRole("heading", { name: "Photo" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Photo" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Notes: Early, before the crowds" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Place: Kyoto" })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Title: Golden Pavilion" }));
@@ -496,7 +496,7 @@ describe("the Photo panel", () => {
     await userEvent.keyboard("{Escape}");
     await userEvent.click(within(panel()).getByRole("button", { name: "Remove photo" }));
     expect(book().spreads[2]!.frames[0]!.photoId).toBeNull();
-    expect(within(panel()).getByRole("heading", { name: "Empty frame" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Empty frame" })).toBeInTheDocument();
   });
 
   it("moves the frame by a typed position in inches, in one undo step, when the field is left", async () => {
@@ -558,6 +558,19 @@ describe("the Photo panel", () => {
     expect(book().spreads[2]!.frames[0]!.rect.w).toBeCloseTo(bounds.x + bounds.w - 900);
   });
 
+  it("shows its sections as the program's settings left them, for any book", async () => {
+    await fake.settings.setPanels(JSON.stringify({ photo: { order: ["place", "photo"], folded: [], hidden: ["place"] } }));
+    openWith((b) => void (b.spreads[2]!.frames = [frame("f1", { x: 100, y: 100, w: 300, h: 200 }, "a")]));
+    act(() => useBook.getState().selectItems(["f1"]));
+    renderPanel();
+    expect(await within(panel()).findByText("1 hidden")).toBeInTheDocument();
+    expect(within(panel()).queryByRole("textbox", { name: "From the left" })).toBeNull();
+    await userEvent.click(within(panel()).getByRole("button", { name: "Show…" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Position and size, in inches" }));
+    const groups = within(panel()).getAllByRole("group").filter((g) => g.hasAttribute("data-section"));
+    expect(groups.map((g) => g.getAttribute("data-section"))).toEqual(["place", "photo"]);
+  });
+
   it("has no serious accessibility findings", async () => {
     openWith((b) => void (b.spreads[2]!.frames = [frame("f1", { x: 100, y: 100, w: 200, h: 200 }, "small")]));
     act(() => useBook.getState().selectItems(["f1"]));
@@ -579,7 +592,7 @@ describe("the Text panel", () => {
     openWith((b) => void (b.spreads[2]!.texts = [text("Hi 😀 there ✈")]));
     act(() => useBook.getState().selectItems(["t1"]));
     renderPanel();
-    expect(within(panel()).getByRole("heading", { name: "Text" })).toBeInTheDocument();
+    expect(within(panel()).getByRole("heading", { level: 2, name: "Text" })).toBeInTheDocument();
     expect(await within(panel()).findByText("The font can't print these characters: 😀 ✈")).toBeInTheDocument();
   });
 

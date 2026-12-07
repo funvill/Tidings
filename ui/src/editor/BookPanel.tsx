@@ -9,6 +9,7 @@ import { paperLabels } from "../text/book";
 import { editorText } from "../text/editor";
 import { ColourChoice, Group, LiveText, liveChange, settle, StyleControls } from "./panelParts";
 import { useAllLayouts } from "./savedLayouts";
+import { Sections } from "./Sections";
 import { inchesText } from "./units";
 
 const PAPERS = Object.keys(paperLabels) as Paper[];
@@ -65,7 +66,7 @@ export function BookPanel({ book }: { book: Book }) {
     liveChange(editorText.changeStyle, live ? "captionStyle" : undefined, (d) => setCaptionStyle(d, patch, all, pages));
   };
 
-  return (
+  const main = (
     <>
       <LiveText
         label={editorText.title}
@@ -146,4 +147,5 @@ export function BookPanel({ book }: { book: Book }) {
       </Group>
     </>
   );
+  return <Sections kind="book" parts={{ book: main }} />;
 }

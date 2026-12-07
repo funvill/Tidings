@@ -4,6 +4,7 @@ import { layoutText, type Measure } from "../book/textLayout";
 import { editorText } from "../text/editor";
 import { missingChars, useCoverage } from "./coverage";
 import { LiveText, liveChange, Note, StyleControls } from "./panelParts";
+import { Sections } from "./Sections";
 
 /** A text box: its words and style, the characters its font can't print, and whether it fits. */
 export function TextPanel({ text, measure }: { text: TextBox; measure: Measure | null }) {
@@ -12,7 +13,7 @@ export function TextPanel({ text, measure }: { text: TextBox; measure: Measure |
   const overflows = measure !== null && layoutText(text.rect, text.text, text.style, measure).overflows;
   const restyle = (patch: Partial<TextStyle>, live: boolean) =>
     liveChange(editorText.changeStyle, live ? `style-${text.id}` : undefined, (d) => setTextStyle(d, text.id, patch));
-  return (
+  const main = (
     <>
       <LiveText
         key={text.id}
@@ -28,7 +29,7 @@ export function TextPanel({ text, measure }: { text: TextBox; measure: Measure |
       />
       {unsupported.length > 0 && <Note tone="warn">{editorText.cantPrintList(unsupported)}</Note>}
       {overflows && <Note tone="warn">{editorText.overflows}</Note>}
-      <StyleControls style={text.style} onChange={restyle} />
     </>
   );
+  return <Sections kind="text" parts={{ text: main, style: <StyleControls style={text.style} onChange={restyle} /> }} />;
 }

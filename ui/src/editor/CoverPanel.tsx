@@ -20,8 +20,9 @@ import { Button, Dialog, Segmented, showToast, TextField } from "../controls";
 import { coverText } from "../text/cover";
 import { editorText } from "../text/editor";
 import { LayoutGallery } from "./LayoutGallery";
-import { Group, LiveText, liveChange } from "./panelParts";
+import { LiveText, liveChange } from "./panelParts";
 import { useAllLayouts } from "./savedLayouts";
+import { Sections } from "./Sections";
 
 type Design = "wrap-photo" | "front-photo-band";
 
@@ -100,18 +101,18 @@ export function CoverPanel({ book }: { book: Book }) {
     if (id !== "") st().selectItems([id]);
   };
 
-  return (
+  const designs = (
+    <div className="td-panel__actions">
+      <Button size="sm" onClick={() => askDesign("wrap-photo")}>
+        {coverText.designWrap}
+      </Button>
+      <Button size="sm" onClick={() => askDesign("front-photo-band")}>
+        {coverText.designBand}
+      </Button>
+    </div>
+  );
+  const main = (
     <>
-      <Group title={coverText.designs}>
-        <div className="td-panel__actions">
-          <Button size="sm" onClick={() => askDesign("wrap-photo")}>
-            {coverText.designWrap}
-          </Button>
-          <Button size="sm" onClick={() => askDesign("front-photo-band")}>
-            {coverText.designBand}
-          </Button>
-        </div>
-      </Group>
       <LiveText
         label={coverText.title}
         runKey="cover-title"
@@ -134,7 +135,11 @@ export function CoverPanel({ book }: { book: Book }) {
           {coverText.addBackText}
         </Button>
       </div>
-      <Group title={coverText.spineGroup} hint={coverText.spineFieldHint}>
+    </>
+  );
+  const spineParts = (
+    <>
+      <p className="td-panel__hint">{coverText.spineFieldHint}</p>
         <p className="td-panel__hint">{coverText.spineInUse(spine.pt, g.trim.w + 2 * g.wrap, g.trim.h + 2 * g.wrap)}</p>
         <p className="td-panel__hint">{spine.overridden ? coverText.typedIn : coverText.fromTable}</p>
         <SpineField key={String(book.settings.spineOverride)} book={book} />
@@ -147,7 +152,10 @@ export function CoverPanel({ book }: { book: Book }) {
             {coverText.useTable}
           </Button>
         </div>
-      </Group>
+    </>
+  );
+  const layouts = (
+    <>
       <Segmented
         label={coverText.layoutsFor}
         value={panel}
@@ -157,7 +165,13 @@ export function CoverPanel({ book }: { book: Book }) {
         ]}
         onChange={(v) => setPanel(v === "back" ? "back" : "front")}
       />
-      <LayoutGallery layouts={pageLayouts} current={null} onChoose={layout} onDelete={() => undefined} />
+      <LayoutGallery layouts={pageLayouts} current={null} onChoose={layout} onDelete={() => undefined} titled={false} />
+    </>
+  );
+
+  return (
+    <>
+      <Sections kind="cover" parts={{ cover: main, designs, spine: spineParts, layouts }} />
       <Dialog
         open={asking !== null}
         alert
