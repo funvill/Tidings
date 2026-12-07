@@ -16,6 +16,12 @@ source "$(dirname "$0")/env.sh"
 configs=(--config src-tauri/tauri.bundle.conf.json)
 if [ "${1:-}" = "--release" ]; then
   configs+=(--config src-tauri/tauri.release.conf.json)
+  # Before the long build: the key must be there. Only its presence is
+  # checked; it is never printed.
+  if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+    echo "build-installer: TAURI_SIGNING_PRIVATE_KEY is not set. A release needs the updater's signing key (docs/releasing.md, \"The signing key\")." >&2
+    exit 1
+  fi
 fi
 case "$(uname -s)" in
   MINGW* | MSYS* | CYGWIN*) bundles=nsis ;;

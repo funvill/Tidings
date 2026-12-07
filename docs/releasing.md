@@ -12,7 +12,7 @@ Nothing in the repository creates a signing key, a tag or a release. Every step 
 | Linux | `.deb` (needs `xdg-utils`) | `Tidings_V_amd64.deb` |
 | Linux | AppImage | `Tidings_V_amd64.AppImage` |
 
-Each installer carries the program, the book fonts (`fonts/`), `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`, and registers `.tidings` books with Tidings, so opening one starts Tidings with it (or hands it to the Tidings already open). Windows 11 has WebView2; on Windows 10 without it the installer fetches Microsoft's bootstrapper. The installers are not code-signed, so Windows SmartScreen warns on the first run, as it does for Owlbum.
+Each installer carries the program, the book fonts (`fonts/`), `LICENSE.txt` and `THIRD-PARTY-NOTICES.txt`, and registers `.tidings` books with Tidings, so opening one starts Tidings with it (or hands it to the Tidings already open). The association is untested on Linux. Windows 11 has WebView2; on Windows 10 without it the installer fetches Microsoft's bootstrapper. The installers are not code-signed, so Windows SmartScreen warns on the first run, as it does for Owlbum.
 
 **The version has one source:** `version` under `[workspace.package]` in the root `Cargo.toml`. Tauri reads it from the crate (`tauri.conf.json` has no version), the About dialog asks the shell for it, and the installers' file names carry it.
 
@@ -43,7 +43,9 @@ On Windows this runs `npm --prefix ui run tauri -- build --bundles nsis --config
 2. the Rust crates linked into the program, for Windows and Linux x64, without development or build dependencies, each licence text once, after the crates that ship it;
 3. the npm packages built into the page: the production dependencies of `ui/package.json` and everything they depend on.
 
-Owlbum reads the crates through `cargo-about`. Tidings reads `cargo metadata` (offline once Cargo has fetched the crates) and each package's own licence files from Cargo's registry and `ui/node_modules`, so it needs no extra tool. A crate that ships no licence file gets the standard text from `notices/standard/` with its authors as the copyright holders, as `cargo-about` does.
+Owlbum reads the crates through `cargo-about`. Tidings reads `cargo metadata` (offline once Cargo has fetched the crates) and each package's own licence files from Cargo's registry and `ui/node_modules`, so it needs no extra tool. A crate that ships no licence file gets the SPDX standard text of its licence from `notices/standard/`, with a best-effort copyright line made from its Cargo authors, as `cargo-about` does. The file's header points to crates.io for every crate's source, which is where the MPL-2.0 crates' source is published.
+
+`notices/webview.txt` covers what draws the window and is not a package: WebView2 on Windows (part of Windows; the installer downloads it from Microsoft when it is missing, under Microsoft's terms), and WebKitGTK and GTK on Linux (LGPL, from the system's packages, with where their source is published).
 
 Every package's licence must be on the accepted list in `scripts/notices.mjs`: Owlbum's list without LGPL-2.1, with OFL-1.1 for fonts. A licence the script does not know, a package with no licence or one with no licence file fails the run; adding a licence is always a decision. The gate (`scripts/check.sh`) fails while the committed file is stale, so after adding, removing or updating a dependency, run `bash scripts/notices.sh` and commit the result.
 
@@ -63,7 +65,7 @@ A draft release is invisible at that address, so nobody is offered a version unt
 - **When it checks.** Once, when Tidings starts, and from **Check for updates** in either "…" menu. Nothing else. Each check is one HTTPS request for `latest.json`, with nothing added about the person, the computer or their books. It is the only network use Tidings has.
 - **What it shows.** When a newer version is found, a banner under the top bar: "Tidings 0.2.0 is ready" with **Restart and update** and **Later**. Later hides it for the session; Check for updates brings it back. A failure at startup is silent. From the menu every outcome is a toast: the newest version, a failure with its reason, or "Only an installed copy of Tidings can update itself."
 - **Installing.** Restart and update stops an export under way and saves the book's last changes, as closing the window does; if the save fails, nothing is installed. The shell then downloads the installer, checks its signature against the public key compiled into the program (a file that fails is refused), installs it and starts Tidings again. On Windows the installer runs quietly as the current user and starts the new version itself.
-- **No release yet.** The plugin cannot tell a missing feed (GitHub's answer before the first release) from other answers that are not a success. Tidings counts it as "up to date". Owlbum asks the feed again with its own request to tell a 404 from a server error; Tidings does not, to keep the one request.
+- **No release found.** The plugin reports any answer from the feed that is not a success the same way: GitHub's 404 before the first release, and a broken feed alike. Tidings never calls that "up to date": it is silent at startup, and from the menu says "No published version of Tidings was found." Owlbum asks the feed again with its own request to tell a 404 from a server error; Tidings does not, to keep the one request.
 
 **Left out, compared with Owlbum:** the checks every 6 hours and the once-a-day rule, the first-start notice and the setting to turn the check off, the download progress, the release-notes button, the separate "downloaded, install now?" step, and Owlbum's own `.deb` install through `pkexec`. Tidings' Linux installs use the plugin's own: the AppImage replaces itself (its folder must be writable), and a `.deb` asks for an administrator password. Neither has been tried end to end.
 
@@ -86,13 +88,15 @@ It asks for a password and writes `tidings.key` (private) and `tidings.key.pub` 
 
 **The first published version must already carry the real key.** A copy installed without it has the updater off and can only be updated by hand.
 
+**Before the first publish, turn on `requireSignedVersion`.** It makes the updater refuse an update whose signature was made for another version than `latest.json` announces, so an old genuine installer cannot be passed off as a new one. It only works if Tauri's signer writes the version into the signature's trusted comment. After the first release build, open one `.sig` file (it is base64: decode it) and check that its `trusted comment:` line names the version. If it does, add `"requireSignedVersion": true` beside `pubkey` in `src-tauri/tauri.release.conf.json` and build again; if it does not, leave it off, because every update would then be refused.
+
 ## Publishing a version
 
 All of this is manual; there is no release workflow yet.
 
 1. **Bump the version** in `Cargo.toml` (`[workspace.package] version`), run `cargo update --workspace` so `Cargo.lock` follows, and turn the `Unreleased` section of `CHANGELOG.md` into that version's section.
 2. **Run the gate:** `bash scripts/check.sh`. It also fails if the notices are stale.
-3. **Build the release installer** with the key in the environment (on Windows, then on Linux for the `.deb` and AppImage):
+3. **Build the release installer** with the key in the environment (on Windows, then on Linux for the `.deb` and AppImage). Use only `bash scripts/build-installer.sh --release` for a release, never `tauri build` by hand: it checks the notices and, before the long build, that `TAURI_SIGNING_PRIVATE_KEY` is set (it never prints it), and the build itself refuses the placeholder public key.
 
    ```
    export TAURI_SIGNING_PRIVATE_KEY="<path to tidings.key, or its text>"
@@ -126,8 +130,9 @@ All of this is manual; there is no release workflow yet.
    ```
 
    The `linux-x86_64-deb` entry lets a `.deb` install update with the `.deb` rather than the AppImage. Leave out a platform that was not built.
-5. **Tag and publish:** tag the commit `v0.2.0`, push the tag, create a **draft** GitHub release for it, upload the installers, their `.sig` files and `latest.json`, check the file list, then publish. Publishing is what makes the feed offer it.
-6. **Try one update end to end** the first time: install the previous version, publish the new one, and check that Tidings offers it, installs it and starts again, on Windows and on Linux.
+5. **Before the first Linux release, check what the AppImage bundles.** An AppImage carries the libraries it needs inside it, which may include WebKitGTK, GTK and other LGPL libraries. List them (`./Tidings_V_amd64.AppImage --appimage-extract`, then look in `squashfs-root/usr/lib`). If LGPL libraries are inside, the owner decides between shipping them, with `notices/webview.txt` extended to name each one, its licence and where its source is, or dropping the AppImage and publishing the `.deb` only (remove `appimage` from the targets in `src-tauri/tauri.bundle.conf.json`). For now the AppImage target stays, flagged for this decision.
+6. **Tag and publish:** tag the commit `v0.2.0`, push the tag, create a **draft** GitHub release for it, upload the installers, their `.sig` files and `latest.json`, check the file list, then publish. Publishing is what makes the feed offer it.
+7. **Try one update end to end** the first time: install the previous version, publish the new one, and check that Tidings offers it, installs it and starts again, on Windows and on Linux.
 
 ## What stays manual
 
@@ -136,4 +141,6 @@ All of this is manual; there is no release workflow yet.
 - Building the installers (no CI workflow builds or signs them yet).
 - Writing `latest.json`, tagging, uploading and publishing the release.
 - Code signing, which version 1 does not do.
+- Deciding, before the first Linux release, whether the AppImage may carry the LGPL libraries it bundles, or only the `.deb` is published.
+- Turning on `requireSignedVersion` once a `.sig` is seen to carry the version.
 - The first real update test, which cannot run until the key exists and a release is published.
