@@ -1,0 +1,268 @@
+/* The library column: the filter and Add photos, the grid, the details. */
+
+.td-library {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.td-library__head {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border-bottom: 1px solid var(--line);
+}
+
+.td-library__head > .td-button {
+  align-self: flex-start;
+}
+
+/* The filter fills the column; its three choices share the width, and
+   wrap onto a second line when the counts do not fit beside each other. */
+.td-library__head .td-segmented {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.td-library__head .td-segmented__segment {
+  flex: 1 1 auto;
+  justify-content: center;
+  padding: 0 var(--space-2);
+  white-space: nowrap;
+}
+
+.td-library__body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--stage);
+}
+
+.td-library__body > .td-empty {
+  margin: auto 0;
+}
+
+.td-library__none {
+  padding: var(--space-5);
+  color: var(--muted);
+  text-align: center;
+}
+
+.td-library__note {
+  margin-top: var(--space-3);
+  color: var(--muted);
+}
+
+/* The grid: only the rows in view are drawn, placed by transform. */
+.td-grid {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.td-grid__content {
+  position: relative;
+  overflow: hidden;
+}
+
+.td-tile {
+  position: absolute;
+  top: 0;
+  left: 0;
+  contain: strict;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--panel-2);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+
+.td-tile__picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.td-tile__placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  height: 100%;
+  padding: var(--space-3);
+  color: var(--muted);
+  font: var(--text-xs);
+  text-align: center;
+}
+
+.td-tile__name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-tile__corner {
+  position: absolute;
+  z-index: var(--z-raised);
+  display: flex;
+}
+
+.td-tile__corner--top-left {
+  top: var(--space-2);
+  left: var(--space-2);
+}
+
+.td-tile__corner--top-right {
+  top: var(--space-2);
+  right: var(--space-2);
+}
+
+.td-tile__corner--bottom-right {
+  bottom: var(--space-2);
+  right: var(--space-2);
+}
+
+.td-tile__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: var(--size-badge);
+  min-width: var(--size-badge);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  font: var(--text-xs);
+}
+
+.td-tile__badge--star {
+  padding: 0;
+  color: var(--star);
+}
+
+/* Missing: an icon and the word, in the warning colour, on the badge. */
+.td-tile__badge--missing .td-icon {
+  color: var(--warn);
+}
+
+/* Outlines sit above the picture and its badges. An even ring, never a side bar. */
+.td-tile__outline {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-raised);
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.td-tile--selected .td-tile__outline {
+  outline: var(--size-select) solid var(--select);
+  outline-offset: calc(-1 * var(--size-select));
+}
+
+/* The tile the keyboard is on, while the grid has keyboard focus. */
+.td-grid:focus-visible .td-tile--current .td-tile__outline {
+  outline: var(--size-focus) solid var(--focus);
+  outline-offset: calc(-1 * var(--size-focus));
+  box-shadow: inset 0 0 0 calc(2 * var(--size-focus)) var(--focus-gap);
+}
+
+.td-grid:focus-visible .td-tile--selected.td-tile--current .td-tile__outline {
+  outline-color: var(--select);
+}
+
+/* The details of the one selected photo. */
+.td-details {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: 45%;
+  padding: var(--space-4);
+  overflow-y: auto;
+  border-top: 1px solid var(--line);
+}
+
+.td-details__name {
+  display: flex;
+  min-width: 0;
+  font: var(--text-lg);
+}
+
+.td-details__missing {
+  color: var(--warn);
+  font-weight: var(--weight-medium);
+}
+
+/* One grid for every row, so the labels line up. */
+.td-details__list {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.td-details__row {
+  display: contents;
+}
+
+.td-details__label {
+  color: var(--muted);
+  font: var(--text-sm);
+}
+
+.td-details__value {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: var(--text-sm);
+}
+
+.td-details__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* The files not added, each with its reason. */
+.td-refused {
+  display: flex;
+  flex-direction: column;
+  max-height: 50vh;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.td-refused__item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+}
+
+.td-refused__item + .td-refused__item {
+  border-top: 1px solid var(--line-soft);
+}
+
+.td-refused__name {
+  font-weight: var(--weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.td-refused__reason {
+  color: var(--muted);
+}

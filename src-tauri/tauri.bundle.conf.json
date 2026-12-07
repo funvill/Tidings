@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "targets": ["nsis", "deb", "appimage"],
+    "resources": {
+      "../LICENSE": "LICENSE.txt",
+      "../resources/fonts": "fonts",
+      "../notices/THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt"
+    },
+    "fileAssociations": [
+      {
+        "ext": ["tidings"],
+        "name": "Tidings book",
+        "description": "A photo book made with Tidings",
+        "role": "Editor",
+        "mimeType": "application/x-tidings"
+      }
+    ],
+    "linux": {
+      "deb": { "depends": ["xdg-utils"] }
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English"]
+      }
+    }
+  }
+}

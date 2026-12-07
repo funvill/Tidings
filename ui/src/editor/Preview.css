@@ -1,0 +1,110 @@
+/*
+ * Preview: the book full-window on the viewer colour, the pages centred,
+ * the slider and its buttons in a bar under them. The viewer tokens are the
+ * same in both themes, so the controls here use them, not --text or --muted.
+ */
+
+/* The top bar's button: its wrapper takes no box of its own. */
+.td-preview-open {
+  display: contents;
+}
+
+.td-preview {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-viewer);
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  background: var(--viewer-bg);
+  color: var(--viewer-text);
+  animation: td-fade-in var(--motion-slow) var(--ease);
+}
+
+.td-preview__top {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-3);
+}
+
+.td-preview__view {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.td-preview__place,
+.td-preview__sheet {
+  position: relative;
+}
+
+.td-preview__clip,
+.td-preview__plane,
+.td-preview__paper {
+  position: absolute;
+}
+
+.td-preview__clip {
+  overflow: hidden;
+}
+
+/* The pages' edge: an even 1 px ring just outside the trim, never over the printed area. */
+.td-preview__edge {
+  position: absolute;
+  box-shadow: 0 0 0 1px var(--paper-edge);
+  pointer-events: none;
+}
+
+.td-preview__plane {
+  width: 0;
+  height: 0;
+}
+
+/* Either half of the view: a click there moves back or forward. */
+.td-preview__zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 50%;
+}
+
+.td-preview__zone--back {
+  left: 0;
+}
+
+.td-preview__zone--forward {
+  right: 0;
+}
+
+.td-preview__bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  background: var(--viewer-bar);
+}
+
+.td-preview__slider {
+  width: min(var(--size-dialog-wide), 60vw);
+}
+
+.td-preview .td-slider__value {
+  min-width: var(--size-menu-min);
+  color: var(--viewer-text);
+}
+
+.td-preview .td-preview__button {
+  color: var(--viewer-muted);
+}
+
+.td-preview .td-preview__button:hover,
+.td-preview .td-preview__button:active {
+  background: transparent;
+  color: var(--viewer-text);
+}
+
+.td-preview .td-preview__button[aria-disabled="true"] {
+  color: var(--disabled);
+}

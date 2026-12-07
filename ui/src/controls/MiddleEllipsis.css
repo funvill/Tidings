@@ -1,0 +1,16 @@
+.td-middle-ellipsis {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+
+.td-middle-ellipsis__start {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.td-middle-ellipsis__end {
+  flex: none;
+}

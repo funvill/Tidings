@@ -1,0 +1,32 @@
+/* Owlbum's 6 px column splitter. */
+
+.td-splitter {
+  flex: none;
+  width: var(--size-splitter);
+  background: var(--line-soft);
+  cursor: col-resize;
+  touch-action: none;
+  transition: background-color var(--motion-fast) var(--ease);
+}
+
+.td-splitter--across {
+  width: auto;
+  height: var(--size-splitter);
+  cursor: row-resize;
+}
+
+.td-splitter:hover,
+.td-splitter:focus-visible,
+.td-splitter--dragging {
+  background: var(--accent);
+}
+
+/* Let go here and the panel hides. */
+.td-splitter--collapsing {
+  background: var(--muted);
+}
+
+.td-splitter--dragging {
+  position: relative;
+  z-index: var(--z-raised);
+}

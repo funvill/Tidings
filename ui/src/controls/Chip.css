@@ -1,0 +1,75 @@
+/* the visual design guide, "Chips" and "Badges on tiles". */
+
+.td-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: var(--size-chip);
+  padding: 0 var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  font: var(--text-sm);
+  white-space: nowrap;
+}
+
+.td-chip--plain {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+.td-chip--plain:hover {
+  border-color: var(--line-strong);
+}
+
+/* A chip can sit in a dense row; its click target still reaches 24 px. */
+.td-chip--button {
+  min-height: var(--size-target);
+  height: auto;
+  margin: 0;
+  background-clip: padding-box;
+}
+
+.td-chip--active {
+  padding-right: var(--space-1);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.td-chip--active:hover {
+  background: var(--accent-strong);
+}
+
+.td-chip__remove {
+  display: inline-grid;
+  place-items: center;
+  width: var(--size-target);
+  height: var(--size-chip);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-full);
+  color: inherit;
+}
+
+.td-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  height: var(--size-badge);
+  min-width: var(--size-badge-min);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  font: var(--text-xs);
+  white-space: nowrap;
+}
+
+.td-pill--badge {
+  background: var(--badge-bg);
+  color: var(--badge-text);
+}
+
+.td-pill--accent {
+  background: var(--accent);
+  color: var(--accent-ink);
+}

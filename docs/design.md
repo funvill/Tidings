@@ -1,6 +1,6 @@
 # Tidings: design for the first version
 
-Status: draft for the owner's approval, 2026-12-06. Nothing is built yet.
+Status: approved 2026-12-06 and built; the first version is on the branch `foundation-and-blurb-export`. Section 17 records what changed after approval.
 
 Tidings is a desktop program that makes a printed photo book from photos chosen in [Owlbum](https://github.com/funvill/Owlbum). A "tiding" is a group of magpies, and a magpie gathers the shiny things: Tidings gathers the best photos into a book.
 
@@ -90,9 +90,9 @@ CHANGELOG.md, AGENTS.md, README.md, LICENSE (MIT)
 
 **Types cross once.** Rust types that reach the window are exported to TypeScript with `ts-rs` into a committed bindings folder, with a test that fails when they are stale, as in Owlbum.
 
-**Code copied from Owlbum** (Owlbum is MIT, "Owlbum contributors"): `tokens.css`, `base.css`, `ui/src/controls/`, `ui/src/icons/` with its script, `ui/src/text/controls.ts`, `ui/src/test/axe.ts`, the `literals` and `tokens` style tests, the theme code (`theme.ts`, `theme.rs`), and from the Rust core the XMP reader `xmp.rs` and the thumbnail and decode code where it fits. `xmp.rs` imports only the standard library and `quick-xml` (checked by reading its imports, not yet by building it alone). Owlbum's decode code converts photos in other colour profiles (Display P3, Adobe RGB) to sRGB, and the print pipeline does the same. Copies are taken once and then belong to Tidings; they are not kept in step automatically.
+**Code copied from Owlbum** (Owlbum is MIT, "Owlbum contributors"): `tokens.css`, `base.css`, `ui/src/controls/`, `ui/src/icons/` with its script, `ui/src/text/controls.ts`, `ui/src/test/axe.ts`, the `literals` and `tokens` style tests, the theme code (`theme.ts`, `theme.rs`), and from the Rust core the XMP reader `xmp.rs` and the thumbnail and decode code where it fits. `xmp.rs` imports only the standard library and `quick-xml` (it builds alone). Owlbum's decode code converts photos in other colour profiles (Display P3, Adobe RGB) to sRGB, and the print pipeline does the same. Copies are taken once and then belong to Tidings; they are not kept in step automatically.
 
-**File types accepted:** JPEG, PNG, WebP and TIFF everywhere; HEIC and AVIF on Windows when the system codec is installed, as in Owlbum. A file Tidings can't read is listed by name with the reason, and the owner converts it (for example with Owlbum's **Save as…**) **(decided)**. RAW and video are refused with a clear message; Owlbum's RAW reader is LGPL and is not copied.
+**File types accepted:** JPEG, PNG, WebP and TIFF everywhere; HEIC and AVIF are not read yet: they are refused with a clear message (a later version may read them where the system has the codec). A file Tidings can't read is listed by name with the reason, and the owner converts it (for example with Owlbum's **Save as…**) **(decided)**. RAW and video are refused with a clear message; Owlbum's RAW reader is LGPL and is not copied.
 
 ## 6. The book
 
@@ -108,13 +108,13 @@ The page count is always even. Adding or deleting works in whole spreads (two pa
 
 - **Frames.** A frame is a rectangle that holds one photo, or is empty. It has a position and size, the photo's crop (which part of the photo shows; the photo always covers the frame), and an optional **caption**. Frame positions are stored per spread, so a frame may run across the fold.
 - **Text boxes.** Free text anywhere on a page: a title, a paragraph, a date.
-- **Paper colour.** One for the book: white (the default), black, or a picked colour.
+- **Paper colour.** White (the default), black, or a picked colour. The book has a default and any page can have its own (section 17).
 
 A frame that crosses the fold is split at the fold when exported: half on each PDF page. Blurb's pages have no bleed at the binding edge, so the picture simply meets itself at the fold. The print checks note it, because a little of the picture is lost in the binding.
 
 ### Layouts
 
-A **layout** is a named arrangement of 1 to 6 frames for one page, or for a whole spread. Layouts are data: fractions of the area inside the margin, so one set serves any page size. The first version ships a small gallery (about 20 page layouts and a few spread layouts, including a full-bleed page, a full-bleed spread, and layouts suited to landscape, portrait and mixed photos). The builder chooses the exact set.
+A **layout** is a named arrangement of photo frames and text places for one page, or for a whole spread. It may hold one frame or a dense grid (the owner's own layouts go up to 81 frames). Layouts are data: fractions of the area inside the margin, so one set serves any page size. The first version's gallery is the owner's own saved layouts, recreated (section 17), plus a few more for 3, 5, 7 and 8 photos.
 
 Two book-wide settings shape every layout: the **gap** between photos and the **margin** around the page. Any page can be switched to edge to edge.
 
@@ -128,7 +128,7 @@ A page is **edited by hand** once the person changes anything on it themselves: 
 - **Text boxes** are free.
 - Both have font, size, weight, colour and alignment. No effects.
 - **Fonts for the book:** Inter, Source Serif 4 and Caveat, all under the SIL Open Font Licence **(my call on the serif and handwriting choices; the owner left them to the designer)**. The interface itself is Inter only.
-- The window and Rust must use the same font files, or the PDF won't match the screen. Owlbum bundles Inter as a variable font; whether the PDF side can embed a variable font, or page text needs static weight files, is **(to verify)** in the first milestone.
+- The window and Rust must use the same font files, or the PDF won't match the screen. Owlbum bundles Inter as a variable font; the PDF side uses static weight files (the fonts in `resources/fonts/`), which the window loads too (settled in the first milestone).
 
 ### The cover
 
@@ -147,7 +147,7 @@ The cover is one wide sheet: back, spine, front, with Blurb's wrap around it. It
 - the library: for each photo its absolute path, file size and modified time, pixel size, date taken, orientation, the info read from XMP, and the favourite flag;
 - pictures pasted from the clipboard, stored whole inside the file as PNG.
 
-Thumbnails are not in the file. They live in Tidings' data folder (`%LOCALAPPDATA%\TidingsData`, `~/.local/share/tidings`), keyed by the photo's path, size and time, and are rebuilt when missing. Settings (theme, recent books, window size) live there too.
+Thumbnails are not in the file. They live in Tidings' data folder (`%LOCALAPPDATA%\TidingsData`, `~/.local/share/tidings`), keyed by the photo's path, size and time, and are rebuilt when missing. Settings (theme, recent books, the library and side-panel column widths) live there too.
 
 The file records which version of the format it uses, and what happens when an older Tidings meets a newer file is the builder's to decide, as long as the book is never damaged.
 
@@ -215,15 +215,19 @@ The left column lists the book's photos as Owlbum-style square tiles, with a gol
 The draft uses **every** photo in the library and decides only how to arrange them. It does not judge sharpness and does not drop near-duplicates; choosing is Owlbum's job.
 
 - **Order:** by date taken. Photos with no date keep the order they arrived in, after the dated ones.
-- **Page count:** the person sets a target; the draft suggests one from the number of photos (about 2 to 3 photos per page), within the paper's limits and always even.
+- **Page count:** the person sets a target; the draft suggests one from the number of photos (about 5 to 6 photos per page by default; see section 17), within the paper's limits and always even.
 - **Grouping:** photos are dealt onto pages in order. A change of day is a preferred place to start a new page.
 - **Size:** favourites, and photos much wider than tall, get the large frames: a full page, or a spread for a true panorama. Photos too small to print well at a large size get the small frames.
 - **Layout choice:** for each page, a layout whose frame shapes suit the photos' shapes, with enough variety that the book doesn't look stamped out.
+- **Resolution:** a photo gets a frame of its own only where it prints at 150 DPI or more; 100 DPI is the floor the export allows. The draft prefers layouts that print every photo at 100 DPI or more, and when no layout does, it shrinks that photo's frame about its centre until it does.
 - **Captions:** an option, off by default, captions each photo from its Owlbum title **(decided)**.
 - **Too many photos:** when the photos don't fit the target, the page count grows, up to the paper's maximum. Any photos still left over stay in **Not placed**, and a message says how many.
 - **Another variation** arranges again with a different random seed. It leaves locked pages and pages edited by hand as they are, so no hand work is lost; **Start the draft again** redoes every page that is not locked, after asking. The same seed and the same photos always give the same book, so it can be tested.
 - **Update draft** fits photos added since the last draft into the book. Pages edited by hand and pages the person locked are never changed; other pages may be laid out again. A summary says what was added and where.
+- **What stays:** Update draft and Start the draft again carry a picked page colour over by page number, and a photo's border choice (and caption) by photo, so a photo laid out again keeps them.
 - Each of these is one undo step.
+
+Kept pages (locked, or edited by hand where the action keeps those) keep their order, but not their page numbers: the new pages flow round them by date. Each kept page goes after the new pages of photos taken before its earliest dated photo, and a kept page with no dated photo stays after the kept page before it. Padding to the book's fewest pages goes at the end, before the last page, never between pages, and **Update draft** does not leave a new blank page facing one with photos where a free page of photos beside it can share its photos.
 
 ## 9. Editing
 
@@ -266,7 +270,7 @@ The draft uses **every** photo in the library and decides only how to arrange th
 
 ### Preview (decided)
 
-**Preview** shows the book spread by spread as it will be trimmed: no guides, no handles, no bleed. Arrow keys and a slider move through it; Escape closes it. No page-turn animation.
+**Preview** shows the book spread by spread as it will be trimmed: no guides, no handles, no bleed. Arrow keys and a slider move through it; Escape closes it. **F5** opens it (the window would otherwise reload). No page-turn animation.
 
 ## 10. Blurb and the PDFs
 
@@ -280,7 +284,7 @@ These were read from Blurb's own size calculator and help pages on 2026-12-06 fo
 | PDF page | 855 × 864 pt | Calculator. |
 | Bleed | 9 pt on the top, bottom and outside edge; none at the binding edge | Calculator. Another Blurb page says "all sides"; the calculator is trusted. |
 | Safe inset | 18 pt from the trim on top, bottom and outside | Calculator. |
-| Fold inset | 45 pt | Blurb gives both 36 pt and 45 pt; the stricter is used **(my call)**. |
+| Fold inset | 36 pt | Blurb gives both 36 pt (its calculator table) and 45 pt (a paragraph below it). 36 pt is used, the table's figure and the default margin, so the stage's guide and the print checks agree and a caption at the margin is not flagged (decided 2026-12-06, Task 5 review; was 45 pt). |
 | Pages | One PDF page per book page, never spreads. Page 1 is right-hand. Even count. Minimum 20. | Help pages. |
 | Maximum pages | Standard paper 440; Premium Lustre, Premium Matte, Mohawk Eggshell and proPhoto Pearl 240 | Help pages. |
 | ImageWrap cover PDF | (1760 + spine) × 918 pt, one page | Fitted by the reader to sampled calculator values, not published. |
@@ -315,7 +319,7 @@ These were read from Blurb's own size calculator and help pages on 2026-12-06 fo
 ### Colour (decided, with rules for the rest my call)
 
 - Photos stay in **sRGB**, tagged with the sRGB profile. Tidings does not convert photos to CMYK; Blurb converts with its own profile.
-- The file states Blurb's printing condition by embedding **Blurb's ICC profile** as its output intent, which is what PDF/X-3 asks for. Whether that profile may be shipped inside Tidings is **(to verify)**; if not, Tidings asks the person to download it from Blurb once and remembers where it is.
+- The file states Blurb's printing condition by embedding **Blurb's ICC profile** as its output intent, which is what PDF/X-3 asks for. It is not shipped inside Tidings: the person downloads it from Blurb once and Tidings remembers where it is.
 - Black text is written as black ink only. Coloured text and a picked paper colour are written as sRGB. Black paper is written as Blurb's rich black (60/50/50/100) **(my call)**.
 - Nothing in the first version is transparent. A PNG with transparency is flattened onto the paper colour.
 - The exact demands of PDF/X-3:2002 (PDF version, the boxes, the required entries) are read from the standard, not from memory, as a task in the plan. The Rust PDF library is chosen in the plan against those demands, font subsetting and ICC embedding.
@@ -340,6 +344,8 @@ The **Checks** panel lists problems, each with a link to its page. Errors block 
 | An empty frame | Warning |
 | Text does not fit its box | Warning |
 | Spine text on a spine too narrow for it | Warning |
+| A character the font cannot draw (`unsupported-character`) | Error |
+| A cover with nothing on it (`cover-empty`) | Warning |
 | The spine width is typed in by hand, or the built-in table is older than a year | Note |
 | Photos in the library that are on no page | Note |
 
@@ -361,7 +367,7 @@ Tidings copies Owlbum's tokens, base rules, controls and icons (section 5) and f
 
 ### The icon (decided)
 
-Tidings' icon is a magpie drawn the way Owlbum's owl is: gold, on the same dark rounded tile with a gold rim. Owlbum's icon was cut from a picture the owner supplied and has no drawing source, so **the owner supplies the magpie picture**. Until then Tidings uses a plain placeholder tile.
+Tidings' icon is a magpie drawn the way Owlbum's owl is: gold, on the same dark rounded tile with a gold rim, with the gold and tile colours taken from Owlbum's icon. It is perched in profile, with its long tail and its pale belly and shoulder patch, so it still reads at 32 px. The drawing is hand-written SVG in `src-tauri/icons/source.svg`; every icon size is made from a 1024 px render of it with `tauri icon`, keeping only the files `tauri.conf.json` lists. If the owner later supplies a magpie picture, it replaces the drawing.
 
 ## 12. Installing and updating (decided)
 
@@ -403,8 +409,63 @@ A plan will break this down. The intended order **(my call)**:
 
 ## 16. Left to the builder
 
-- The exact set of layouts in the gallery.
+- The exact shapes of the added layouts for 3, 5, 7 and 8 photos.
 - The draft's thresholds (what counts as a panorama, how many photos per page, the DPI below which a photo gets a small frame).
 - The Rust PDF, image and font libraries, chosen against the constraints in section 10.
 - The book file's table layout and the JSON document's field names.
 - Keyboard shortcuts, following Owlbum's where the same action exists.
+
+## 17. Decisions made after the design was approved
+
+The owner answered three more rounds of questions on 2026-12-06 and pointed at their past Blurb books. Where this section and an earlier one disagree, this section is right.
+
+### What the owner's past books show
+
+Eight BookWright books and a folder of saved layouts were read (read-only) in the owner's NAS archive of old books.
+
+- Books run 80 to 160 pages and hold 400 to 940 photos.
+- A page usually has 4 to 7 photos. Six is the most common. Some pages have 16 to 25.
+- The saved layouts are grids: 2 × 2, 2 × 3, 3 × 2, 5 × 5, 9 × 9, a 4 × 4 across a spread, a single large photo, two side by side, a full spread, a grid with a caption under each photo, and a page of a heading over two columns of text.
+- Most pages are white. About 20 pages in each book are black, and one book is black throughout.
+- Most layouts draw a 1 pt white line round each photo.
+- Text is Arial: a caption line at the foot of the page, and captions under photos.
+- Covers are ImageWrap on Premium Matte or Premium Lustre paper (one older book has a dust jacket).
+- The cover widths in the files (1793, 1801, 1814 and 1826 pt) match "1760 plus the spine" from section 10, and every page is 855 × 864 pt.
+
+### Decided by the owner
+
+- **Size:** Tidings is built and tested for 1,000 photos and 240 pages.
+- **The gallery** is the owner's saved layouts, recreated from the `MyLayouts` files (JSON, in points, for this page size): large single, side by side, 2 × 2, 2 × 3, 3 × 2, the mixed 2 × 2 with text, 5 × 5, the grid with a caption under each photo, 9 × 9, 4 × 4 across a spread, full spread, and the two-column text page. Layouts for 3, 5, 7 and 8 photos are added. Plain grids with no caption line are added too, so the dense end of the density setting is not stopped at 8 a page: `grid-3x3` (9), `ten`, `eleven`, `grid-3x4` and `grid-4x3` (12 both ways) and `grid-4x4` (16).
+- **Layouts can hold text places** as well as photo frames: a caption line at the foot of the page, a caption under each photo, a heading and columns.
+- **Saving layouts:** the page being edited can be saved as a layout and used in any book. Saved layouts are small files in Tidings' data folder.
+- **Draft density:** about 5 or 6 photos a page by default, with a setting from roomy (2 to 3) to dense (9 or more).
+- **Title page:** the draft makes page 1 a title page (the book's name, an optional subtitle, optionally one photo). Photos start on page 2.
+- **Default look:** white paper, a margin of half an inch, an eighth of an inch between photos. Full-bleed pages are for favourites and panoramas.
+- **Paper colour per page**, with the book's colour as the default.
+- **Photo border:** a book setting, none or a thin line in a chosen colour, 1 pt white by default. Any page or photo can turn it off. This is in the first version.
+- **Page text is Latin-alphabet only.** The editor marks a character the font lacks as it is typed, well before export.
+- **Caption suggestions** also offer the photo's date and place name.
+- **Exporting with warnings:** the list is shown once with **Export anyway** and **Review**. Errors still block the Blurb export.
+- **New book** suggests `Documents\Tidings` the first time, then the folder used last, and preselects Premium Matte paper.
+- **Inter** is the default font for page text.
+- **Old `.blurb` books are not imported.**
+- **Inter's static font files** may be downloaded from Inter's official release for the build.
+
+### My calls, not yet confirmed by the owner
+
+The owner closed the questions before answering these, so each stands as the designer's choice and can be overruled.
+
+- **Group by:** the draft starts a new page when the day changes, or the month for a book spanning more than about two months; the setting is day, month or none.
+- **Footer line:** when a layout has a caption line at the foot of the page, the draft can fill it with the page's dates and place ("14 to 16 April 2026 · Kyoto"). Off by default.
+- **Dropping into a grid:** dropping onto a photo swaps or replaces it. Dropping between two photos inserts it and moves the following photos along; the last moves to **Not placed** when the page is full.
+- **Removing a photo** leaves its frame empty. **Tidy page** picks a layout for the photos that remain.
+- **The cover's front and back** can use the layout gallery, as well as the two starting designs.
+- **Text boxes are plain text:** paragraphs, with one font, size and colour for the whole box.
+- **After a Blurb export:** **Show in folder** and **Open Blurb's uploader**, which opens Blurb's page in the browser only when clicked.
+- **Printed page numbers** keep waiting for a later version.
+- **Spine text floor:** text goes on the spine only when it is at least 36 pt wide (Tidings' own figure, not Blurb's; one constant in `ui/src/book/cover.ts`).
+- **Photos per page within a day:** at most the density setting (the draft's "aim"); allowing one more is an option for the owner.
+- **Plain-PDF cover pages** differ in size from the inner pages, by design.
+- **Still to confirm:** points for border width and text size, the layout gallery at the bottom, and paper as a drop-down.
+- **Side panel sections, Settings and Book settings** (2026-12-07): the side panel's sections fold, move (menu or drag) and hide, remembered for the whole program; a Settings dialog holds the program's settings; a Book settings dialog holds the book-wide settings made once, and the Book panel becomes a summary. The calls are in `docs/superpowers/specs/2026-12-07-window-round-design.md`, sections 3 to 5. Built as written, with these details of mine: a panel's loose controls sit in a first section named for it, the Draft panel's Back, photo count and actions stay outside its sections so folding never hides Make the draft, "N hidden" at a panel's foot opens a menu of those sections and Show all, both dialogs close with Done as well as Escape and their close button, and Ctrl+Z and Ctrl+Y work inside Book settings.
+

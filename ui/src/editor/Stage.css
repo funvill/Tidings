@@ -1,0 +1,57 @@
+/* The stage: the spread centred on the stage colour, with its bar beneath. */
+
+.td-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--stage);
+}
+
+.td-stage__view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* At least the view's size; larger when zoomed in, so it scrolls. The spread's
+   own auto margins centre it without pushing it out of reach. */
+.td-stage__canvas {
+  display: flex;
+  box-sizing: border-box;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+  /* The padding is set inline from FIT_PAD in Stage.tsx, which fits the spread inside it. */
+}
+
+.td-stage__bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-6);
+  padding: var(--space-2) var(--space-4);
+}
+
+.td-stage__nav,
+.td-stage__zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.td-stage__caption {
+  min-width: 10em;
+  color: var(--text);
+  font: var(--text-sm);
+  text-align: center;
+}
+
+.td-stage__level {
+  min-width: 4em;
+  color: var(--muted);
+  font: var(--text-sm);
+  text-align: center;
+}

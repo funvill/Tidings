@@ -1,0 +1,66 @@
+/* the visual design guide, "Toasts". */
+
+.td-toasts {
+  position: fixed;
+  left: 50%;
+  bottom: var(--space-5);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+/* The two live regions take no box, so their toasts share one column. */
+.td-toasts__region {
+  display: contents;
+}
+
+.td-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  max-width: var(--size-dialog-wide);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  background: var(--panel-3);
+  /* An even edge in the tone's colour, never a stripe down one side. */
+  border: 1px solid var(--select);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  pointer-events: auto;
+  animation: td-toast-in var(--motion-base) var(--ease);
+}
+
+@keyframes td-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--motion-travel));
+  }
+}
+
+.td-toast--info .td-toast__icon {
+  color: var(--select);
+}
+
+.td-toast--success {
+  border-color: var(--ok);
+}
+
+.td-toast--success .td-toast__icon {
+  color: var(--ok);
+}
+
+.td-toast--error {
+  border-color: var(--error);
+}
+
+.td-toast--error .td-toast__icon {
+  color: var(--error);
+}
+
+.td-toast__message {
+  flex: 1;
+}

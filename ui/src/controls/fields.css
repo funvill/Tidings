@@ -1,0 +1,132 @@
+/* the visual design guide, "Inputs". */
+
+.td-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.td-field__label {
+  font: var(--text-sm);
+  color: var(--muted);
+}
+
+.td-field__error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font: var(--text-sm);
+  color: var(--error);
+}
+
+.td-input {
+  height: var(--size-control);
+  min-width: 0;
+  padding: 0 var(--space-3);
+  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  user-select: text;
+  cursor: text;
+  transition: border-color var(--motion-fast) var(--ease);
+}
+
+.td-input::placeholder {
+  color: var(--muted);
+}
+
+.td-input:hover {
+  border-color: var(--muted);
+}
+
+/* Any focus gives the accent border; keyboard focus adds the ring (base.css). */
+.td-input:focus {
+  border-color: var(--accent);
+}
+
+.td-input[aria-invalid="true"] {
+  border-color: var(--error);
+}
+
+.td-input:disabled {
+  border-color: var(--line);
+  color: var(--disabled);
+  cursor: default;
+}
+
+.td-textarea {
+  height: auto;
+  padding: var(--space-2) var(--space-3);
+  resize: none;
+  overflow-y: auto;
+}
+
+.td-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.td-select__control {
+  width: 100%;
+  padding-right: var(--space-6);
+  appearance: none;
+  cursor: default;
+}
+
+.td-select__chevron {
+  position: absolute;
+  right: var(--space-3);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.td-search {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.td-search__icon {
+  position: absolute;
+  left: var(--space-3);
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.td-search__input {
+  width: 100%;
+  padding-left: calc(var(--space-3) + var(--size-icon) + var(--space-2));
+  padding-right: calc(var(--size-target) + var(--space-2));
+}
+
+/* The page draws its own clear button. */
+.td-search__input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.td-search__clear {
+  position: absolute;
+  right: var(--space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-target);
+  height: var(--size-target);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+}
+
+.td-search__clear:hover {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+/* An option that stays enabled but is drawn muted (a filter count of 0). */
+.td-select__option--muted {
+  color: var(--muted);
+}

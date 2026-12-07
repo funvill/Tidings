@@ -1,0 +1,19 @@
+/* the visual design guide, "Empty states". */
+
+.td-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-7);
+  text-align: center;
+}
+
+.td-empty__heading {
+  font: var(--text-xl);
+  letter-spacing: var(--tracking-heading);
+}
+
+.td-empty__text {
+  color: var(--muted);
+}

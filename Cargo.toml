@@ -1,0 +1,81 @@
+[workspace]
+resolver = "3"
+members = ["crates/tidings-core", "src-tauri"]
+default-members = ["crates/tidings-core", "src-tauri"]
+
+[workspace.package]
+# The one source of the program's version.
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/funvill/Tidings"
+authors = ["Tidings contributors"]
+
+# Shared dependency versions. A crate names a dependency with
+# `name.workspace = true` so the version is chosen in one place.
+[workspace.dependencies]
+tidings-core = { path = "crates/tidings-core" }
+tauri = "2"
+tauri-build = "2"
+# The native folder and file pickers, at the version Owlbum uses.
+tauri-plugin-dialog = "2.8.4"
+# Hands a written PDF to the file manager and a Blurb page to the browser
+# (its Rust functions only; the page is granted none of its commands).
+tauri-plugin-opener = "2.7.3"
+# A second launch hands its arguments to the running window.
+tauri-plugin-single-instance = "2"
+# Signed updates from the GitHub release feed, at the version Owlbum uses.
+# Registered only in a release build that carries a real public key.
+tauri-plugin-updater = "2.14.1"
+# Pictures, text and file lists on the clipboard, on Windows and Linux.
+arboard = "3"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+# The print list's TypeScript types. 64-bit integers are plain numbers.
+ts-rs = { version = "12", features = ["serde-json-impl", "no-serde-warnings"] }
+# Photo preparation for print: decode, orient, convert to sRGB, resample
+# down, encode. No RAW reader.
+image = { version = "0.25.10", default-features = false }
+fast_image_resize = { version = "6.2", default-features = false, features = ["std"] }
+# 4:4:4 JPEGs, which `image`'s own encoder cannot write at a chosen quality here.
+jpeg-encoder = { version = "0.7.1", features = ["simd"] }
+# Thumbnails only: decodes a JPEG already scaled down (1/2, 1/4, 1/8), which
+# `image`'s decoder cannot. Its own threads are off; Tidings limits decodes.
+jpeg-decoder = { version = "0.3.2", default-features = false }
+# Colour profiles to sRGB. The same version `image` already depends on.
+moxcms = "0.8.1"
+# Shaping text lines for the PDF: kerning and ligatures, as a browser does.
+rustybuzz = "0.20.1"
+# Writing the PDF: a classic cross-reference table, a chosen header version.
+pdf-writer = "0.15.0"
+# Embedding only the glyphs a book uses.
+subsetter = "0.2.6"
+# Compressing content streams and font files (FlateDecode).
+miniz_oxide = "0.9.1"
+# Reading a finished PDF back to check it.
+lopdf = { version = "0.48.0", default-features = false }
+
+# The book file: SQLite, compiled in (public domain), so nothing is installed.
+rusqlite = { version = "0.43", features = ["bundled"] }
+# New ids for photos and pasted pictures.
+uuid = { version = "1", features = ["v4"] }
+
+# Reading XMP packets, the same version Owlbum uses.
+quick-xml = "0.42.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+[profile.dev]
+# Smaller debug info keeps the target directory small.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

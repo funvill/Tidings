@@ -1,0 +1,339 @@
+/* The side panel: the controls for what is selected. */
+
+.td-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.td-panel__heading {
+  flex: none;
+  padding: var(--space-4) var(--space-5) var(--space-3);
+  font: var(--text-lg);
+  color: var(--text);
+  border-bottom: 1px solid var(--line);
+}
+
+.td-panel__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-height: 0;
+  padding: var(--space-4) var(--space-5) var(--space-6);
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* The body scrolls; its rows keep their own height rather than squeeze. */
+.td-panel__body > * {
+  flex: none;
+}
+
+.td-panel__stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.td-panel__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.td-panel__legend {
+  float: left;
+  width: 100%;
+  margin-bottom: var(--space-1);
+  padding: 0;
+  font: var(--text-xs);
+  color: var(--text);
+}
+
+.td-panel__legend + * {
+  clear: both;
+}
+
+.td-panel__label {
+  font: var(--text-sm);
+  color: var(--muted);
+}
+
+.td-panel__hint {
+  font: var(--text-sm);
+  color: var(--muted);
+}
+
+.td-panel__actions,
+.td-panel__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.td-panel__chips .td-chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.td-panel__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.td-panel__grid .td-input {
+  width: 100%;
+}
+
+/* Tone is an even border and a tint, an icon and words: never a stripe down one side. */
+.td-panel__note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  font: var(--text-sm);
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+}
+
+.td-panel__note > .td-icon {
+  flex: none;
+  margin-top: var(--space-1);
+}
+
+.td-panel__note--warn {
+  background: var(--warn-soft);
+  border-color: var(--warn);
+}
+
+.td-panel__note--warn > .td-icon {
+  color: var(--warn);
+}
+
+.td-panel__note--info {
+  background: var(--info-soft);
+  border-color: var(--line-strong);
+}
+
+.td-panel__note--info > .td-icon {
+  color: var(--select);
+}
+
+.td-panel__colour {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.td-panel__picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.td-panel__swatch {
+  width: var(--size-control);
+  height: var(--size-control);
+  padding: var(--space-1);
+  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.td-panel__hex {
+  font: var(--text-sm);
+  color: var(--muted);
+}
+
+/* The layout gallery */
+
+.td-gallery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.td-gallery__count {
+  margin-bottom: var(--space-2);
+  font: var(--text-xs);
+  color: var(--muted);
+}
+
+.td-gallery__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.td-gallery__item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.td-gallery__tile {
+  display: block;
+  padding: var(--space-2);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.td-gallery__tile:hover {
+  border-color: var(--line-strong);
+}
+
+/* The current layout: a filled tile with an even ring. */
+.td-gallery__tile[aria-pressed="true"] {
+  background: var(--panel-3);
+  border-color: var(--select);
+  box-shadow: 0 0 0 1px var(--select);
+}
+
+.td-gallery__preview {
+  display: block;
+  height: var(--size-control);
+}
+
+.td-gallery__page {
+  fill: var(--text);
+  fill-opacity: 0.12;
+}
+
+.td-gallery__frame {
+  fill: var(--muted);
+}
+
+.td-gallery__text {
+  fill: var(--text);
+}
+
+/* The two ends of a slider's range, named under it. */
+.td-panel__ends {
+  display: flex;
+  justify-content: space-between;
+  margin: 0;
+}
+
+/* The panel's sections: a heading that folds each, parted by hairlines.
+   Where a dragged one would land is a line across, never a stripe down a side. */
+
+.td-sections {
+  display: flex;
+  flex-direction: column;
+}
+
+.td-section {
+  border-top: 1px solid var(--line);
+}
+
+.td-section:first-child {
+  border-top-color: transparent;
+}
+
+.td-section__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  touch-action: none;
+  user-select: none;
+}
+
+.td-section__heading {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+}
+
+.td-section__toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--size-control-sm);
+  padding: 0 var(--space-1);
+  font: var(--text-sm);
+  font-weight: var(--weight-medium);
+  color: var(--text);
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-md);
+  cursor: default;
+}
+
+.td-section__toggle:hover {
+  background: var(--panel-2);
+}
+
+.td-section__toggle > .td-icon {
+  color: var(--muted);
+}
+
+.td-section__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-2) 0 var(--space-5);
+}
+
+.td-section__body > * {
+  flex: none;
+}
+
+.td-section--dragged {
+  background: var(--panel-2);
+  border-radius: var(--radius-md);
+}
+
+.td-section--before {
+  box-shadow: inset 0 var(--size-focus) 0 var(--select);
+}
+
+.td-section--after {
+  box-shadow: inset 0 calc(-1 * var(--size-focus)) 0 var(--select);
+}
+
+.td-sections__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  font: var(--text-sm);
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+}
+
+/* Book settings: the book-wide controls in two columns. */
+
+.td-book-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+.td-book-settings__column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  min-width: 0;
+}

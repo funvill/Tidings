@@ -1,0 +1,105 @@
+/* the visual design guide, "Checkboxes and radio buttons". */
+
+.td-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  min-height: var(--size-target);
+  padding: calc((var(--size-target) - var(--size-check)) / 2) 0;
+  cursor: default;
+}
+
+.td-check__box {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--size-check);
+  height: var(--size-check);
+  /* Centred on the first line of the label. */
+  margin-top: calc((1lh - var(--size-check)) / 2);
+}
+
+/* The native input is the box: it keeps focus, keys and the accessible state. */
+.td-check__input {
+  grid-area: 1 / 1;
+  width: var(--size-check);
+  height: var(--size-check);
+  margin: 0;
+  appearance: none;
+  background: var(--panel-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    border-color var(--motion-fast) var(--ease);
+}
+
+.td-check--radio .td-check__input {
+  border-radius: var(--radius-full);
+}
+
+.td-check:hover .td-check__input {
+  border-color: var(--muted);
+}
+
+.td-check__input:checked,
+.td-check__input:indeterminate {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.td-check:hover .td-check__input:checked,
+.td-check:hover .td-check__input:indeterminate {
+  background: var(--accent-strong);
+  border-color: var(--accent-strong);
+}
+
+.td-check__mark,
+.td-check__dot {
+  grid-area: 1 / 1;
+  color: var(--accent-ink);
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.td-check__dot {
+  width: calc(var(--size-check) / 2.5);
+  height: calc(var(--size-check) / 2.5);
+  border-radius: var(--radius-full);
+  background: var(--accent-ink);
+}
+
+.td-check__input:checked ~ .td-check__mark,
+.td-check__input:indeterminate ~ .td-check__mark,
+.td-check__input:checked ~ .td-check__dot {
+  visibility: visible;
+}
+
+.td-check__input:disabled {
+  border-color: var(--line);
+}
+
+.td-check__input:disabled ~ .td-check__mark,
+.td-check:has(.td-check__input:disabled) .td-check__text {
+  color: var(--disabled);
+}
+
+.td-check__text {
+  display: flex;
+  flex-direction: column;
+}
+
+.td-check__description {
+  color: var(--muted);
+}
+
+.td-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.td-radio-group__label {
+  font-weight: var(--weight-heading);
+}

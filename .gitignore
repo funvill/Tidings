@@ -1,1 +1,23 @@
 .superpowers/
+
+# Rust
+/target/
+
+# Tauri
+/src-tauri/gen/
+
+# Page
+node_modules/
+/ui/dist/
+*.tsbuildinfo
+
+# Local files
+.claude/settings.local.json
+/acceptance-out/
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

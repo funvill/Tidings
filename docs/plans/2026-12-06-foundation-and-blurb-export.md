@@ -14,7 +14,7 @@
 
 - Every commit: `git -c user.name="SWS-Chipkin" -c user.email="sws-dev@chipkin.com" commit ...`, message ending with the `Co-Authored-By: Claude ...` trailer. Never commit as a person.
 - Work on the branch `foundation-and-blurb-export`. Do not push, tag, publish a release or enable Pages unless the owner asks.
-- Do not change anything in `C:\Users\funvill\Documents\git\Owlbum`. Copy from it; never write to it.
+- Do not change anything in the Owlbum repository. Copy from it; never write to it.
 - No code from the `funvill/photo-tool` repository, and do not read it.
 - No secrets in commits.
 - No coloured bar down one side of anything in the interface.
@@ -124,7 +124,7 @@ Expected: exit 0. Then `npm --prefix ui run app:dev` opens a window titled Tidin
 ### Task 2: Owlbum's look
 
 **Files:**
-- Create by copying from `C:\Users\funvill\Documents\git\Owlbum`: `ui/src/styles/tokens.css`, `ui/src/styles/base.css`, `ui/src/styles/literals.test.ts`, `ui/src/styles/tokens.test.ts`, `ui/src/controls/` (all but `OwlMark.tsx`), `ui/src/icons/`, `ui/scripts/icons.cjs`, `ui/src/text/controls.ts`, `ui/src/test/axe.ts`, `ui/src/features/app/theme.ts` → `ui/src/app/theme.ts`, `src-tauri/src/theme.rs`, `notices/lucide.txt`
+- Create by copying from the Owlbum repository: `ui/src/styles/tokens.css`, `ui/src/styles/base.css`, `ui/src/styles/literals.test.ts`, `ui/src/styles/tokens.test.ts`, `ui/src/controls/` (all but `OwlMark.tsx`), `ui/src/icons/`, `ui/scripts/icons.cjs`, `ui/src/text/controls.ts`, `ui/src/test/axe.ts`, `ui/src/features/app/theme.ts` → `ui/src/app/theme.ts`, `src-tauri/src/theme.rs`, `notices/lucide.txt`
 - Create: `notices/owlbum.txt` (Owlbum's MIT licence text with "Copyright (c) 2026 Owlbum contributors"), `ui/src/text/app.ts`, `ui/src/app/StartScreen.tsx`, `ui/src/app/StartScreen.test.tsx`, `ui/src/app/theme.test.ts`
 - Modify: `ui/src/app/App.tsx`, `ui/src/main.tsx`, `src-tauri/src/lib.rs`
 
@@ -210,7 +210,7 @@ If steps 1 or 3 contradict the design in a way that changes the export (a differ
 ```ts
 export type Paper = 'standard' | 'premium-lustre' | 'premium-matte' | 'mohawk-eggshell' | 'prophoto-pearl';
 export interface Rect { x: number; y: number; w: number; h: number }
-export const BLURB_12: { trim: 846; pageW: 855; pageH: 864; bleed: 9; safe: 18; fold: 45;
+export const BLURB_12: { trim: 846; pageW: 855; pageH: 864; bleed: 9; safe: 18; fold: 36 /* was 45; see docs/print-facts.md */;
                          minPages: 20; coverWrap: 22; coverBoardW: 858; coverTrimH: 874 };
 export function maxPages(paper: Paper): number;            // 440 standard, 240 the others
 export function pageSide(pageNumber: number): 'left' | 'right';   // page 1 is right

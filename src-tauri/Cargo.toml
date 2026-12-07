@@ -1,0 +1,41 @@
+[package]
+name = "tidings"
+description = "Tidings' desktop shell: the Tauri builder."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+default-run = "tidings"
+
+[lib]
+name = "tidings_lib"
+
+[[bin]]
+name = "tidings"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build.workspace = true
+# Reads TAURI_CONFIG for the release check (src/release_check.rs).
+serde_json.workspace = true
+
+[dependencies]
+tidings-core.workspace = true
+serde_json.workspace = true
+image = { workspace = true, features = ["png"] }
+uuid.workspace = true
+tauri.workspace = true
+tauri-plugin-dialog.workspace = true
+tauri-plugin-opener.workspace = true
+tauri-plugin-single-instance.workspace = true
+tauri-plugin-updater.workspace = true
+arboard.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

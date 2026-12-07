@@ -1,0 +1,35 @@
+[package]
+name = "tidings-core"
+description = "Tidings' program logic, with no window and no Tauri."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+
+[dependencies]
+fast_image_resize.workspace = true
+image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+jpeg-decoder.workspace = true
+jpeg-encoder.workspace = true
+lopdf.workspace = true
+miniz_oxide.workspace = true
+moxcms.workspace = true
+pdf-writer.workspace = true
+quick-xml.workspace = true
+rusqlite.workspace = true
+rustybuzz.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+subsetter.workspace = true
+thiserror.workspace = true
+ts-rs.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

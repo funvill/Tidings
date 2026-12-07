@@ -1,0 +1,141 @@
+.td-start {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: var(--bg);
+}
+
+.td-start__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  height: var(--size-bar);
+  padding: 0 var(--space-5);
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.td-start__name {
+  font: var(--text-lg);
+}
+
+.td-start__body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.td-start__tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.td-start__body {
+  overflow-y: auto;
+}
+
+/* Centred by its margins, so a long list scrolls instead of being cut off at the top. */
+.td-start__column {
+  margin: auto;
+}
+
+.td-start__column {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-5);
+  width: min(100%, var(--size-dialog-wide));
+  padding: var(--space-6) var(--space-5);
+}
+
+.td-start__actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.td-recent__heading {
+  margin-bottom: var(--space-3);
+}
+
+.td-recent__list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+/* A 1 px hairline between books; nothing down the side. */
+.td-recent__item + .td-recent__item {
+  border-top: 1px solid var(--line-soft);
+}
+
+.td-recent__item--gone {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+}
+
+.td-recent__open {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  text-align: left;
+  transition: background-color var(--motion-fast) var(--ease);
+}
+
+.td-recent__open:hover {
+  background: var(--panel-2);
+}
+
+.td-recent__open .td-icon {
+  color: var(--muted);
+}
+
+.td-recent__text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.td-recent__name {
+  font-weight: var(--weight-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-recent__item--gone .td-recent__name {
+  color: var(--muted);
+}
+
+.td-recent__folder {
+  display: flex;
+  min-width: 0;
+  color: var(--muted);
+  font: var(--text-sm);
+}
+
+/* Not found: an icon and the words, in the warning colour. */
+.td-recent__missing {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--warn);
+  font: var(--text-sm);
+  font-weight: var(--weight-medium);
+}

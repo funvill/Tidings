@@ -1,0 +1,4 @@
+# Cargo settings for every checkout of Tidings.
+
+[build]
+target-dir = "target"

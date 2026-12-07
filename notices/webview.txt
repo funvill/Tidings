@@ -1,0 +1,16 @@
+The window: WebView2, WebKitGTK and GTK
+
+On Windows, Tidings draws its window with Microsoft Edge WebView2
+(https://developer.microsoft.com/microsoft-edge/webview2/), a part of
+Windows that Tidings uses but does not include. Windows 11 already has it.
+On a Windows 10 computer without it, the Tidings installer downloads
+Microsoft's WebView2 installer from Microsoft and runs it. WebView2 is
+under Microsoft's own licence terms, shown by that installer.
+
+On Linux, Tidings draws its window with WebKitGTK (https://webkitgtk.org)
+and GTK (https://www.gtk.org), libraries under the GNU Lesser General
+Public License (LGPL) version 2.1 or later. The .deb package uses the
+copies the system's package manager installs. Their source is published
+by those projects (https://webkitgtk.org/releases/ and
+https://download.gnome.org/sources/gtk/) and by the Linux distribution
+that ships them.

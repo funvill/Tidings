@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "description": "The main window. The page may listen for events and call Tidings' own commands; no file, shell, dialog or updater permission reaches it.",
+  "identifier": "default",
+  "local": true,
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

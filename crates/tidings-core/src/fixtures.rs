@@ -1,0 +1,263 @@
+//! Test photos.
+
+use std::path::{Path, PathBuf};
+
+use jpeg_encoder::{ColorType, Encoder};
+
+/// Seven-segment digit shapes: top, top-left, top-right, middle,
+/// bottom-left, bottom-right, bottom.
+const SEGMENTS: [[bool; 7]; 10] = [
+    [true, true, true, false, true, true, true],
+    [false, false, true, false, false, true, false],
+    [true, false, true, true, true, false, true],
+    [true, false, true, true, false, true, true],
+    [false, true, true, true, false, true, false],
+    [true, true, false, true, false, true, true],
+    [true, true, false, true, true, true, true],
+    [true, false, true, false, false, true, false],
+    [true, true, true, true, true, true, true],
+    [true, true, true, true, false, true, true],
+];
+
+/// A minimal ICC profile for tests, in the colour space `space` (`b"CMYK"`,
+/// `b"RGB "` or `b"GRAY"`) and ICC major version `version`: a printer-class
+/// header and one four-byte dummy tag. Enough for the PDF writer's checks of
+/// the header and the tag table; it cannot colour-convert anything. Tests use
+/// the Windows `RSWOP.icm` when it is present; this is the stand-in.
+pub fn stand_in_profile(version: u8, space: &[u8; 4]) -> Vec<u8> {
+    let mut p = vec![0u8; 148];
+    p[0..4].copy_from_slice(&148u32.to_be_bytes());
+    p[8] = version;
+    p[12..16].copy_from_slice(b"prtr");
+    p[16..20].copy_from_slice(space);
+    p[20..24].copy_from_slice(b"Lab ");
+    p[36..40].copy_from_slice(b"acsp");
+    // The tag table: one tag, `desc`, at byte 144, four bytes long.
+    p[128..132].copy_from_slice(&1u32.to_be_bytes());
+    p[132..136].copy_from_slice(b"desc");
+    p[136..140].copy_from_slice(&144u32.to_be_bytes());
+    p[140..144].copy_from_slice(&4u32.to_be_bytes());
+    p
+}
+
+/// Writes `count` JPEGs (mixed landscape, portrait and one 3:1 panorama, each
+/// with its number drawn large) into `dir`.
+///
+/// Photo `n` (counting from 1) is named `photo-NN.jpg`. The panorama is
+/// number 3 (when `count` is at least 3); the others alternate landscape and
+/// portrait.
+pub fn write_test_photos(dir: &Path, count: usize) -> std::io::Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(dir)?;
+    let mut paths = Vec::with_capacity(count);
+    for n in 1..=count {
+        let (w, h) = match n {
+            3 => (1800, 600),
+            _ if n % 2 == 0 => (600, 900),
+            _ => (900, 600),
+        };
+        let pixels = paint(n, w, h);
+        let mut jpeg = Vec::new();
+        Encoder::new(&mut jpeg, 85)
+            .encode(&pixels, w as u16, h as u16, ColorType::Rgb)
+            .map_err(std::io::Error::other)?;
+        let path = dir.join(format!("photo-{n:02}.jpg"));
+        std::fs::write(&path, jpeg)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// The EXIF block as a JPEG's APP1 holds it (with the `Exif\0\0` marker) of a
+/// photo whose orientation tag is `orientation` and whose `DateTimeOriginal`
+/// is `taken` (`YYYY:MM:DD HH:MM:SS`), little-endian.
+pub fn exif_block(orientation: u16, taken: &str) -> Vec<u8> {
+    let mut b = b"Exif\0\0".to_vec();
+    b.extend(tiff_block(false, orientation, taken));
+    b
+}
+
+/// The TIFF structure of an EXIF block (what a TIFF file, a PNG's eXIf chunk
+/// and a WebP's EXIF chunk hold), in either byte order.
+pub fn tiff_block(big: bool, orientation: u16, taken: &str) -> Vec<u8> {
+    let u16b = |v: u16| {
+        if big {
+            v.to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
+    };
+    let u32b = |v: u32| {
+        if big {
+            v.to_be_bytes()
+        } else {
+            v.to_le_bytes()
+        }
+    };
+    let mut b = if big {
+        b"MM\0*".to_vec()
+    } else {
+        b"II*\0".to_vec()
+    };
+    b.extend_from_slice(&u32b(8));
+    // IFD 0 at 8: Orientation and a pointer to the Exif IFD at 38.
+    b.extend_from_slice(&u16b(2));
+    b.extend_from_slice(&u16b(0x0112));
+    b.extend_from_slice(&u16b(3));
+    b.extend_from_slice(&u32b(1));
+    b.extend_from_slice(&u16b(orientation));
+    b.extend_from_slice(&[0, 0]);
+    b.extend_from_slice(&u16b(0x8769));
+    b.extend_from_slice(&u16b(4));
+    b.extend_from_slice(&u32b(1));
+    b.extend_from_slice(&u32b(38));
+    b.extend_from_slice(&u32b(0));
+    // The Exif IFD at 38: DateTimeOriginal, its text at 56.
+    let mut text = taken.as_bytes().to_vec();
+    text.push(0);
+    b.extend_from_slice(&u16b(1));
+    b.extend_from_slice(&u16b(0x9003));
+    b.extend_from_slice(&u16b(2));
+    b.extend_from_slice(&u32b(text.len() as u32));
+    b.extend_from_slice(&u32b(56));
+    b.extend_from_slice(&u32b(0));
+    b.extend_from_slice(&text);
+    b
+}
+
+/// Writes a `w` by `h` PNG to `path` with `tiff` (from [`tiff_block`]) in an
+/// `eXIf` chunk after the header.
+pub fn write_png_with_exif(path: &Path, w: u16, h: u16, tiff: &[u8]) -> std::io::Result<()> {
+    let mut png = Vec::new();
+    let image = image::RgbImage::from_raw(
+        u32::from(w),
+        u32::from(h),
+        paint(1, usize::from(w), usize::from(h)),
+    )
+    .ok_or_else(|| std::io::Error::other("bad size"))?;
+    image
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .map_err(std::io::Error::other)?;
+    // After the signature (8) and IHDR (4 + 4 + 13 + 4).
+    let at = 33;
+    let mut chunk = Vec::new();
+    chunk.extend_from_slice(&(tiff.len() as u32).to_be_bytes());
+    chunk.extend_from_slice(b"eXIf");
+    chunk.extend_from_slice(tiff);
+    chunk.extend_from_slice(&crc32(&chunk[4..]).to_be_bytes());
+    png.splice(at..at, chunk);
+    std::fs::write(path, png)
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &b in bytes {
+        crc ^= u32::from(b);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+/// Writes a `w` by `h` JPEG to `path` with an optional EXIF block (from
+/// [`exif_block`]) and an optional XMP packet stored inside it.
+pub fn write_jpeg_with(
+    path: &Path,
+    w: u16,
+    h: u16,
+    exif: Option<&[u8]>,
+    xmp: Option<&[u8]>,
+) -> std::io::Result<()> {
+    let pixels = paint(1, usize::from(w), usize::from(h));
+    let mut jpeg = Vec::new();
+    Encoder::new(&mut jpeg, 85)
+        .encode(&pixels, w, h, ColorType::Rgb)
+        .map_err(std::io::Error::other)?;
+    let mut out = jpeg[..2].to_vec(); // SOI
+    let mut segment = |payload: &[u8]| {
+        out.extend_from_slice(&[0xFF, 0xE1]);
+        out.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+        out.extend_from_slice(payload);
+    };
+    if let Some(e) = exif {
+        segment(e);
+    }
+    if let Some(x) = xmp {
+        let mut payload = b"http://ns.adobe.com/xap/1.0/\0".to_vec();
+        payload.extend_from_slice(x);
+        segment(&payload);
+    }
+    out.extend_from_slice(&jpeg[2..]);
+    std::fs::write(path, out)
+}
+
+/// A coloured gradient with the number drawn large in white.
+fn paint(n: usize, w: usize, h: usize) -> Vec<u8> {
+    let hue = (n * 47 % 360) as f64;
+    let (r0, g0, b0) = hsv(hue, 0.55, 0.85);
+    let (r1, g1, b1) = hsv((hue + 40.0) % 360.0, 0.7, 0.45);
+    let mut px = vec![0u8; w * h * 3];
+    for y in 0..h {
+        let t = y as f64 / h as f64;
+        for x in 0..w {
+            let i = (y * w + x) * 3;
+            px[i] = mix(r0, r1, t);
+            px[i + 1] = mix(g0, g1, t);
+            px[i + 2] = mix(b0, b1, t);
+        }
+    }
+    let digits: Vec<usize> = n.to_string().bytes().map(|b| (b - b'0') as usize).collect();
+    let dh = h / 2;
+    let dw = dh / 2;
+    let gap = dw / 3;
+    let total = digits.len() * dw + (digits.len() - 1) * gap;
+    let (x0, y0) = ((w - total) / 2, (h - dh) / 2);
+    let thick = (dw / 5).max(2);
+    for (k, &d) in digits.iter().enumerate() {
+        let left = x0 + k * (dw + gap);
+        let rects = [
+            (left, y0, dw, thick),
+            (left, y0, thick, dh / 2),
+            (left + dw - thick, y0, thick, dh / 2),
+            (left, y0 + dh / 2 - thick / 2, dw, thick),
+            (left, y0 + dh / 2, thick, dh / 2),
+            (left + dw - thick, y0 + dh / 2, thick, dh / 2),
+            (left, y0 + dh - thick, dw, thick),
+        ];
+        for (on, &(rx, ry, rw, rh)) in SEGMENTS[d].iter().zip(&rects) {
+            if *on {
+                for y in ry..(ry + rh).min(h) {
+                    for x in rx..(rx + rw).min(w) {
+                        let i = (y * w + x) * 3;
+                        px[i..i + 3].copy_from_slice(&[255, 255, 255]);
+                    }
+                }
+            }
+        }
+    }
+    px
+}
+
+fn mix(a: u8, b: u8, t: f64) -> u8 {
+    (f64::from(a) * (1.0 - t) + f64::from(b) * t).round() as u8
+}
+
+fn hsv(h: f64, s: f64, v: f64) -> (u8, u8, u8) {
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
+    let m = v - c;
+    let (r, g, b) = match (h / 60.0) as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let byte = |v: f64| ((v + m) * 255.0).round() as u8;
+    (byte(r), byte(g), byte(b))
+}

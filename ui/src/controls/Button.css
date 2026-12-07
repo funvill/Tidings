@@ -1,0 +1,124 @@
+/* the visual design guide, "Buttons" and "Sizes and radii". */
+
+.td-icon {
+  flex: none;
+}
+
+.td-button,
+.td-icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: 0;
+  border-radius: var(--radius-md);
+  white-space: nowrap;
+  cursor: default;
+  transition:
+    background-color var(--motion-fast) var(--ease),
+    color var(--motion-fast) var(--ease),
+    transform var(--motion-fast) var(--ease);
+}
+
+.td-button {
+  height: var(--size-control);
+  padding: 0 var(--space-4);
+  font-weight: var(--weight-medium);
+  border: 1px solid transparent;
+}
+
+.td-button--sm {
+  height: var(--size-control-sm);
+  padding: 0 var(--space-3);
+  font: var(--text-sm);
+  font-weight: var(--weight-medium);
+}
+
+.td-button--default {
+  background: var(--panel-2);
+  border-color: var(--line);
+  color: var(--text);
+}
+
+.td-button--default:hover {
+  background: var(--panel-3);
+}
+
+.td-button--danger {
+  color: var(--error);
+}
+
+.td-button--primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: var(--weight-heading);
+}
+
+.td-button--primary:hover {
+  background: var(--accent-strong);
+}
+
+.td-button--primary:active {
+  background: var(--accent);
+}
+
+.td-button--default:active {
+  background: var(--panel-3);
+}
+
+/* Pressed: moved down 1 px (0 under reduced motion, through the token). */
+.td-button:active,
+.td-icon-button:active {
+  transform: translateY(var(--motion-press));
+}
+
+.td-button[aria-disabled="true"],
+.td-button[aria-disabled="true"]:hover,
+.td-button[aria-disabled="true"]:active {
+  background: var(--panel-2);
+  color: var(--disabled);
+  transform: none;
+}
+
+.td-button[aria-busy="true"] {
+  pointer-events: none;
+}
+
+.td-icon-button {
+  width: var(--size-icon-button);
+  height: var(--size-icon-button);
+  padding: 0;
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+}
+
+.td-icon-button:hover,
+.td-icon-button:active {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+.td-icon-button--on,
+.td-icon-button--on:hover {
+  background: var(--panel-3);
+  color: var(--accent);
+}
+
+.td-icon-button[aria-disabled="true"],
+.td-icon-button[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--disabled);
+  transform: none;
+}
+
+/* Under reduced motion the duration token is 0, so the ring stands still. */
+.td-spinner {
+  animation: td-spin calc(var(--motion-slow) * 4) linear infinite;
+}
+
+@keyframes td-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

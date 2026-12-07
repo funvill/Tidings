@@ -1,0 +1,415 @@
+/* The spread on the stage: pages, frames, text, guides and badges. Sizes in
+   points are set inline (times the zoom); everything else comes from tokens. */
+
+.td-spread {
+  position: relative;
+  flex: none;
+  margin: auto;
+}
+
+/* The editor's spread takes every touch and pen drag itself: none scrolls or zooms the page. */
+.td-spread--editing {
+  touch-action: none;
+}
+
+/* The left page's trim corner: every child is placed from here. */
+.td-spread__origin {
+  position: absolute;
+  width: 0;
+  height: 0;
+}
+
+.td-page,
+.td-spread__inside,
+.td-spread__clip,
+.td-spread__plane,
+.td-frame,
+.td-frame-border,
+.td-frame-photo,
+.td-frame-photo img,
+.td-text,
+.td-text-lines,
+.td-text__lines,
+.td-guides,
+.td-spread__locked {
+  position: absolute;
+}
+
+/* A hairline round the paper, even on every side. */
+.td-page {
+  box-shadow: 0 0 0 1px var(--paper-edge);
+}
+
+/* The inside of the cover beside the first and last page: not a page, not printed. */
+.td-spread__inside {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background: var(--panel-2);
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font: var(--text-sm);
+  text-align: center;
+}
+
+.td-spread__clip {
+  overflow: hidden;
+}
+
+.td-spread__plane {
+  width: 0;
+  height: 0;
+}
+
+.td-frame-photo {
+  overflow: hidden;
+}
+
+.td-frame-photo img {
+  max-width: none;
+  user-select: none;
+}
+
+.td-text-lines,
+.td-text__lines {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.td-text-lines text,
+.td-text__lines text {
+  white-space: pre;
+}
+
+/* The hit box keeps its badge inside it, however small the frame. */
+.td-frame {
+  overflow: hidden;
+}
+
+/* An empty or missing frame: a filled box with an icon and a word, over the
+   photo part only, so a caption below it shows as it prints. */
+.td-frame__fill,
+.td-frame-photo--failed {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+}
+
+.td-frame__mark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  padding: var(--space-2);
+  color: var(--muted);
+  font: var(--text-xs);
+  text-align: center;
+  pointer-events: none;
+}
+
+.td-frame-photo--failed {
+  border-style: dashed;
+}
+
+.td-frame--missing .td-frame__mark {
+  color: var(--text);
+}
+
+.td-frame--missing .td-frame__mark .td-icon {
+  color: var(--error);
+}
+
+.td-frame__file {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font: var(--text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A badge over a photo or the paper: an icon and words on the dark badge. */
+.td-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-badge);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  font: var(--text-xs);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.td-frame__badge {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+}
+
+.td-frame__badge .td-icon {
+  color: var(--warn);
+}
+
+.td-spread__locked {
+  margin: var(--space-3);
+}
+
+/* The guides: neutral lines told apart by shape, over everything, taking no pointer. */
+.td-guides {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.td-guides path {
+  fill: none;
+  stroke-width: 1px;
+  vector-effect: non-scaling-stroke;
+}
+
+.td-guides .td-guides__shade {
+  fill: var(--guide-bleed-shade);
+  stroke: none;
+}
+
+.td-guides__trim {
+  stroke: var(--guide-trim);
+}
+
+.td-guides__safe {
+  stroke: var(--guide-safe);
+  stroke-dasharray: 6 4;
+}
+
+.td-guides__fold {
+  stroke: var(--guide-fold);
+  stroke-dasharray: 1 3;
+}
+
+/* ------------------------------------------------------------- editing */
+
+/* A selected frame or text box: an even ring inside it, on every side. */
+.td-frame--selected::after,
+.td-text--selected::after {
+  position: absolute;
+  inset: 0;
+  border: var(--size-select) solid var(--select);
+  content: "";
+  pointer-events: none;
+}
+
+/* The handle to drag a frame's photo by: shown on a hovered or selected frame. */
+.td-frame__grip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-badge);
+  height: var(--size-badge);
+  margin: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  cursor: grab;
+  opacity: 0;
+}
+
+.td-frame:hover .td-frame__grip,
+.td-frame--selected .td-frame__grip {
+  opacity: 1;
+}
+
+/* Above everything on the spread, and not clipped at the trim. */
+.td-spread__over {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+}
+
+.td-spread__over > * {
+  position: absolute;
+}
+
+.td-handle {
+  box-sizing: border-box;
+  width: var(--space-3);
+  height: var(--space-3);
+  margin: calc(-1 * var(--space-2)) 0 0 calc(-1 * var(--space-2));
+  border: 1px solid var(--panel);
+  background: var(--select);
+  pointer-events: auto;
+}
+
+.td-handle--nw,
+.td-handle--se {
+  cursor: nwse-resize;
+}
+
+.td-handle--ne,
+.td-handle--sw {
+  cursor: nesw-resize;
+}
+
+.td-handle--n,
+.td-handle--s {
+  cursor: ns-resize;
+}
+
+.td-handle--e,
+.td-handle--w {
+  cursor: ew-resize;
+}
+
+.td-snap-lines {
+  overflow: visible;
+  width: 1px;
+  height: 1px;
+}
+
+.td-snap-lines line {
+  stroke: var(--guide-snap);
+  stroke-width: 1px;
+}
+
+.td-marquee {
+  border: 1px dashed var(--select);
+  background: var(--drop-target);
+}
+
+/* The frame or gap a drop would go to: a fill and a dashed line on every side. */
+.td-drop-target {
+  box-sizing: border-box;
+  border: 2px dashed var(--text);
+  background: var(--drop-target);
+}
+
+.td-drag-ghost {
+  position: fixed;
+  z-index: var(--z-tooltip);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: var(--size-badge-min);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--badge-bg);
+  color: var(--badge-text);
+  font: var(--text-xs);
+  pointer-events: none;
+}
+
+/* Crop mode: the whole photo dimmed beyond the frame, the frame's part bright. */
+.td-crop {
+  overflow: hidden;
+  cursor: move;
+  pointer-events: auto;
+}
+
+.td-crop__whole {
+  display: block;
+  width: 100%;
+  height: 100%;
+  opacity: 0.35;
+  user-select: none;
+}
+
+.td-crop__window {
+  overflow: hidden;
+  outline: 1px solid var(--crop-line);
+  pointer-events: none;
+}
+
+.td-crop__window img {
+  position: absolute;
+  max-width: none;
+}
+
+/* Its layer has no width: without max-content it would shrink its controls to nothing. */
+.td-crop-bar {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+.td-crop-bar__dpi {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font: var(--text-sm);
+}
+
+.td-crop-bar__dpi--low {
+  color: var(--text);
+}
+
+.td-crop-bar__dpi--low .td-icon {
+  color: var(--warn);
+}
+
+/* Text edited in place: a field over the box, in the box's own type. */
+.td-text-editor {
+  pointer-events: auto;
+}
+
+.td-text-editor__area {
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: var(--size-select) solid var(--select);
+  background: transparent;
+  resize: none;
+}
+
+.td-text__warning,
+.td-text-editor__warning {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin-top: var(--space-2);
+  pointer-events: auto;
+}
+
+/* A box at the foot of the page has its mark inside, where the page does not cut it off. */
+.td-text__warning.td-badge--inside,
+.td-text-editor__warning.td-badge--inside {
+  top: auto;
+  bottom: var(--space-2);
+  left: var(--space-2);
+  margin-top: 0;
+}
+
+.td-text__warning .td-icon,
+.td-text-editor__warning .td-icon {
+  color: var(--warn);
+}
+
+/* The cover's panel names, above the wrap, centred over each panel. */
+.td-cover__label {
+  position: absolute;
+  transform: translateY(calc(-100% - var(--space-1)));
+  color: var(--muted);
+  font: var(--text-xs);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}

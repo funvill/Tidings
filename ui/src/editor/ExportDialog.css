@@ -1,0 +1,56 @@
+/* The Export dialog. Warnings are banners: an even border or tint, an icon
+   and words, never a bar down one side. */
+
+.td-export {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.td-export__facts {
+  font-weight: 600;
+}
+
+.td-export__options {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.td-export__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.td-export__label {
+  flex: none;
+  width: 96px;
+  font: var(--text-sm);
+  color: var(--muted);
+}
+
+.td-export__path,
+.td-export__none {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.td-export__none,
+.td-export__hint {
+  color: var(--muted);
+}
+
+.td-export__hint {
+  font: var(--text-sm);
+}
+
+/* The warnings the export lists once, under their banner. */
+.td-export__warnings {
+  margin: 0;
+  padding-inline-start: var(--space-6);
+  color: var(--text);
+}
