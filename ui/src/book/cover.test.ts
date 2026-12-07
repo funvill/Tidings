@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { bookSpine, coverDesign, coverGeometry, isSpineText, MIN_SPINE_FOR_TEXT, reflowCover, spineTextFits } from './cover';
+import { addSpineTitle, applyCoverLayout, bookSpine, coverDesign, coverGeometry, isSpineText, MIN_SPINE_FOR_TEXT, reflowCover, setCoverTitle, setSpineOverride, spineTextFits } from './cover';
+import { BUILT_IN_LAYOUTS } from './layouts';
 import { newBook, type Book, type Frame, type Spread, type TextBox, type TextStyle } from './model';
 
 const style = (size: number): TextStyle => ({ family: 'Inter', bold: true, size, color: { kind: 'black' }, align: 'centre' });
@@ -122,5 +123,57 @@ describe('isSpineText', () => {
   it('is a text box whose centre is on the spine', () => {
     expect(isSpineText(text(858 + 4, 25), 33)).toBe(true);
     expect(isSpineText(text(1000, 300), 33)).toBe(false);
+  });
+});
+
+describe('cover edits', () => {
+  it('applyCoverLayout lays out the front panel only, keeps free text and refuses a spread layout', () => {
+    const book = withPages(20);
+    const back = { ...frame(100, 300), id: 'back' };
+    book.cover.frames.push(back);
+    const def = BUILT_IN_LAYOUTS.find((d) => d.id === 'grid-2x2')!;
+    applyCoverLayout(book, 'front', def);
+    const g = coverGeometry(33);
+    const front = book.cover.frames.filter((f) => f.id !== 'back');
+    expect(front).toHaveLength(4);
+    for (const f of front) {
+      expect(f.rect.x).toBeGreaterThanOrEqual(g.front.x + book.settings.margin - 1e-9);
+      expect(f.rect.x + f.rect.w).toBeLessThanOrEqual(g.front.x + g.front.w - book.settings.margin + 1e-9);
+    }
+    expect(book.cover.frames.some((f) => f.id === 'back')).toBe(true);
+    expect(book.cover.texts.map((t) => t.text)).toContain('Japan 2026');
+    expect(book.cover.editedByHand).toBe(true);
+    const spread = BUILT_IN_LAYOUTS.find((d) => d.scope === 'spread')!;
+    expect(() => applyCoverLayout(book, 'back', spread)).toThrow();
+  });
+
+  it('addSpineTitle puts the title on the spine, centred, as heading text', () => {
+    const book = withPages(80);
+    const id = addSpineTitle(book);
+    const t = book.cover.texts.find((x) => x.id === id)!;
+    expect(t.role).toBe('heading');
+    expect(t.text).toBe('Japan 2026');
+    expect(isSpineText(t, 41)).toBe(true);
+    expect(t.rect.x + t.rect.w / 2).toBeCloseTo(858 + 41 / 2, 9);
+  });
+
+  it('setSpineOverride takes a sensible number or null, nothing else', () => {
+    const book = withPages(20);
+    setSpineOverride(book, 41);
+    expect(book.settings.spineOverride).toBe(41);
+    setSpineOverride(book, Number.NaN);
+    expect(book.settings.spineOverride).toBe(41);
+    setSpineOverride(book, -3);
+    expect(book.settings.spineOverride).toBe(41);
+    setSpineOverride(book, null);
+    expect(book.settings.spineOverride).toBeNull();
+  });
+
+  it('setCoverTitle changes the book title and the cover boxes that showed it', () => {
+    const book = withPages(80);
+    addSpineTitle(book);
+    setCoverTitle(book, 'title', 'Kyoto');
+    expect(book.title).toBe('Kyoto');
+    expect(book.cover.texts.filter((t) => t.text === 'Kyoto')).toHaveLength(2);
   });
 });

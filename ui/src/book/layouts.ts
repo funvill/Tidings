@@ -180,6 +180,23 @@ export function layoutBox(side: Side, def: LayoutDef, settings: BookSettings, on
   return { x: inset, y: inset, w: 2 * trim - 2 * inset, h };
 }
 
+/**
+ * A page of its own size and place, in place of a spread's page: a cover
+ * panel. `page` is its trim; `holds` says which items are on it.
+ */
+export interface LayoutArea {
+  page: Rect;
+  holds: (r: Rect) => boolean;
+}
+
+/** The box a page layout's fractions are taken of in an area: its trim for a bleed layout, else the trim inset by the margin. */
+function areaBox(area: LayoutArea, def: LayoutDef, settings: BookSettings): Rect {
+  const p = area.page;
+  if (def.bleed) return { ...p };
+  const m = settings.margin;
+  return { x: p.x + m, y: p.y + m, w: p.w - 2 * m, h: p.h - 2 * m };
+}
+
 /** Is this frame or text on that side of the fold? Spread layouts' frames that cross the fold are on both pages. */
 export function onSide(rect: Rect, side: Side): boolean {
   if (side === 'spread') return true;
@@ -299,14 +316,17 @@ export function applyLayout(
   layout: LayoutDef,
   settings: BookSettings,
   onlyPage: 'left' | 'right' | null = null,
+  area?: LayoutArea,
 ): { unplaced: string[] } {
-  if (layout.scope === 'spread' && onlyPage !== null) {
+  if (layout.scope === 'spread' && (onlyPage !== null || area !== undefined)) {
     throw new Error(`The layout "${layout.name}" spans a spread and cannot be applied to a single-page spread`);
   }
   const target: Side = layout.scope === 'spread' ? 'spread' : side;
-  const box = layoutBox(target, layout, settings, onlyPage);
+  const box = area === undefined ? layoutBox(target, layout, settings, onlyPage) : areaBox(area, layout, settings);
+  const here = (r: Rect) => (area === undefined ? onSide(r, target) : area.holds(r));
+  const textHere = (r: Rect) => (area === undefined ? textOnSide(r, target) : area.holds(r));
 
-  const leaving = spread.frames.filter((f) => onSide(f.rect, target));
+  const leaving = spread.frames.filter((f) => here(f.rect));
   const photos = inReadingOrder(leaving.filter((f) => f.photoId !== null)).map((f) => ({
     photoId: f.photoId as string,
     caption: f.caption,
@@ -328,7 +348,7 @@ export function applyLayout(
   });
   const unplaced = photos.slice(layout.frames.length).map((p) => p.photoId);
 
-  const oldTexts = spread.texts.filter((t) => t.role !== 'free' && textOnSide(t.rect, target));
+  const oldTexts = spread.texts.filter((t) => t.role !== 'free' && textHere(t.rect));
   const used = new Map<string, number>();
   const texts: TextBox[] = layout.texts.map((place) => {
     const nth = used.get(place.role) ?? 0;

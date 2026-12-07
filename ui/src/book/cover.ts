@@ -9,6 +9,7 @@
 import { BLURB_12, type Rect } from './blurb';
 import { stepsFor } from './blurbSpine';
 import { refitCrop } from './edit';
+import { applyLayout, type LayoutArea, type LayoutDef } from './layouts';
 import { pageCount, type Book, type Frame, type Spread, type TextBox, type TextStyle } from './model';
 import { LINE_HEIGHT } from './textLayout';
 
@@ -218,4 +219,76 @@ export function turnClockwise(pt: { x: number; y: number }, box: Rect): { x: num
 export function turnRectClockwise(r: Rect, box: Rect): Rect {
   const a = turnClockwise({ x: r.x, y: r.y + r.h }, box);
   return { x: a.x, y: a.y, w: r.h, h: r.w };
+}
+
+// -------------------------------------------------------------- the edits
+// Each mutates an immer draft of the book inside `useBook.change`.
+
+/** Replaces the cover with a starting design. Its photos go back to Not placed. */
+export function chooseCoverDesign(book: Book, kind: 'wrap-photo' | 'front-photo-band'): void {
+  book.cover = coverDesign(kind, book);
+}
+
+/** The panel a gallery layout goes on, as a layout area: its trim, and the items whose centre is on it. */
+function panelArea(book: Book, panel: 'front' | 'back'): LayoutArea {
+  const page = coverGeometry(bookSpine(book).pt)[panel];
+  return {
+    page,
+    holds: (r) => {
+      const cx = r.x + r.w / 2;
+      return cx >= page.x && cx <= page.x + page.w;
+    },
+  };
+}
+
+/**
+ * Lays a page layout out on the front or back panel, as on a page: the
+ * panel's photos fill the new frames in reading order and the rest go to Not
+ * placed (returned). Free text, like the title, stays.
+ */
+export function applyCoverLayout(book: Book, panel: 'front' | 'back', def: LayoutDef): { unplaced: string[] } {
+  if (def.scope !== 'page') throw new Error(`The layout "${def.name}" spans a spread and cannot go on a cover panel`);
+  const out = applyLayout(book.cover, panel === 'front' ? 'right' : 'left', def, book.settings, null, panelArea(book, panel));
+  book.cover.editedByHand = true;
+  return out;
+}
+
+/** Adds the title down the spine (spineTextBox); returns its id. */
+export function addSpineTitle(book: Book): string {
+  const box = spineTextBox(book, bookSpine(book).pt);
+  book.cover.texts.push(box);
+  book.cover.editedByHand = true;
+  return box.id;
+}
+
+/** Adds a box of text on the back panel, in the book's text style, centred; returns its id. */
+export function addBackText(book: Book, text: string): string {
+  const g = coverGeometry(bookSpine(book).pt);
+  const inset = 108;
+  const box = textBox(
+    { x: g.back.x + inset, y: g.back.h - 280, w: g.back.w - 2 * inset, h: 160 },
+    text,
+    { ...book.settings.textStyle, align: 'centre' },
+    'free',
+  );
+  book.cover.texts.push(box);
+  book.cover.editedByHand = true;
+  return box.id;
+}
+
+/** The widest spine Tidings takes typed in, in points: past Blurb's widest step. */
+export const MAX_SPINE = 200;
+
+/** Types Blurb's spine width over the table's (a number above 0 and up to MAX_SPINE), or clears it with null. */
+export function setSpineOverride(book: Book, pt: number | null): void {
+  if (pt === null) book.settings.spineOverride = null;
+  else if (Number.isFinite(pt) && pt > 0 && pt <= MAX_SPINE) book.settings.spineOverride = pt;
+}
+
+/** Changes the book's title or subtitle, and every cover text box that showed the old one. */
+export function setCoverTitle(book: Book, which: 'title' | 'subtitle', value: string): void {
+  const old = book[which];
+  book[which] = value;
+  if (old.trim() === '') return;
+  for (const t of book.cover.texts) if (t.text === old) t.text = value;
 }
