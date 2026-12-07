@@ -1,0 +1,166 @@
+// The cover: its geometry, its spine width and its starting designs. Pure: no
+// React, DOM or Tauri in here. All lengths are points.
+//
+// Cover space: the origin is the top-left of the cover's trim. The back panel
+// runs x 0 to 858, the spine 858 to 858 + spine, the front 858 + spine to
+// 1716 + spine; y runs 0 to 874. Blurb's 22 pt wrap lies beyond every edge,
+// so the cover PDF is (1760 + spine) × 918 with the trim inset 22.
+
+import { BLURB_12, type Rect } from './blurb';
+import { stepsFor } from './blurbSpine';
+import { refitCrop } from './edit';
+import { pageCount, type Book, type Frame, type Spread, type TextBox, type TextStyle } from './model';
+
+const { coverBoardW: BOARD, coverTrimH: HEIGHT, coverWrap: WRAP } = BLURB_12;
+
+/** The cover's safe line, inset from the trim. */
+export const COVER_SAFE = 18;
+
+/** Spine text keeps this far from each fold. */
+export const SPINE_TEXT_INSET = 9;
+
+/**
+ * The narrowest spine Tidings puts text on, in points. docs/print-facts.md has
+ * no figure from Blurb for this; half an inch is Tidings' own floor, which
+ * keeps the smallest spine (33 pt, 20 to 72 pages on Standard) plain, as the
+ * Blurb test book's cover already is.
+ */
+export const MIN_SPINE_FOR_TEXT = 36;
+
+/** The spine width in use: the one typed in (`spineOverride`), else the built-in table's. */
+export function bookSpine(book: Book): { pt: number; overridden: boolean } {
+  const typed = book.settings.spineOverride;
+  if (typeof typed === 'number' && Number.isFinite(typed) && typed > 0) return { pt: typed, overridden: true };
+  const pages = pageCount(book);
+  const steps = stepsFor(book.settings.paper);
+  // A page count the table refuses (odd, too few, too many) takes the nearest step; the checks report the count.
+  const step = steps.find((s) => pages <= s.lastPages) ?? steps[steps.length - 1];
+  return { pt: step?.spine ?? 0, overridden: false };
+}
+
+export interface CoverGeometry {
+  back: Rect;
+  spine: Rect;
+  front: Rect;
+  trim: Rect;
+  wrap: number;
+  safe: number;
+}
+
+/** The panels and the trim in cover space. */
+export function coverGeometry(spine: number): CoverGeometry {
+  const s = Number.isFinite(spine) && spine > 0 ? spine : 0;
+  return {
+    back: { x: 0, y: 0, w: BOARD, h: HEIGHT },
+    spine: { x: BOARD, y: 0, w: s, h: HEIGHT },
+    front: { x: BOARD + s, y: 0, w: BOARD, h: HEIGHT },
+    trim: { x: 0, y: 0, w: 2 * BOARD + s, h: HEIGHT },
+    wrap: WRAP,
+    safe: COVER_SAFE,
+  };
+}
+
+/** Whether a line of `style` can go on a spine this wide: inside 9 pt each side, and no narrower than MIN_SPINE_FOR_TEXT. */
+export function spineTextFits(spine: number, style: Pick<TextStyle, 'size'>): boolean {
+  if (!Number.isFinite(spine) || !Number.isFinite(style.size) || style.size <= 0) return false;
+  return spine >= MIN_SPINE_FOR_TEXT && spine - 2 * SPINE_TEXT_INSET >= style.size * 1.2;
+}
+
+/** A text box whose centre is on the spine panel: it prints a quarter turn clockwise. */
+export function isSpineText(text: Pick<TextBox, 'rect'>, spine: number): boolean {
+  const cx = text.rect.x + text.rect.w / 2;
+  return cx >= BOARD && cx <= BOARD + spine;
+}
+
+type Placed = { rect: Rect };
+
+/**
+ * Keeps the cover's items with their panels when the spine changes width:
+ * an item whose centre is on the front moves by the change, one on the spine
+ * stays centred on it, one on the back stays. An item that runs from the back
+ * across the spine onto the front (a wrap photo, a band) keeps its left edge
+ * and grows or shrinks by the change, its crop refitted.
+ */
+export function reflowCover(cover: Spread, oldSpine: number, newSpine: number): void {
+  const d = newSpine - oldSpine;
+  if (!Number.isFinite(d) || d === 0) return;
+  const frontAt = BOARD + oldSpine;
+  const move = (item: Placed, frame?: Frame) => {
+    const r = item.rect;
+    const x1 = r.x + r.w;
+    const cx = r.x + r.w / 2;
+    if (r.x < BOARD && x1 > frontAt) {
+      const to = { ...r, w: Math.max(1, r.w + d) };
+      if (frame?.crop) frame.crop = refitCrop(frame.crop, r, to);
+      item.rect = to;
+    } else if (cx >= frontAt) item.rect = { ...r, x: r.x + d };
+    else if (cx > BOARD) item.rect = { ...r, x: r.x + d / 2 };
+  };
+  for (const f of cover.frames) move(f, f);
+  for (const t of cover.texts) move(t);
+}
+
+function newId(): string {
+  return crypto.randomUUID();
+}
+
+function textBox(rect: Rect, text: string, style: TextStyle, role: TextBox['role'] = 'heading'): TextBox {
+  return { id: newId(), rect, text, style, role };
+}
+
+function emptyFrame(rect: Rect): Frame {
+  return { id: newId(), rect, photoId: null, crop: null, caption: '', border: false, captionSpace: 0 };
+}
+
+/** The title's style on the cover: the book's text font, bold and centred. */
+export function coverTitleStyle(book: Book, size: number, onPhoto: boolean): TextStyle {
+  return {
+    family: book.settings.textStyle.family,
+    bold: true,
+    size,
+    color: onPhoto ? { kind: 'white' } : { kind: 'black' },
+    align: 'centre',
+  };
+}
+
+/** Height of the front's photo in the band design; the band is the rest. */
+const BAND_PHOTO_H = 640;
+/** The title's inset from the front panel's sides. */
+const TITLE_INSET = 54;
+
+/**
+ * One of the two starting covers, empty of photos, keeping the cover's id:
+ * 'wrap-photo' is one frame over the whole trim (it prints out to the wrap)
+ * with the title on the front; 'front-photo-band' is a photo across the top
+ * of the front with the title, and the subtitle when there is one, on the
+ * plain band below it.
+ */
+export function coverDesign(kind: 'wrap-photo' | 'front-photo-band', book: Book): Spread {
+  const g = coverGeometry(bookSpine(book).pt);
+  const frames: Frame[] = [];
+  const texts: TextBox[] = [];
+  const titleX = g.front.x + TITLE_INSET;
+  const titleW = g.front.w - 2 * TITLE_INSET;
+  if (kind === 'wrap-photo') {
+    frames.push(emptyFrame({ ...g.trim }));
+    texts.push(textBox({ x: titleX, y: 120, w: titleW, h: 72 }, book.title, coverTitleStyle(book, 48, true)));
+    if (book.subtitle.trim() !== '') {
+      texts.push(textBox({ x: titleX, y: 200, w: titleW, h: 36 }, book.subtitle, { ...coverTitleStyle(book, 22, true), bold: false }));
+    }
+  } else {
+    frames.push(emptyFrame({ x: g.front.x, y: 0, w: g.front.w, h: BAND_PHOTO_H }));
+    texts.push(textBox({ x: titleX, y: BAND_PHOTO_H + 40, w: titleW, h: 60 }, book.title, coverTitleStyle(book, 40, false)));
+    if (book.subtitle.trim() !== '') {
+      texts.push(textBox({ x: titleX, y: BAND_PHOTO_H + 110, w: titleW, h: 36 }, book.subtitle, { ...coverTitleStyle(book, 20, false), bold: false }));
+    }
+  }
+  return {
+    id: book.cover.id,
+    frames,
+    texts,
+    layoutId: null,
+    editedByHand: false,
+    locked: false,
+    paper: { left: null, right: null },
+  };
+}
