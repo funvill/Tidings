@@ -10,8 +10,7 @@ None that change the export. Every value in design section 10 that was checked m
 - **Mohawk Eggshell and proPhoto Pearl have their own spine steps**, different from Premium (table in step 2). The two Mohawk papers are identical to each other, so they stay one group.
 - **Blurb's spec page does not say "requires PDF/X-3:2002".** The PDF to Book checklist (updated 2026-11-25) says "Use CMYK (recommended) or sRGB color throughout" and never mentions PDF/X. Nothing was found on Blurb's help centre that demands PDF/X-3. The design's PDF/X-3 output intent stays a good choice (see step 3 and 4), but Blurb will probably accept a plain PDF too. The owner's first upload test will say.
 - **PDF/X-3:2002 is PDF 1.3.** No transparency, no object or cross-reference streams, no JPEG 2000. The PDF library chosen in the plan must be able to write a 1.3 file (classic cross-reference table). Design section 10 says "Nothing in the first version is transparent", which fits.
-- The binding-edge safe inset is 36 pt in the calculator's table and 45 pt in its own paragraph below the table. The design already uses 45 pt.
-- **The print checks use 36 pt at the binding** (decided 2026-12-06, Task 5 review): it is the calculator table's figure and the book's default margin, so a caption at the default margin is not flagged; 45 pt flagged every such caption. The 18 pt safe line at the top, bottom and outside edges is unchanged.
+- The binding-edge safe inset is 36 pt in the calculator's table and 45 pt in its own paragraph below the table. **Tidings uses 36 pt** (`BLURB_12.fold`, decided 2026-12-06 in the Task 5 review; it was 45 pt): it is the calculator table's figure and the book's default margin, so the stage's fold guide and the print checks agree and a caption at the default margin is not flagged. The 18 pt safe line at the top, bottom and outside edges is unchanged.
 
 ## Step 1. Blurb's numbers for Large Square
 

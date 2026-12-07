@@ -28,7 +28,7 @@ describe('page geometry', () => {
   it('keeps the constants from docs/print-facts.md', () => {
     expect(BLURB_12.pageW).toBe(855);
     expect(BLURB_12.pageH).toBe(864);
-    expect(BLURB_12.fold).toBe(45);
+    expect(BLURB_12.fold).toBe(36);
   });
 });
 

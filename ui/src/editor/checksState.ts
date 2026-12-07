@@ -168,5 +168,8 @@ export function goToCheck(check: Check): void {
   if (check.itemId !== null && there) {
     useChecks.setState({ jumpedTo: check.itemId });
     useBook.getState().selectItems([check.itemId]);
+  } else if (useBook.getState().selection.items.length > 0) {
+    // Already on that spread, going there kept the selection: nothing of this row is left to select.
+    useBook.getState().selectItems([]);
   }
 }

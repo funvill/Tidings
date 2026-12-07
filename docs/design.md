@@ -280,7 +280,7 @@ These were read from Blurb's own size calculator and help pages on 2026-12-06 fo
 | PDF page | 855 × 864 pt | Calculator. |
 | Bleed | 9 pt on the top, bottom and outside edge; none at the binding edge | Calculator. Another Blurb page says "all sides"; the calculator is trusted. |
 | Safe inset | 18 pt from the trim on top, bottom and outside | Calculator. |
-| Fold inset | 45 pt | Blurb gives both 36 pt and 45 pt; the stricter is used **(my call)**. |
+| Fold inset | 36 pt | Blurb gives both 36 pt (its calculator table) and 45 pt (a paragraph below it). 36 pt is used, the table's figure and the default margin, so the stage's guide and the print checks agree and a caption at the margin is not flagged (decided 2026-12-06, Task 5 review; was 45 pt). |
 | Pages | One PDF page per book page, never spreads. Page 1 is right-hand. Even count. Minimum 20. | Help pages. |
 | Maximum pages | Standard paper 440; Premium Lustre, Premium Matte, Mohawk Eggshell and proPhoto Pearl 240 | Help pages. |
 | ImageWrap cover PDF | (1760 + spine) × 918 pt, one page | Fitted by the reader to sampled calculator values, not published. |

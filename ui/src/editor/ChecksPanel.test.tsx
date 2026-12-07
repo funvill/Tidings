@@ -109,7 +109,14 @@ describe("ChecksPanel", () => {
   });
 
   it("a stale row whose item has gone goes to the spread and selects nothing", () => {
-    open();
+    let here: Frame | undefined;
+    open((b) => {
+      here = frame(null, 100);
+      b.spreads[4]!.frames.push(here);
+    });
+    useBook.getState().goToSpread(4);
+    useBook.getState().selectItems([here!.id]);
+    expect(useBook.getState().selection.items).toEqual([here!.id]);
     goToCheck({ level: "warning", code: "empty-frame", spreadIndex: 4, itemId: "gone", text: "" });
     expect(useBook.getState().view.spreadIndex).toBe(4);
     expect(useBook.getState().selection.items).toEqual([]);

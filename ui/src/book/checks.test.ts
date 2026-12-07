@@ -169,6 +169,27 @@ describe('checkBook, one test per code', () => {
     expect(only(run(b), 'bleed-gap')).toEqual([]);
   });
 
+  it('bleed-gap: the border fill is what leaves the sliver', () => {
+    const b = book();
+    b.settings.border.width = 10;
+    // A 10 pt border 2 pt from the outside trim: the photo is 12 pt in, the border 2 pt.
+    const f = frame('p1', { x: 1692 - 302, y: 300, w: 300, h: 200 });
+    b.spreads[6]!.frames.push(f);
+    expect(only(run(b), 'bleed-gap').map((c) => c.itemId)).toEqual([f.id]);
+    // A 1 pt border 8.5 pt from it: the photo is 9.5 pt in, the border 8.5 pt.
+    b.settings.border.width = 1;
+    f.rect = { x: 1692 - 308.5, y: 300, w: 300, h: 200 };
+    expect(only(run(b), 'bleed-gap').map((c) => c.itemId)).toEqual([f.id]);
+  });
+
+  it('bleed-gap: a caption line kept at the foot on purpose does not count', () => {
+    const b = book();
+    b.settings.captionStyle = { ...b.settings.captionStyle, size: 5 };
+    const f = frame('p1', { x: 900, y: 400, w: 300, h: 446 }, { caption: 'Kyoto' });
+    b.spreads[6]!.frames.push(f);
+    expect(only(run(b), 'bleed-gap')).toEqual([]);
+  });
+
   it('bleed-gap: a cover photo just inside the trim warns; one at the trim runs into the wrap', () => {
     const b = book();
     const f = b.cover.frames[0]!;
@@ -326,6 +347,14 @@ describe('checkBook, one test per code', () => {
     b.cover.texts = [];
     b.spreads[0]!.frames.push(frame('p1'));
     expect(run(b, [photo('p1')])).toEqual([{ level: 'warning', code: 'cover-empty', spreadIndex: 'cover', itemId: null, text: 'The cover has no photo or title.' }]);
+  });
+
+  it('cover-empty: spine text that will not print does not count as a title', () => {
+    const b = newBook('Japan 2026', 'premium-matte');
+    b.cover.frames = [];
+    b.cover.texts = [text('Japan 2026', { x: 858 + 4, y: 100, w: 25, h: 600 }, { role: 'heading' })];
+    b.spreads[0]!.frames.push(frame('p1'));
+    expect(run(b, [photo('p1')]).map((c) => c.code).sort()).toEqual(['cover-empty', 'spine-text']);
   });
 
   it('cover-empty replaces the empty-frame warning for the cover', () => {

@@ -25,7 +25,7 @@ export const BLURB_12 = {
   pageH: 864,
   bleed: 9,
   safe: 18,
-  fold: 45,
+  fold: 36,
   minPages: 20,
   coverWrap: 22,
   coverBoardW: 858,

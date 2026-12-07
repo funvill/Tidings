@@ -140,7 +140,7 @@ export function checkBook(book: Book, library: { id; width; height; missing: boo
 | `very-low-dpi` | error | "A photo on page 12 would print at 80 DPI. Make its frame smaller or use a larger photo." (below 100) |
 | `low-dpi` | warning | "A photo on page 12 would print at 130 DPI." (below 150) |
 | `bleed-gap` | warning | "A photo on page 12 stops between the trim and the bleed edge; a sliver of paper may show." |
-| `text-near-edge` | warning | "Text on page 12 is outside the safe area." (outside the 18 pt safe line or inside the 45 pt fold inset) |
+| `text-near-edge` | warning | "Text on page 12 is outside the safe area." (outside the 18 pt safe line or inside the 36 pt fold inset: Blurb's table figure and the default margin, ruled in the Task 5 review; was 45 pt) |
 | `text-overflow` | warning | "Text on page 12 doesn't fit its box." |
 | `unsupported-character` | error | "Text on page 12 uses “😀”, which the font Inter doesn't have." |
 | `empty-frame` | warning | "Page 12 has an empty frame." |

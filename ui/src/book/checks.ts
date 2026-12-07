@@ -17,7 +17,7 @@ import { BLURB_12, pageCountProblem, maxPages, SPINE_TABLE_DATE, type Paper, typ
 import { bookSpine, COVER_INDEX, COVER_SAFE, coverGeometry, isSpineText, spineLayoutRect, spineTextFits } from './cover';
 import { LOW_DPI_ERROR, LOW_DPI_WARN, printedDpi } from './dpi';
 import { pageCount, spreadPages, type Book, type Frame, type TextStyle } from './model';
-import { frameParts, printedFrame } from './printList';
+import { frameParts, printedFrame, type PrintedFrame } from './printList';
 import { ASCENT, cleanText, layoutText, LINE_HEIGHT, unsupportedChars, type Measure, type PlacedLine } from './textLayout';
 
 export type CheckLevel = 'error' | 'warning' | 'note';
@@ -75,13 +75,8 @@ export interface CheckPhoto {
 /** The characters each font family can draw (inclusive, sorted code point ranges). A family not here is unknown and not checked. */
 export type FontCoverage = Readonly<Record<string, Array<[number, number]>>>;
 
-const { trim: TRIM, safe: SAFE, minPages: MIN_PAGES } = BLURB_12;
-/**
- * Text keeps this far from the fold. Blurb's calculator gives 36 pt in its
- * table and 45 pt in a paragraph (docs/print-facts.md); 36 pt is the table's
- * figure and the default margin, so a caption at the margin is not flagged.
- */
-export const BINDING_SAFE = 36;
+/** Text keeps BLURB_12.fold (36 pt) from the fold and BLURB_12.safe (18 pt) inside the other trim edges, as the stage's guides show. */
+const { trim: TRIM, safe: SAFE, fold: BINDING_SAFE, minPages: MIN_PAGES } = BLURB_12;
 /** A printed photo edge this close inside an outer trim edge (but not on it) leaves a sliver of paper. */
 export const TRIM_GAP = 9;
 const FOLD = TRIM;
@@ -111,16 +106,27 @@ interface Outer {
 }
 
 /**
+ * Whether what a frame prints leaves a sliver of paper at an outer trim edge:
+ * its border fill when it has one (that is its outer edge), else its photo.
+ * The edge facing a caption line is not tested: the caption sits on the
+ * paper on purpose.
+ */
+function leavesSliver(printed: PrintedFrame, outer: Outer): boolean {
+  const rect = printed.border?.rect ?? printed.photo?.rect;
+  return rect !== undefined && stopsShortOfTrim(rect, outer, printed.caption !== null);
+}
+
+/**
  * Whether a printed photo rect has an edge just inside an outer trim edge:
  * more than a hair and up to TRIM_GAP inside it. The print builder runs an
  * edge on or past the trim out into the bleed, but leaves one just inside
  * it, so a sliver of paper prints there and trim drift makes it uneven.
  */
-export function stopsShortOfTrim(r: Rect, outer: Outer): boolean {
+export function stopsShortOfTrim(r: Rect, outer: Outer, skipBottom = false): boolean {
   const short = (d: number) => d > EDGE && d <= TRIM_GAP + EDGE;
   return (
     short(r.y - outer.top) ||
-    short(outer.bottom - (r.y + r.h)) ||
+    (!skipBottom && short(outer.bottom - (r.y + r.h))) ||
     (outer.left !== null && short(r.x - outer.left)) ||
     (outer.right !== null && short(outer.right - (r.x + r.w)))
   );
@@ -240,8 +246,7 @@ function spreadFindings(ctx: Context, spreadIndex: number, out: Finding[]): void
     } else {
       photoFindings(ctx, frame, photo, spreadIndex, page, out);
       if (!photo.missing && finite(photo.width, photo.height) && photo.width > 0 && photo.height > 0) {
-        const got = printedFrame(book, spreadIndex, frame, photo).photo;
-        if (got !== null && stopsShortOfTrim(got.rect, outer)) {
+        if (leavesSliver(printedFrame(book, spreadIndex, frame, photo), outer)) {
           out.push({ level: 'warning', code: 'bleed-gap', spreadIndex, itemId: frame.id, place: page });
         }
       }
@@ -288,26 +293,27 @@ function coverFindings(ctx: Context, out: Finding[]): void {
       filled = true;
       ctx.printed.add(photo.id);
       photoFindings(ctx, frame, photo, 'cover', 'cover', found);
-      const got = photo.missing ? null : printedFrame(book, COVER_INDEX, frame, photo).photo;
-      if (got !== null && stopsShortOfTrim(got.rect, outer)) found.push({ level: 'warning', code: 'bleed-gap', ...at, itemId: frame.id });
+      if (!photo.missing && leavesSliver(printedFrame(book, COVER_INDEX, frame, photo), outer)) found.push({ level: 'warning', code: 'bleed-gap', ...at, itemId: frame.id });
     }
     const { caption } = frameParts(frame, book.settings.captionStyle);
     if (caption !== null) textFindings(ctx, caption, frame.caption, book.settings.captionStyle, { ...at, itemId: frame.id }, safe, all, found);
   }
   for (const text of cover.texts) {
     if (!usable(text.rect) || cleanText(text.text ?? '').trim() === '') continue;
-    filled = true;
     const where = { ...at, itemId: text.id };
     if (isSpineText(text, spine)) {
       // Spine text that won't fit is left out of the export: say so, and nothing else, so it never stops one.
+      // It does not count as the cover's title either.
       if (!spineTextFits(spine, text.style)) {
         found.push({ level: 'warning', code: 'spine-text', spreadIndex: 'cover', itemId: text.id });
         continue;
       }
       // It prints laid out along the spine and turned; spineTextFits has already kept it off the folds.
+      filled = true;
       textFindings(ctx, spineLayoutRect(text.rect), text.text, text.style, where, null, all, found);
       continue;
     }
+    filled = true;
     textFindings(ctx, text.rect, text.text, text.style, where, safe, all, found);
   }
   if (!filled) out.push({ level: 'warning', code: 'cover-empty', spreadIndex: 'cover', itemId: null });
