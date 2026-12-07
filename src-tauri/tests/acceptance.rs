@@ -238,7 +238,13 @@ fn step3_export_both_pdfs() {
 
     say("\n=== ACCEPTANCE STEP 3: export ===");
     say(&format!("library: {} photos", opened.photos.len()));
-    let ways: [(&str, &str, Option<&Path>, Conformance); 2] = [
+    let ways: [(&str, &str, Option<&Path>, Conformance); 3] = [
+        (
+            "cover-job.json",
+            "2023 Blurb cover.pdf",
+            Some(icc),
+            Conformance::PdfX3,
+        ),
         (
             "pages-job.json",
             "2023 Blurb pages.pdf",
@@ -290,6 +296,21 @@ fn step3_export_both_pdfs() {
             "  page size: {} x {} pt, trim {} x {} pt at ({}, {})",
             first.width, first.height, first.trim.w, first.trim.h, first.trim.x, first.trim.y
         ));
+        if job_name == "cover-job.json" {
+            let g = cover_geometry(&job).expect("the cover job has a page");
+            assert_eq!(g.height, 918.0, "the cover is 918 pt high");
+            assert_eq!(g.trim_inset, 22.0, "the cover's trim is inset 22 pt");
+            say(&format!(
+                "  cover: page {} x {} pt = (1760 + spine {}) x 918, trim inset {} pt, spine {} pt",
+                g.width, g.height, g.spine, g.trim_inset, g.spine
+            ));
+        }
+        if let Some(second) = job.pages.get(1).filter(|_| job_name == "plain-job.json") {
+            say(&format!(
+                "  (page 1 is the front cover; book pages are {} x {} pt)",
+                second.width, second.height
+            ));
+        }
         say(&format!("  photo items: {}", ids.len()));
         say(&format!(
             "  file size: {} ({} bytes)",
@@ -307,4 +328,61 @@ fn step3_export_both_pdfs() {
     let after = snapshot(photos_dir);
     assert_eq!(before, after, "the photo folder changed");
     say(&format!("photo folder unchanged: {} entries", after.len()));
+}
+
+/// The cover page's size, trim and spine, as Blurb's cover template has them:
+/// (1760 + spine) x 918 pt, the trim inset by the 22 pt wrap.
+#[derive(Debug, PartialEq)]
+struct CoverGeometry {
+    width: f64,
+    height: f64,
+    trim_inset: f64,
+    spine: f64,
+}
+
+/// The first page of a cover job read as a Blurb cover.
+fn cover_geometry(job: &PrintJob) -> Option<CoverGeometry> {
+    let page = job.pages.first()?;
+    Some(CoverGeometry {
+        width: page.width,
+        height: page.height,
+        trim_inset: page.trim.x,
+        spine: page.width - 1760.0,
+    })
+}
+
+#[cfg(test)]
+mod cover_geometry_tests {
+    use super::*;
+
+    fn job(width: f64, trim_x: f64) -> PrintJob {
+        serde_json::from_value(serde_json::json!({
+            "title": "t",
+            "pages": [{
+                "width": width, "height": 918.0,
+                "trim": { "x": trim_x, "y": 22.0, "w": width - 44.0, "h": 874.0 },
+                "items": []
+            }]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_spine_is_what_the_page_has_over_1760() {
+        assert_eq!(
+            cover_geometry(&job(1760.0 + 37.5, 22.0)),
+            Some(CoverGeometry {
+                width: 1797.5,
+                height: 918.0,
+                trim_inset: 22.0,
+                spine: 37.5
+            })
+        );
+    }
+
+    #[test]
+    fn a_job_with_no_pages_has_no_geometry() {
+        let empty: PrintJob = serde_json::from_str(r#"{"title":"t","pages":[]}"#).unwrap();
+        assert_eq!(cover_geometry(&empty), None);
+    }
 }

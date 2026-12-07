@@ -6,11 +6,13 @@ import type { PrintJob } from '../api/bindings/PrintJob';
 import { maxPages, pageCountProblem } from '../book/blurb';
 import { printedDpi, LOW_DPI_ERROR, LOW_DPI_WARN } from '../book/dpi';
 import { DEFAULT_DRAFT, type DraftOptions, type DraftPhoto } from '../book/draft';
+import { bookSpine } from '../book/cover';
 import { draftOptionsOf, startAgain } from '../book/draftUpdate';
 import { BUILT_IN_LAYOUTS } from '../book/layouts';
 import { newBook, pageCount, usedPhotoIds, type Book } from '../book/model';
-import { blurbPagesJob, plainJob, printedFrame, type PrintContext } from '../book/printList';
+import { blurbCoverJob, blurbPagesJob, plainJob, printedFrame, type PrintContext } from '../book/printList';
 import type { Measure } from '../book/textLayout';
+import { coverAfterDraft } from './coverStep';
 
 // Step 2 of the owner's acceptance test (docs/acceptance.md): the book made
 // from the photos step 1 imported, with the page's own code, and its two
@@ -183,7 +185,11 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
     const byId = new Map(records.map((p) => [p.id, p]));
 
     const started = performance.now();
-    const book = makeTheDraft(newBook('2023', 'premium-matte'), records.map(draftPhoto));
+    const started0 = newBook('2023', 'premium-matte');
+    const spineBefore = bookSpine(started0).pt;
+    const drafted = makeTheDraft(started0, records.map(draftPhoto));
+    // The cover after the draft, titled "2023", with a design if it has none.
+    const book = coverAfterDraft(drafted, spineBefore, '2023');
     const draftMs = performance.now() - started;
 
     const ctx: PrintContext = {
@@ -191,10 +197,13 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
       measure: fontMeasure,
     };
     const pagesJob = blurbPagesJob(book, ctx);
-    const plain = plainJob(book, ctx, { bleed: false, marks: false, covers: false });
+    const coverJob = blurbCoverJob(book, ctx);
+    // With the cover pages, as the app's Export dialog does when asked to.
+    const plain = plainJob(book, ctx, { bleed: false, marks: false, covers: true });
     writeFileSync(resolve(OUT, 'book.json'), JSON.stringify(book));
     writeFileSync(resolve(OUT, 'pages-job.json'), JSON.stringify(pagesJob));
     writeFileSync(resolve(OUT, 'plain-job.json'), JSON.stringify(plain));
+    writeFileSync(resolve(OUT, 'cover-job.json'), JSON.stringify(coverJob));
 
     // Where each photo went.
     const used = usedPhotoIds(book);
@@ -234,11 +243,13 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
       `print resolution: min ${dpis[0]?.toFixed(0)}, median ${dpis[Math.floor(dpis.length / 2)]?.toFixed(0)}, max ${dpis[dpis.length - 1]?.toFixed(0)} DPI`,
       `frames under ${LOW_DPI_WARN} DPI: ${dpis.filter((d) => d < LOW_DPI_WARN).length}, under ${LOW_DPI_ERROR} DPI: ${dpis.filter((d) => d < LOW_DPI_ERROR).length}`,
       `pages job: ${pagesJob.pages.length} pages of ${pagesJob.pages[0]?.width} x ${pagesJob.pages[0]?.height} pt`,
-      `plain job: ${plain.pages.length} pages of ${plain.pages[0]?.width} x ${plain.pages[0]?.height} pt`,
+      `plain job: ${plain.pages.length} pages (the front cover, the ${pages} pages, the back cover) of ${plain.pages[1]?.width} x ${plain.pages[1]?.height} pt`,
+      `cover job: ${coverJob.pages.length} page of ${coverJob.pages[0]?.width} x ${coverJob.pages[0]?.height} pt, trim ${JSON.stringify(coverJob.pages[0]?.trim)}, spine ${bookSpine(book).pt} pt`,
+      `cover: ${book.cover.frames.length} frames (${book.cover.frames.filter((f) => f.photoId !== null).length} with a photo), ${book.cover.texts.length} text boxes (${book.cover.texts.map((t) => JSON.stringify(t.text)).join(', ')})`,
       `measure: book fonts' advance widths (no kerning)`,
     ];
     for (const id of notPlaced.map((p) => p.id)) lines.push(`  not placed: ${id}`);
-    const bad = [...stretched(pagesJob, byId).map((s) => `pages job ${s}`), ...stretched(plain, byId).map((s) => `plain job ${s}`)];
+    const bad = [...stretched(pagesJob, byId).map((s) => `pages job ${s}`), ...stretched(plain, byId).map((s) => `plain job ${s}`), ...stretched(coverJob, byId).map((s) => `cover job ${s}`)];
     lines.push(`photo items drawn out of shape or outside the photo: ${bad.length}`);
     for (const b of bad.slice(0, 40)) lines.push(`  ${b}`);
     // Straight to stdout: the test setup keeps console output quiet.
@@ -250,6 +261,9 @@ describe.skipIf(!enabled)('acceptance step 2: the book from the imported photos'
     expect(twice).toEqual([]);
     expect(strangers).toEqual([]);
     expect(pagesJob.pages).toHaveLength(pages);
-    expect(plain.pages).toHaveLength(pages);
+    expect(plain.pages).toHaveLength(pages + 2);
+    expect(coverJob.pages).toHaveLength(1);
+    expect(coverJob.pages[0]?.width).toBe(1760 + bookSpine(book).pt);
+    expect(coverJob.pages[0]?.height).toBe(918);
   }, 600_000);
 });

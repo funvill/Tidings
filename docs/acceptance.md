@@ -6,7 +6,7 @@ driven by a script, so this run does it headlessly with the app's real code:
 the real import (`books::add_photos`, as `photos_add` calls it), the real
 book file, the Draft panel's "Make the draft" (`startAgain` with
 `DEFAULT_DRAFT` and the built-in layouts), the real print list builders
-(`blurbPagesJob`, `plainJob`), and the export command's own core
+(`blurbPagesJob`, `blurbCoverJob`, `plainJob`), and the export command's own core
 (`commands::export_book`: photo ids resolved, the PDF written, checked by
 `verify_pdf`, moved into place).
 
@@ -35,11 +35,11 @@ export TIDINGS_ACCEPT_ICC="/path/to/printer-profile.icc"
 # 1. Make OUT/acceptance.tidings, add every photo, write OUT/photos.json.
 cargo test --release -p tidings --test acceptance -- --ignored --nocapture step1
 
-# 2. Draft the book; write OUT/book.json, OUT/pages-job.json, OUT/plain-job.json
-#    and OUT/step2-summary.txt.
+# 2. Draft the book; write OUT/book.json, OUT/pages-job.json, OUT/cover-job.json,
+#    OUT/plain-job.json and OUT/step2-summary.txt.
 (cd ui && npx vitest run src/acceptance)
 
-# 3. Save the book into the book file; write and check both PDFs in OUT.
+# 3. Save the book into the book file; write and check the three PDFs in OUT.
 cargo test --release -p tidings --test acceptance -- --ignored --nocapture step3
 ```
 
@@ -57,10 +57,18 @@ not have).
    placed, not placed and placed twice, photos per page, feature pages, the
    print resolution of every frame (as the Photo panel works it out) with
    the count under 150 and under 100 DPI, and any photo drawn out of shape.
+   The cover is the book's cover after the draft, titled "2023" (the draft
+   leaves it alone; it is moved to the book's spine width as the page does,
+   or given the starting design if it has none), built with `blurbCoverJob`,
+   and the plain job includes the front and back cover pages
+   (`covers: true`), as the app does when asked.
    Text is measured with the book fonts' advance widths read from
    `resources/fonts` (no kerning), since Node has no canvas.
-3. For each PDF: pages, page size and trim, file size, time to write and
-   check, and the conformance checked (PDF/X-3 for Blurb's, plain for the
-   other), then the photo folder check again.
+3. For each PDF (Blurb's cover, Blurb's pages and the plain one): pages,
+   page size and trim, file size, time to write and check, and the
+   conformance checked (PDF/X-3 for both Blurb PDFs, plain for the other),
+   then the photo folder check again. For the cover, the page size
+   ((1760 + spine) × 918 pt), the trim inset (22 pt) and the spine width.
 
-The cover is not part of this run.
+The cover is part of the run: `OUT/cover-job.json` and the PDF
+`2023 Blurb cover.pdf`.
