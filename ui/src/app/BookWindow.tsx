@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { setBookTitle } from "../book/cover";
 import { retrySave, useBook } from "../book/store";
 import {
   Button,
@@ -69,7 +70,7 @@ function RenameDialog({ title, onClose }: { title: string; onClose: () => void }
   const trimmed = name.trim();
   const rename = () => {
     if (trimmed === "") return;
-    if (trimmed !== title) useBook.getState().change(bookText.renameButton, (d) => void (d.title = trimmed));
+    if (trimmed !== title) useBook.getState().change(bookText.renameButton, (d) => setBookTitle(d, "title", trimmed));
     onClose();
   };
   return (

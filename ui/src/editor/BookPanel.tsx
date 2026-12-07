@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { BLURB_12, maxPages, type Paper } from "../book/blurb";
+import { setBookTitle } from "../book/cover";
 import { setCaptionStyle, setSpacing, spacingPlan, type Relayout } from "../book/edit";
 import { pageCount, type Book, type TextStyle } from "../book/model";
 import { useBook } from "../book/store";
@@ -72,13 +73,13 @@ export function BookPanel({ book }: { book: Book }) {
         value={book.title}
         validate={(t) => (t.trim() === "" ? editorText.needsTitle : undefined)}
         tidy={(t) => t.trim()}
-        onLive={(t) => liveChange(editorText.changeBook, "title", (d) => void (d.title = t))}
+        onLive={(t) => liveChange(editorText.changeBook, "title", (d) => setBookTitle(d, "title", t))}
       />
       <LiveText
         label={editorText.subtitle}
         runKey="subtitle"
         value={book.subtitle}
-        onLive={(t) => liveChange(editorText.changeBook, "subtitle", (d) => void (d.subtitle = t))}
+        onLive={(t) => liveChange(editorText.changeBook, "subtitle", (d) => setBookTitle(d, "subtitle", t))}
       />
       <div className="td-panel__stack">
         <SelectField

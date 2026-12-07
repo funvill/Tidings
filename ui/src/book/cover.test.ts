@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { addSpineTitle, applyCoverLayout, bookSpine, coverDesign, coverGeometry, isSpineText, MIN_SPINE_FOR_TEXT, reflowCover, setCoverTitle, setSpineOverride, spineTextFits } from './cover';
+import { addSpineTitle, applyCoverLayout, bookSpine, coverDesign, coverGeometry, isSpineText, MIN_SPINE_FOR_TEXT, reflowCover, setBookTitle, setSpineOverride, spineTextFits } from './cover';
+import { DEFAULT_DRAFT, makeDraft } from './draft';
+import { setText } from './edit';
 import { BUILT_IN_LAYOUTS } from './layouts';
 import { newBook, type Book, type Frame, type Spread, type TextBox, type TextStyle } from './model';
 
@@ -59,6 +61,9 @@ describe('spineTextFits', () => {
     expect(spineTextFits(33, style(12))).toBe(false); // the line fits, the spine is under the least
     expect(spineTextFits(MIN_SPINE_FOR_TEXT, style(10))).toBe(true);
     expect(spineTextFits(Number.NaN, style(10))).toBe(false);
+    // The spine box is a line deep at LINE_HEIGHT (1.3), as the checks lay it out: 14 pt needs 18.2 inside 36 − 18 (Minor 2).
+    expect(spineTextFits(36, style(14))).toBe(false);
+    expect(spineTextFits(37, style(14))).toBe(true);
   });
 });
 
@@ -181,11 +186,58 @@ describe('cover edits', () => {
     expect(book.settings.spineOverride).toBeNull();
   });
 
-  it('setCoverTitle changes the book title and the cover boxes that showed it', () => {
+  it('setBookTitle changes the book title, the cover title, the spine title and the title page heading', () => {
     const book = withPages(80);
+    book.spreads = makeDraft([], book.settings, BUILT_IN_LAYOUTS, DEFAULT_DRAFT, { title: book.title, subtitle: '' }).spreads;
     addSpineTitle(book);
-    setCoverTitle(book, 'title', 'Kyoto');
+    setBookTitle(book, 'title', 'Kyoto');
     expect(book.title).toBe('Kyoto');
     expect(book.cover.texts.filter((t) => t.text === 'Kyoto')).toHaveLength(2);
+    expect(book.spreads[0]!.texts.map((t) => t.text)).toContain('Kyoto');
+    expect(JSON.stringify(book)).not.toContain('Japan 2026');
+  });
+
+  it('setBookTitle follows the title typed a letter at a time, through an empty field (I3)', () => {
+    const book = withPages(80);
+    addSpineTitle(book);
+    for (const t of ['', 'K', 'Ky', '', 'Kyo']) setBookTitle(book, 'title', t);
+    expect(book.cover.texts.filter((t) => t.text === 'Kyo')).toHaveLength(2);
+  });
+
+  it('a subtitle typed on a new book reaches the cover, under the title, and clearing it keeps the place (I2)', () => {
+    for (const kind of ['front-photo-band', 'wrap-photo'] as const) {
+      const book = withPages(20);
+      book.cover = coverDesign(kind, book);
+      for (const t of ['S', 'Sub']) setBookTitle(book, 'subtitle', t);
+      expect(book.subtitle).toBe('Sub');
+      book.subtitle = 'Sub';
+      const designed = coverDesign(kind, book).texts.find((t) => t.text === 'Sub')!;
+      const sub = book.cover.texts.find((t) => t.text === 'Sub')!;
+      expect(sub.rect, kind).toEqual(designed.rect);
+      expect(sub.style, kind).toEqual(designed.style);
+      setBookTitle(book, 'subtitle', '');
+      setBookTitle(book, 'subtitle', 'Spring');
+      expect(book.cover.texts.filter((t) => t.text === 'Spring'), kind).toHaveLength(1);
+      expect(book.cover.texts.filter((t) => t.text !== 'Spring' && t.text !== 'Japan 2026'), kind).toEqual([]);
+    }
+  });
+
+  it('a cover title the person wrote over by hand stays theirs', () => {
+    const book = withPages(20);
+    const title = book.cover.texts.find((t) => t.text === 'Japan 2026')!;
+    setText(book, title.id, 'Our trip to Japan');
+    setBookTitle(book, 'title', 'Kyoto');
+    expect(book.cover.texts.map((t) => t.text)).toContain('Our trip to Japan');
+  });
+
+  it('a book saved before titles were tied to the cover adopts the boxes that show its title', () => {
+    const book = withPages(80);
+    addSpineTitle(book);
+    const old = JSON.parse(JSON.stringify(book, (k, v: unknown) => (k === 'binds' ? undefined : v))) as Book;
+    expect(JSON.stringify(old)).not.toContain('binds');
+    setBookTitle(old, 'title', 'K');
+    setBookTitle(old, 'title', '');
+    setBookTitle(old, 'title', 'Kyoto');
+    expect(old.cover.texts.filter((t) => t.text === 'Kyoto')).toHaveLength(2);
   });
 });

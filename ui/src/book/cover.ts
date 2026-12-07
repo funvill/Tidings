@@ -65,7 +65,8 @@ export function coverGeometry(spine: number): CoverGeometry {
 /** Whether a line of `style` can go on a spine this wide: inside 9 pt each side, and no narrower than MIN_SPINE_FOR_TEXT. */
 export function spineTextFits(spine: number, style: Pick<TextStyle, 'size'>): boolean {
   if (!Number.isFinite(spine) || !Number.isFinite(style.size) || style.size <= 0) return false;
-  return spine >= MIN_SPINE_FOR_TEXT && spine - 2 * SPINE_TEXT_INSET >= style.size * 1.2;
+  // A line is LINE_HEIGHT deep, as the spine box and the checks lay it out.
+  return spine >= MIN_SPINE_FOR_TEXT && spine - 2 * SPINE_TEXT_INSET >= style.size * LINE_HEIGHT - 1e-9;
 }
 
 /** A text box whose centre is on the spine panel: it prints a quarter turn clockwise. */
@@ -106,8 +107,10 @@ function newId(): string {
   return crypto.randomUUID();
 }
 
-function textBox(rect: Rect, text: string, style: TextStyle, role: TextBox['role'] = 'free'): TextBox {
-  return { id: newId(), rect, text, style, role };
+function textBox(rect: Rect, text: string, style: TextStyle, role: TextBox['role'] = 'free', binds?: TextBox['binds']): TextBox {
+  const box: TextBox = { id: newId(), rect, text, style, role };
+  if (binds !== undefined) box.binds = binds;
+  return box;
 }
 
 function emptyFrame(rect: Rect): Frame {
@@ -145,15 +148,15 @@ export function coverDesign(kind: 'wrap-photo' | 'front-photo-band', book: Book)
   const titleW = g.front.w - 2 * TITLE_INSET;
   if (kind === 'wrap-photo') {
     frames.push(emptyFrame({ ...g.trim }));
-    texts.push(textBox({ x: titleX, y: 120, w: titleW, h: 72 }, book.title, coverTitleStyle(book, 48, true)));
+    texts.push(textBox({ x: titleX, y: 120, w: titleW, h: 72 }, book.title, coverTitleStyle(book, 48, true), 'free', 'title'));
     if (book.subtitle.trim() !== '') {
-      texts.push(textBox({ x: titleX, y: 200, w: titleW, h: 36 }, book.subtitle, { ...coverTitleStyle(book, 22, true), bold: false }));
+      texts.push(textBox({ x: titleX, y: 200, w: titleW, h: 36 }, book.subtitle, { ...coverTitleStyle(book, 22, true), bold: false }, 'free', 'subtitle'));
     }
   } else {
     frames.push(emptyFrame({ x: g.front.x, y: 0, w: g.front.w, h: BAND_PHOTO_H }));
-    texts.push(textBox({ x: titleX, y: BAND_PHOTO_H + 40, w: titleW, h: 60 }, book.title, coverTitleStyle(book, 40, false)));
+    texts.push(textBox({ x: titleX, y: BAND_PHOTO_H + 40, w: titleW, h: 60 }, book.title, coverTitleStyle(book, 40, false), 'free', 'title'));
     if (book.subtitle.trim() !== '') {
-      texts.push(textBox({ x: titleX, y: BAND_PHOTO_H + 110, w: titleW, h: 36 }, book.subtitle, { ...coverTitleStyle(book, 20, false), bold: false }));
+      texts.push(textBox({ x: titleX, y: BAND_PHOTO_H + 110, w: titleW, h: 36 }, book.subtitle, { ...coverTitleStyle(book, 20, false), bold: false }, 'free', 'subtitle'));
     }
   }
   return {
@@ -199,7 +202,7 @@ export function spineTextBox(book: Book, spine: number): TextBox {
   const style = spineTextStyle(book);
   const deep = style.size * LINE_HEIGHT;
   const end = COVER_SAFE + 36;
-  return textBox({ x: BOARD + (spine - deep) / 2, y: end, w: deep, h: HEIGHT - 2 * end }, book.title, style, 'heading');
+  return textBox({ x: BOARD + (spine - deep) / 2, y: end, w: deep, h: HEIGHT - 2 * end }, book.title, style, 'heading', 'title');
 }
 
 /**
@@ -291,10 +294,49 @@ export function setSpineOverride(book: Book, pt: number | null): void {
   else if (Number.isFinite(pt) && pt > 0 && pt <= MAX_SPINE) book.settings.spineOverride = pt;
 }
 
-/** Changes the book's title or subtitle, and every cover text box that showed the old one. */
-export function setCoverTitle(book: Book, which: 'title' | 'subtitle', value: string): void {
+/**
+ * Renames the book, or changes its subtitle, and every box made to show it
+ * (the cover's title and subtitle, the spine title, the title page) while
+ * that box still shows the old value; one the person wrote over by hand
+ * stays theirs. A box from a book saved before boxes were tied to the title
+ * is found by its text and tied from then on. A subtitle typed when the
+ * cover has no box for one gets a box under the cover's title, where the
+ * starting design puts it. One edit, so one undo step.
+ */
+export function setBookTitle(book: Book, which: 'title' | 'subtitle', value: string): void {
   const old = book[which];
   book[which] = value;
-  if (old.trim() === '') return;
-  for (const t of book.cover.texts) if (t.text === old) t.text = value;
+  const follows = (t: TextBox, adopt: boolean) =>
+    t.text === old && (t.binds === which || (adopt && t.binds === undefined && old.trim() !== ''));
+  const titlePage = book.spreads[0]?.layoutId === 'title-page' ? [book.spreads[0]] : [];
+  for (const spread of [book.cover, ...book.spreads]) {
+    const adopt = spread === book.cover || titlePage.includes(spread);
+    for (const t of spread.texts) {
+      if (!follows(t, adopt)) continue;
+      t.text = value;
+      t.binds = which;
+    }
+  }
+  if (which === 'subtitle' && value.trim() !== '' && !book.cover.texts.some((t) => t.binds === 'subtitle')) addCoverSubtitle(book);
+}
+
+/** A subtitle box under the cover's title: where a starting design puts it when the title is where that design put it, else just below the title. */
+function addCoverSubtitle(book: Book): void {
+  const spine = bookSpine(book).pt;
+  const title = book.cover.texts.find((t) => t.binds === 'title' && !isSpineText(t, spine));
+  if (title === undefined) return;
+  const same = (a: Rect, b: Rect) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6 && Math.abs(a.w - b.w) < 1e-6 && Math.abs(a.h - b.h) < 1e-6;
+  for (const kind of ['wrap-photo', 'front-photo-band'] as const) {
+    const design = coverDesign(kind, book).texts;
+    const designedTitle = design.find((t) => t.binds === 'title');
+    const designedSub = design.find((t) => t.binds === 'subtitle');
+    if (designedTitle !== undefined && designedSub !== undefined && same(designedTitle.rect, title.rect)) {
+      book.cover.texts.push(designedSub);
+      return;
+    }
+  }
+  const size = Math.max(8, Math.round(title.style.size * 0.45));
+  book.cover.texts.push(
+    textBox({ x: title.rect.x, y: title.rect.y + title.rect.h + 8, w: title.rect.w, h: size * 1.6 }, book.subtitle, { ...title.style, bold: false, size }, 'free', 'subtitle'),
+  );
 }

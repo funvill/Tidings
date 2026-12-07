@@ -8,7 +8,7 @@ import {
   coverGeometry,
   isSpineText,
   MAX_SPINE,
-  setCoverTitle,
+  setBookTitle,
   setSpineOverride,
   spineTextFits,
   SPINE_TITLE_SIZE,
@@ -118,13 +118,13 @@ export function CoverPanel({ book }: { book: Book }) {
         value={book.title}
         validate={(t) => (t.trim() === "" ? coverText.needsTitle : undefined)}
         tidy={(t) => t.trim()}
-        onLive={(t) => liveChange(coverText.changeTitle, "cover-title", (d) => setCoverTitle(d, "title", t))}
+        onLive={(t) => liveChange(coverText.changeTitle, "cover-title", (d) => setBookTitle(d, "title", t))}
       />
       <LiveText
         label={coverText.subtitle}
         runKey="cover-subtitle"
         value={book.subtitle}
-        onLive={(t) => liveChange(coverText.changeTitle, "cover-subtitle", (d) => setCoverTitle(d, "subtitle", t))}
+        onLive={(t) => liveChange(coverText.changeTitle, "cover-subtitle", (d) => setBookTitle(d, "subtitle", t))}
       />
       <div className="td-panel__actions">
         <Button size="sm" icon="plus" disabledReason={spineWhy} onClick={() => st().change(coverText.addSpineTitle, (d) => void addSpineTitle(d))}>

@@ -996,6 +996,8 @@ class Drafter {
         text: title.title,
         style: { ...textStyle, bold: true, size: headingSize, align: 'centre' },
         role: 'heading',
+        // It follows a rename (setBookTitle).
+        binds: 'title',
       };
       spread.texts.push(heading);
     }
@@ -1006,6 +1008,7 @@ class Drafter {
         text: title.subtitle,
         style: { ...textStyle, align: 'centre' },
         role: 'free',
+        binds: 'subtitle',
       });
     }
     spread.layoutId = TITLE_LAYOUT;

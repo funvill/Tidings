@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
+import { addSpineTitle } from "../book/cover";
 import { boundsFor, layoutOn, spacingPlan } from "../book/edit";
 import { applyLayout, BUILT_IN_LAYOUTS, layoutFromPage, type LayoutDef } from "../book/layouts";
 import { newBook, type Book, type Frame, type TextBox } from "../book/model";
@@ -89,6 +90,44 @@ describe("the Book panel", () => {
     act(() => useBook.getState().undo());
     expect(screen.getByRole("heading", { level: 1, name: "Japan 2026" })).toBeInTheDocument();
     expect(useBook.getState().canUndo).toBe(false);
+  });
+
+  it("a title and subtitle typed here reach the printed cover and the spine, in one undo step each (UI I3)", async () => {
+    await makeBook();
+    await openInApp();
+    act(() => useBook.getState().change("Spine", (d) => void (d.settings.spineOverride = 41)));
+    act(() => useBook.getState().change("Spine title", (d) => void addSpineTitle(d)));
+    const title = within(panel()).getByRole("textbox", { name: "Title" });
+    await userEvent.clear(title);
+    await userEvent.type(title, "Kyoto 2026");
+    await userEvent.tab();
+    const subtitle = within(panel()).getByRole("textbox", { name: "Subtitle" });
+    await userEvent.type(subtitle, "Spring");
+    await userEvent.tab();
+    const texts = () => book().cover.texts.map((t) => t.text);
+    expect(texts().filter((t) => t === "Kyoto 2026")).toHaveLength(2);
+    expect(texts()).toContain("Spring");
+    expect(texts()).not.toContain("Japan 2026");
+    act(() => useBook.getState().undo());
+    expect(texts()).not.toContain("Spring");
+    act(() => useBook.getState().undo());
+    expect(texts().filter((t) => t === "Japan 2026")).toHaveLength(2);
+  });
+
+  it("Rename… in the book menu renames the cover and the spine too (UI I3)", async () => {
+    await makeBook();
+    await openInApp();
+    act(() => useBook.getState().change("Spine", (d) => void (d.settings.spineOverride = 41)));
+    act(() => useBook.getState().change("Spine title", (d) => void addSpineTitle(d)));
+    await userEvent.click(screen.getByRole("button", { name: "Book menu" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: "Rename…" }));
+    const dialog = screen.getByRole("dialog", { name: "Rename the book" });
+    const field = within(dialog).getByRole("textbox", { name: "Book name" });
+    await userEvent.clear(field);
+    await userEvent.type(field, "Osaka");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    expect(book().cover.texts.filter((t) => t.text === "Osaka")).toHaveLength(2);
+    expect(book().cover.texts.map((t) => t.text)).not.toContain("Japan 2026");
   });
 
   it("puts the title back when the field is left empty, leaving no undo step", async () => {

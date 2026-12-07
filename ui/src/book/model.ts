@@ -53,6 +53,13 @@ export interface TextBox {
   text: string;
   style: TextStyle;
   role: 'free' | 'footer' | 'heading' | 'column';
+  /**
+   * A box made to show the book's title or subtitle (the cover's, the
+   * spine's, the title page's): it follows a rename while it still shows the
+   * old value (setBookTitle, cover.ts). Absent on any other box, and in a
+   * book saved before it existed.
+   */
+  binds?: 'title' | 'subtitle';
 }
 
 export interface Spread {
