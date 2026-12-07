@@ -60,6 +60,8 @@ const DECLINED = new Set(["Unlicense", "0BSD", "WTFPL"]);
 const declined = (id) => DECLINED.has(id) || /^(A?GPL|LGPL)-\d/.test(id);
 
 const problems = [];
+// Plain code-unit order, the same on every computer and in every locale.
+const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const problem = (text) => problems.push(text);
 
 // A byte-order mark (code 0xFEFF) at the start is dropped.
@@ -148,13 +150,15 @@ function licenceTexts(dir, extra) {
     .readdirSync(dir)
     .filter((f) => LICENCE_FILE.test(f) && fs.statSync(path.join(dir, f)).isFile());
   if (extra && fs.existsSync(path.join(dir, extra)) && !names.includes(path.basename(extra))) names.push(extra);
-  return names.sort((a, b) => a.localeCompare(b)).map((f) => read(path.join(dir, f)));
+  return names.sort(byText).map((f) => read(path.join(dir, f)));
 }
 
 /**
- * For a crate that ships no licence file, as cargo-about does: the standard
- * text of the first licence in its expression that notices/standard/ holds,
- * with the crate's authors (names only) as the copyright holders.
+ * For a crate that ships no licence file, as cargo-about does: the SPDX
+ * standard text of the first licence in its expression that
+ * notices/standard/ holds, with a best-effort copyright line made from the
+ * crate's Cargo authors (names only). The crate's own copyright notice, if
+ * it has one elsewhere, is not known here.
  */
 function standardText(p) {
   const ids = (p.license ?? "").replace(/[()/]/g, " ").split(/\s+/);
@@ -165,7 +169,9 @@ function standardText(p) {
     "<copyright holders>",
     holders.length > 0 ? holders.join(", ") : `the authors of ${p.name}`,
   );
-  return [`(The crate ships no licence file. This is the standard ${id} text.)\n\n${text}`];
+  return [
+    `(The crate ships no licence file. This is the SPDX standard ${id} text, with a copyright line made from the crate's listed authors.)\n\n${text}`,
+  ];
 }
 
 // 1. Hand-kept notices.
@@ -181,8 +187,9 @@ function handKept() {
 /**
  * `cargo metadata` for one target. Offline first: once Cargo has every
  * crate (any earlier build or metadata run fetches them), nothing is
- * downloaded. Only a computer that lacks some, such as a fresh clone that
- * has built for Windows alone, lets Cargo fetch the rest.
+ * downloaded. Only when Cargo says a crate is not here offline (a fresh
+ * clone that has built for Windows alone) does it run again online; any
+ * other failure fails the run.
  */
 function cargoMetadata(target) {
   const args = ["metadata", "--format-version", "1", "--locked", "--filter-platform", target];
@@ -195,7 +202,12 @@ function cargoMetadata(target) {
     });
   try {
     return run(["--offline"]);
-  } catch {
+  } catch (e) {
+    const said = String(e.stderr ?? "");
+    if (!/--offline was specified|offline mode \(--offline\)|in offline mode/.test(said)) {
+      process.stderr.write(said);
+      throw e;
+    }
     console.error(`notices: some crates for ${target} are not here yet; Cargo fetches them.`);
     return run([]);
   }
@@ -232,7 +244,7 @@ function crates() {
   // One entry per distinct licence text, naming every crate that ships it.
   // Texts that differ only in spacing count as one.
   const groups = new Map();
-  for (const [label, p] of [...shipped.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+  for (const [label, p] of [...shipped.entries()].sort((a, b) => byText(a[0], b[0]))) {
     const what = `the crate ${label}`;
     judge(what, p.license);
     const dir = path.dirname(p.manifest_path);
@@ -246,7 +258,7 @@ function crates() {
     }
   }
   return [...groups.values()]
-    .sort((a, b) => a.users[0].localeCompare(b.users[0]))
+    .sort((a, b) => byText(a.users[0], b.users[0]))
     .map((g) => `${g.users.join("\n")}\n\n${g.text}`);
 }
 
@@ -283,7 +295,7 @@ function npmPackages() {
   for (const dep of Object.keys(ui.dependencies || {})) visit(dep, modules, false);
 
   return [...seen.entries()]
-    .sort((a, b) => `${a[1].name} ${a[1].version}`.localeCompare(`${b[1].name} ${b[1].version}`))
+    .sort((a, b) => byText(`${a[1].name} ${a[1].version}`, `${b[1].name} ${b[1].version}`))
     .map(([dir, pkg]) => {
       const licence = typeof pkg.license === "string" ? pkg.license : pkg.license?.type;
       const label = `${pkg.name} ${pkg.version}`;
@@ -306,7 +318,9 @@ function main() {
         "listed below: first the fonts, icons and code that are not packages, " +
         "then the Rust crates built into the program (each licence text " +
         "once, after the crates that ship it), then the JavaScript packages built " +
-        "into its page.",
+        "into its page. The source of every Rust crate, including those under " +
+        "the Mozilla Public License 2.0, is published on crates.io " +
+        "(https://crates.io) at the version named here.",
     ],
     ["Fonts, icons and other software", ...handKept()],
     ["Rust crates", ...crates()],

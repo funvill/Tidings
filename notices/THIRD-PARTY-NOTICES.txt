@@ -2,7 +2,7 @@
 Third-party notices for Tidings
 ==============================================================================
 
-Tidings itself is under the MIT License (LICENSE.txt). It includes software and fonts from other projects, each under its own licence, listed below: first the fonts, icons and code that are not packages, then the Rust crates built into the program (each licence text once, after the crates that ship it), then the JavaScript packages built into its page.
+Tidings itself is under the MIT License (LICENSE.txt). It includes software and fonts from other projects, each under its own licence, listed below: first the fonts, icons and code that are not packages, then the Rust crates built into the program (each licence text once, after the crates that ship it), then the JavaScript packages built into its page. The source of every Rust crate, including those under the Mozilla Public License 2.0, is published on crates.io (https://crates.io) at the version named here.
 
 ==============================================================================
 Fonts, icons and other software
@@ -390,6 +390,25 @@ own licence is listed with the Rust crates below. SQLite itself is in the
 public domain: its authors have dedicated the code to the public domain, so
 it needs no licence.
 
+------------------------------------------------------------------------------
+
+The window: WebView2, WebKitGTK and GTK
+
+On Windows, Tidings draws its window with Microsoft Edge WebView2
+(https://developer.microsoft.com/microsoft-edge/webview2/), a part of
+Windows that Tidings uses but does not include. Windows 11 already has it.
+On a Windows 10 computer without it, the Tidings installer downloads
+Microsoft's WebView2 installer from Microsoft and runs it. WebView2 is
+under Microsoft's own licence terms, shown by that installer.
+
+On Linux, Tidings draws its window with WebKitGTK (https://webkitgtk.org)
+and GTK (https://www.gtk.org), libraries under the GNU Lesser General
+Public License (LGPL) version 2.1 or later. The .deb package uses the
+copies the system's package manager installs. Their source is published
+by those projects (https://webkitgtk.org/releases/ and
+https://download.gnome.org/sources/gtk/) and by the Linux distribution
+that ships them.
+
 ==============================================================================
 Rust crates
 ==============================================================================
@@ -637,8 +656,8 @@ blocking 1.7.0 (Apache-2.0 OR MIT)
 cairo-rs 0.22.11 (MIT)
 cairo-sys-rs 0.22.9 (MIT)
 camino 1.2.6 (MIT OR Apache-2.0)
-cargo_metadata 0.23.1 (MIT)
 cargo-platform 0.3.3 (MIT OR Apache-2.0)
+cargo_metadata 0.23.1 (MIT)
 concurrent-queue 2.5.0 (Apache-2.0 OR MIT)
 ctor 1.0.14 (Apache-2.0 OR MIT)
 displaydoc 0.2.7 (MIT OR Apache-2.0)
@@ -685,12 +704,12 @@ rustc-hash 2.1.4 (Apache-2.0 OR MIT)
 rustix 1.1.6 (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 semver 1.0.28 (MIT OR Apache-2.0)
 serde 1.0.229 (MIT OR Apache-2.0)
+serde-untagged 0.1.9 (MIT OR Apache-2.0)
 serde_core 1.0.229 (MIT OR Apache-2.0)
 serde_derive 1.0.229 (MIT OR Apache-2.0)
 serde_derive_internals 0.29.1 (MIT OR Apache-2.0)
 serde_json 1.0.154 (MIT OR Apache-2.0)
 serde_repr 0.1.21 (MIT OR Apache-2.0)
-serde-untagged 0.1.9 (MIT OR Apache-2.0)
 servo_arc 0.5.0 (MIT OR Apache-2.0)
 siphasher 1.0.4 (MIT OR Apache-2.0)
 syn 2.0.119 (MIT OR Apache-2.0)
@@ -855,8 +874,8 @@ unicode-normalization 0.1.26 ((MIT OR Apache-2.0) AND Unicode-3.0)
 unicode-properties 0.1.5 ((MIT OR Apache-2.0) AND Unicode-3.0)
 unicode-segmentation 1.13.3 (MIT OR Apache-2.0)
 url 2.5.9 (MIT OR Apache-2.0)
-utf_types 1.0.0 (Apache-2.0 OR MIT)
 utf8_iter 1.1.0 (Apache-2.0 OR MIT)
+utf_types 1.0.0 (Apache-2.0 OR MIT)
 uuid 1.29.3 (Apache-2.0 OR MIT)
 web_atoms 0.3.0 (MIT OR Apache-2.0)
 weezl 0.1.12 (MIT OR Apache-2.0)
@@ -1235,7 +1254,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 alloc-stdlib 0.2.4 (BSD-3-Clause)
 alloc-stdlib 0.3.0 (BSD-3-Clause)
 
-(The crate ships no licence file. This is the standard BSD-3-Clause text.)
+(The crate ships no licence file. This is the SPDX standard BSD-3-Clause text, with a copyright line made from the crate's listed authors.)
 
 BSD 3-Clause License
 
@@ -1297,12 +1316,12 @@ rustc-hash 2.1.4 (Apache-2.0 OR MIT)
 ryu 1.0.23 (Apache-2.0 OR BSL-1.0)
 semver 1.0.28 (MIT OR Apache-2.0)
 serde 1.0.229 (MIT OR Apache-2.0)
+serde-untagged 0.1.9 (MIT OR Apache-2.0)
 serde_core 1.0.229 (MIT OR Apache-2.0)
 serde_derive 1.0.229 (MIT OR Apache-2.0)
 serde_derive_internals 0.29.1 (MIT OR Apache-2.0)
 serde_json 1.0.154 (MIT OR Apache-2.0)
 serde_repr 0.1.21 (MIT OR Apache-2.0)
-serde-untagged 0.1.9 (MIT OR Apache-2.0)
 simdutf8 0.1.5 (MIT OR Apache-2.0)
 subsetter 0.2.6 (MIT OR Apache-2.0)
 syn 2.0.119 (MIT OR Apache-2.0)
@@ -2466,7 +2485,7 @@ DEALINGS IN THE SOFTWARE.
 
 clipboard-win 5.5.0 (BSL-1.0)
 
-(The crate ships no licence file. This is the standard BSL-1.0 text.)
+(The crate ships no licence file. This is the SPDX standard BSL-1.0 text, with a copyright line made from the crate's listed authors.)
 
 Boost Software License - Version 1.0 - August 17th, 2003
 
@@ -5058,7 +5077,7 @@ SOFTWARE.
 
 dlopen2 0.8.2 (MIT)
 
-(The crate ships no licence file. This is the standard MIT text.)
+(The crate ships no licence file. This is the SPDX standard MIT text, with a copyright line made from the crate's listed authors.)
 
 MIT License
 
@@ -5086,7 +5105,7 @@ SOFTWARE.
 
 dlopen2_derive 0.4.3 (MIT)
 
-(The crate ships no licence file. This is the standard MIT text.)
+(The crate ships no licence file. This is the SPDX standard MIT text, with a copyright line made from the crate's listed authors.)
 
 MIT License
 
@@ -5278,8 +5297,8 @@ designated (see the individual files for PD/CC0-dedicated sections).
 
 encoding_rs 0.8.44 ((Apache-2.0 OR MIT) AND BSD-3-Clause)
 multiversion_no_op 1.0.0 (Apache-2.0 OR MIT)
-utf_types 1.0.0 (Apache-2.0 OR MIT)
 utf8_iter 1.1.0 (Apache-2.0 OR MIT)
+utf_types 1.0.0 (Apache-2.0 OR MIT)
 
 Copyright Mozilla Foundation
 
@@ -8637,7 +8656,7 @@ SOFTWARE.
 
 libappindicator-sys 0.10.0 (Apache-2.0 OR MIT)
 
-(The crate ships no licence file. This is the standard MIT text.)
+(The crate ships no licence file. This is the SPDX standard MIT text, with a copyright line made from the crate's listed authors.)
 
 MIT License
 
@@ -12030,7 +12049,7 @@ DEALINGS IN THE SOFTWARE.
 
 selectors 0.41.0 (MPL-2.0)
 
-(The crate ships no licence file. This is the standard MPL-2.0 text.)
+(The crate ships no licence file. This is the SPDX standard MPL-2.0 text, with a copyright line made from the crate's listed authors.)
 
 Mozilla Public License Version 2.0
 ==================================
@@ -14394,7 +14413,7 @@ THE SOFTWARE.
 ts-rs 12.0.1 (MIT)
 ts-rs-macros 12.0.1 (MIT)
 
-(The crate ships no licence file. This is the standard MIT text.)
+(The crate ships no licence file. This is the SPDX standard MIT text, with a copyright line made from the crate's listed authors.)
 
 MIT License
 
@@ -15093,31 +15112,6 @@ SOFTWARE.
 
 ------------------------------------------------------------------------------
 
-utf_types 1.0.0 (Apache-2.0 OR MIT)
-
-Copyright Mozilla Foundation
-
-Licensed under the Apache License (Version 2.0), or the MIT license,
-(the "Licenses") at your option. You may not use this file except in
-compliance with one of the Licenses. You may obtain copies of the
-Licenses at:
-
-   https://www.apache.org/licenses/LICENSE-2.0
-   https://opensource.org/licenses/MIT
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the Licenses is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the Licenses for the specific language governing permissions and
-limitations under the Licenses.
-
---
-
-Test code is dedicated to the Public Domain when so designated (see
-the individual files for PD/CC0-dedicated sections).
-
-------------------------------------------------------------------------------
-
 utf8_iter 1.1.0 (Apache-2.0 OR MIT)
 
 Copyright Mozilla Foundation
@@ -15162,6 +15156,31 @@ Except as otherwise noted (below and/or in individual files), Rust is
 licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
+
+------------------------------------------------------------------------------
+
+utf_types 1.0.0 (Apache-2.0 OR MIT)
+
+Copyright Mozilla Foundation
+
+Licensed under the Apache License (Version 2.0), or the MIT license,
+(the "Licenses") at your option. You may not use this file except in
+compliance with one of the Licenses. You may obtain copies of the
+Licenses at:
+
+   https://www.apache.org/licenses/LICENSE-2.0
+   https://opensource.org/licenses/MIT
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the Licenses is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the Licenses for the specific language governing permissions and
+limitations under the Licenses.
+
+--
+
+Test code is dedicated to the Public Domain when so designated (see
+the individual files for PD/CC0-dedicated sections).
 
 ------------------------------------------------------------------------------
 
@@ -15502,7 +15521,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 webview2-com 0.39.1 (MIT)
 
-(The crate ships no licence file. This is the standard MIT text.)
+(The crate ships no licence file. This is the SPDX standard MIT text, with a copyright line made from the crate's listed authors.)
 
 MIT License
 
@@ -15530,7 +15549,7 @@ SOFTWARE.
 
 webview2-com-macros 0.8.1 (MIT)
 
-(The crate ships no licence file. This is the standard MIT text.)
+(The crate ships no licence file. This is the SPDX standard MIT text, with a copyright line made from the crate's listed authors.)
 
 MIT License
 
@@ -15558,7 +15577,7 @@ SOFTWARE.
 
 webview2-com-sys 0.39.1 (MIT)
 
-(The crate ships no licence file. This is the standard MIT text.)
+(The crate ships no licence file. This is the SPDX standard MIT text, with a copyright line made from the crate's listed authors.)
 
 MIT License
 
