@@ -222,6 +222,15 @@ describe('cover edits', () => {
     }
   });
 
+  it('a subtitle typed first on a book saved before titles were tied to the cover still reaches it (I2)', () => {
+    const book = withPages(20);
+    const old = JSON.parse(JSON.stringify(book, (k, v: unknown) => (k === 'binds' ? undefined : v))) as Book;
+    setBookTitle(old, 'subtitle', 'Spring');
+    old.subtitle = 'Spring';
+    const designed = coverDesign('front-photo-band', old).texts.find((t) => t.text === 'Spring')!;
+    expect(old.cover.texts.find((t) => t.text === 'Spring')?.rect).toEqual(designed.rect);
+  });
+
   it('a cover title the person wrote over by hand stays theirs', () => {
     const book = withPages(20);
     const title = book.cover.texts.find((t) => t.text === 'Japan 2026')!;

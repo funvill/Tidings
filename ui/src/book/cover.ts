@@ -323,8 +323,13 @@ export function setBookTitle(book: Book, which: 'title' | 'subtitle', value: str
 /** A subtitle box under the cover's title: where a starting design puts it when the title is where that design put it, else just below the title. */
 function addCoverSubtitle(book: Book): void {
   const spine = bookSpine(book).pt;
-  const title = book.cover.texts.find((t) => t.binds === 'title' && !isSpineText(t, spine));
+  // A book saved before boxes were tied to the title: the front box that shows it.
+  const front = (t: TextBox) => !isSpineText(t, spine);
+  const title =
+    book.cover.texts.find((t) => t.binds === 'title' && front(t)) ??
+    book.cover.texts.find((t) => t.binds === undefined && front(t) && book.title.trim() !== '' && t.text === book.title);
   if (title === undefined) return;
+  title.binds = 'title';
   const same = (a: Rect, b: Rect) => Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6 && Math.abs(a.w - b.w) < 1e-6 && Math.abs(a.h - b.h) < 1e-6;
   for (const kind of ['wrap-photo', 'front-photo-band'] as const) {
     const design = coverDesign(kind, book).texts;

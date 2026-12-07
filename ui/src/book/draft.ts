@@ -25,13 +25,14 @@ export function dpiIn(photo: { width: number; height: number }, rect: Rect): num
 /**
  * The frame a photo goes in. A photo that would print below the export's
  * blocking DPI there (LOW_DPI_ERROR) gets the frame shrunk about its centre
- * to the size it prints well at (LOW_DPI_WARN): the draft never makes a page
+ * to the size it prints well at (just over LOW_DPI_WARN): the draft never makes a page
  * that stops the export. Any other frame is returned as it is.
  */
 export function rectThatPrints(photo: { width: number; height: number }, rect: Rect): Rect {
   const dpi = dpiIn(photo, rect);
   if (dpi >= LOW_DPI_ERROR) return rect;
-  const k = dpi / LOW_DPI_WARN;
+  // A point over, so the checks' whole-number DPI does not round it under.
+  const k = dpi / (LOW_DPI_WARN + 1);
   const w = rect.w * k;
   const h = rect.h * k;
   return { x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h };
@@ -432,11 +433,15 @@ function hash3(a: number, b: number, c: number): number {
  */
 function dealByFit(photos: readonly DraftPhoto[], pages: number, g: Gallery, frames: FrameCache, aim: number, seed: number, phase: number): number[] {
   const base = dealCounts(photos.length, pages, g.counts, phase);
-  if (base.length <= 1 || base.some((c) => !g.counts.includes(c))) return base;
-  const lo = Math.min(...base);
-  const hi = Math.max(...base);
+  if (base.length <= 1) return base;
+  // The even deal's counts, as counts a layout has: across a gap in the
+  // gallery (12 to 16) its last page may hold a count none has, and the
+  // search below then finds pages that each fill a layout.
+  const lo = [...g.counts].reverse().find((c) => c <= Math.min(...base)) ?? (g.counts[0] as number);
+  const hi = g.counts.find((c) => c >= Math.max(...base)) ?? Math.max(...base);
+  const below = [...g.counts].reverse().find((c) => c < lo) ?? lo;
   const upper = Math.max(hi, Math.min(hi + 1, Math.ceil(aim)));
-  const allowed = g.counts.filter((c) => c >= Math.max(1, lo - 1) && c <= upper);
+  const allowed = g.counts.filter((c) => c >= Math.max(1, Math.min(lo - 1, below)) && c <= upper);
   const p = base.length;
   const m = photos.length;
   const avg = m / p;

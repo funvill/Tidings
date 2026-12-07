@@ -655,6 +655,17 @@ describe('makeDraft: layout choice', () => {
     }
   });
 
+  it('a page target that packs past 12 a page leaves no frame empty', () => {
+    for (const n of [230, 250, 270, 290]) {
+      const photos = Array.from({ length: n }, (_, i) => photo(`u${i}`));
+      const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'none', targetPages: 20 }), TITLE);
+      for (const page of pagesOf(r)) {
+        if (photosOn(page).length === 0) continue;
+        expect(page.frames.length, `${n} photos, page ${page.number}`).toBe(photosOn(page).length);
+      }
+    }
+  });
+
   it('facing pages do not share a layout when another fits', () => {
     for (let seed = 1; seed <= 10; seed++) {
       const squares = Array.from({ length: 12 }, (_, i) => photo(`s${i}`, { width: 3000, height: 3000 }));

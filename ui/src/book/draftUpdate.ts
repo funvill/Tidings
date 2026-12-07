@@ -275,8 +275,11 @@ function carryOver(before: readonly Spread[], after: Spread[], kept: (s: Spread)
   const paper = new Map<number, Spread['paper']['left']>();
   const border = new Map<string, boolean>();
   before.forEach((s, i) => {
-    if (i > 0 && s.paper.left !== null) paper.set(2 * i, s.paper.left);
-    if (i < before.length - 1 && s.paper.right !== null) paper.set(2 * i + 1, s.paper.right);
+    // A kept spread takes its colours with it: the page it leaves is not coloured too.
+    if (!kept(s)) {
+      if (i > 0 && s.paper.left !== null) paper.set(2 * i, s.paper.left);
+      if (i < before.length - 1 && s.paper.right !== null) paper.set(2 * i + 1, s.paper.right);
+    }
     for (const f of s.frames) if (f.photoId !== null && f.border !== null && !border.has(f.photoId)) border.set(f.photoId, f.border);
   });
   after.forEach((s, i) => {

@@ -421,6 +421,20 @@ describe('anotherVariation', () => {
     }
   });
 
+  it('a kept spread takes its own colour with it, and the page it left is not coloured too (I5)', () => {
+    const list = photos(120, { days: 4 });
+    const book = structuredClone(drafted(list, opts({ seed: 7 })));
+    const locked = book.spreads[8]!;
+    locked.locked = true;
+    setPagePaper(book, locked.id, 'left', { kind: 'black' });
+    const onLocked = new Set(locked.frames.map((f) => f.photoId));
+    // Fewer photos, so the locked spread moves to an earlier place.
+    const fewer = list.filter((p, i) => onLocked.has(p.id) || i % 3 === 0);
+    const next = startAgain(book, fewer, LAYOUTS, opts({ seed: 7 }));
+    expect(next.spreads.indexOf(locked)).not.toBe(8);
+    expect(next.spreads.filter((s) => s.paper.left?.kind === 'black')).toEqual([locked]);
+  });
+
   it('keeps an edited title page first and a locked last page last, with no second title page', () => {
     const list = photos(50);
     let book = drafted(list);

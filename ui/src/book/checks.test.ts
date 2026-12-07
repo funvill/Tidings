@@ -94,6 +94,9 @@ describe('checkBook, a book with nothing wrong', () => {
       b.spreads = makeDraft(photos, b.settings, BUILT_IN_LAYOUTS, { ...DEFAULT_DRAFT, seed }, { title: b.title, subtitle: '' }).spreads;
       b.draft = { ...DEFAULT_DRAFT, seed };
       expect(only(run(b, library(photos)), 'very-low-dpi'), `seed ${seed}`).toEqual([]);
+      // A lone small photo gets a frame it prints well in, not just one that does not block.
+      const loneFrames = new Set(b.spreads.flatMap((s) => s.frames.filter((f) => f.photoId === 'lone').map((f) => f.id)));
+      expect(only(run(b, library(photos)), 'low-dpi').filter((c) => loneFrames.has(c.itemId ?? '')), `seed ${seed}`).toEqual([]);
       for (const id of ['fav', 'lone', 'pano', 'crowd']) expect(framedPhotoIds(b).has(id), `seed ${seed} ${id}`).toBe(true);
       // Update draft with more small photos: on a page with room, and on a new day.
       const more: DraftPhoto[] = [
