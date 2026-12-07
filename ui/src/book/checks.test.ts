@@ -3,6 +3,7 @@ import { checkSentence, withText } from '../text/checks';
 import { checkBook, stopsShortOfTrim, type CheckPhoto, type Finding, type FontCoverage } from './checks';
 import { coverDesign, spineTextBox } from './cover';
 import { DEFAULT_DRAFT, makeDraft, type DraftPhoto } from './draft';
+import { updateDraft } from './draftUpdate';
 import { BUILT_IN_LAYOUTS } from './layouts';
 import { framedPhotoIds, newBook, type Book, type Frame, type TextBox, type TextStyle } from './model';
 import type { Measure } from './textLayout';
@@ -68,6 +69,40 @@ describe('checkBook, a book with nothing wrong', () => {
     const checks = run(b, library);
     expect(checks.filter((c) => c.level === 'error')).toEqual([]);
     expect(checks.filter((c) => c.level === 'warning')).toEqual([]);
+  });
+
+  it('the draft and Update draft never put a small photo where it prints below the blocking DPI (I6)', () => {
+    const day = (d: number, h = 10) => `2026-04-${String(d).padStart(2, '0')}T${String(h).padStart(2, '0')}:00:00`;
+    const photos: DraftPhoto[] = Array.from({ length: 60 }, (_, i) => ({
+      id: `p${i}`,
+      width: 6000,
+      height: 4000,
+      taken: day(1 + (i % 6), 8 + (i % 10)),
+      favourite: false,
+      title: '',
+      place: '',
+    }));
+    const small = { favourite: false, title: '', place: '' };
+    // A small favourite, a small photo alone on its day, a small panorama, a small one in a crowd.
+    photos.push({ ...small, id: 'fav', width: 800, height: 600, taken: day(2, 23), favourite: true });
+    photos.push({ ...small, id: 'lone', width: 800, height: 600, taken: day(15) });
+    photos.push({ ...small, id: 'pano', width: 1800, height: 600, taken: day(3, 23) });
+    photos.push({ ...small, id: 'crowd', width: 500, height: 400, taken: day(4, 23) });
+    const library = (list: DraftPhoto[]) => [photo('cover'), ...list.map((p) => photo(p.id, { width: p.width, height: p.height }))];
+    for (const seed of [1, 2, 3]) {
+      const b = book();
+      b.spreads = makeDraft(photos, b.settings, BUILT_IN_LAYOUTS, { ...DEFAULT_DRAFT, seed }, { title: b.title, subtitle: '' }).spreads;
+      b.draft = { ...DEFAULT_DRAFT, seed };
+      expect(only(run(b, library(photos)), 'very-low-dpi'), `seed ${seed}`).toEqual([]);
+      for (const id of ['fav', 'lone', 'pano', 'crowd']) expect(framedPhotoIds(b).has(id), `seed ${seed} ${id}`).toBe(true);
+      // Update draft with more small photos: on a page with room, and on a new day.
+      const more: DraftPhoto[] = [
+        { ...small, id: 'late1', width: 640, height: 480, taken: day(1, 23) },
+        { ...small, id: 'late2', width: 640, height: 480, taken: day(20) },
+      ];
+      const updated = updateDraft(b, [...photos, ...more], BUILT_IN_LAYOUTS).book;
+      expect(only(run(updated, library([...photos, ...more])), 'very-low-dpi'), `seed ${seed} update`).toEqual([]);
+    }
   });
 });
 

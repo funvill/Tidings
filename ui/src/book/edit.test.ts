@@ -125,6 +125,15 @@ describe('placing and moving photos', () => {
     expect(b.spreads[3]!.editedByHand).toBe(true);
   });
 
+  it('insertPhoto past the last frame changes nothing and does not mark the page edited (Minor 5)', () => {
+    const b = bookOf12();
+    fourUp(b);
+    b.spreads[3]!.editedByHand = false;
+    const r = insertPhoto(b, spreadId(b), 'left', 9, photo('n'));
+    expect(r).toEqual({ pushedOut: 'n' });
+    expect(b.spreads[3]!.editedByHand).toBe(false);
+  });
+
   it('insertPhoto stops at an empty frame, so nothing falls out', () => {
     const b = bookOf12();
     const ids = fourUp(b, ['a', 'b', '', 'd']);
@@ -357,13 +366,15 @@ describe('text, paper, border, lock', () => {
 });
 
 describe('spreads', () => {
-  it('addSpread inserts after an index, in a fresh spread marked as edited', () => {
+  it('addSpread inserts after an index a blank spread the draft may fill: not edited by hand, the blank-page layout (I4)', () => {
     const b = bookOf12();
     const before = b.spreads.length;
     const id = addSpread(b, 2);
     expect(b.spreads).toHaveLength(before + 1);
     expect(b.spreads[3]!.id).toBe(id);
-    expect(b.spreads[3]!.editedByHand).toBe(true);
+    expect(b.spreads[3]!.editedByHand).toBe(false);
+    expect(b.spreads[3]!.layoutId).toBe('blank-page');
+    expect(b.spreads[3]!.frames).toEqual([]);
   });
 
   it('addSpread refuses to pass the paper maximum', () => {

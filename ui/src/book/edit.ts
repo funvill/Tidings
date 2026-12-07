@@ -11,7 +11,7 @@
 import { current, isDraft } from 'immer';
 import { BLURB_12, coverSize, maxPages } from './blurb';
 import { bookSpine } from './cover';
-import { applyLayout, inReadingOrder, layoutsFor, onSide, shuffleLayout, textOnSide, type LayoutDef } from './layouts';
+import { applyLayout, BLANK_LAYOUT, inReadingOrder, layoutsFor, onSide, shuffleLayout, textOnSide, type LayoutDef } from './layouts';
 import { pageCount, usedPhotoIds, type Book, type BookSettings, type Color, type Crop, type Frame, type Rect, type Spread, type TextBox, type TextStyle } from './model';
 import type { Handle } from './snap';
 
@@ -239,9 +239,10 @@ export function insertPhoto(
 ): { pushedOut: string | null } {
   const spread = findSpread(book, spreadId);
   const frames = framesOn(spread, side);
-  touch(spread);
   const at = Math.max(0, Math.min(index, frames.length));
+  // No frame to take it: nothing changes, so the page is not marked edited.
   if (at >= frames.length) return { pushedOut: photo.id };
+  touch(spread);
   let carry: { photoId: string; caption: string } | null = { photoId: photo.id, caption: '' };
   for (let i = at; i < frames.length && carry !== null; i++) {
     const frame = frames[i] as Frame;
@@ -471,13 +472,14 @@ export function setLocked(book: Book, spreadId: string, locked: boolean): void {
 
 // ------------------------------------------------------------------- spreads
 
+/** A blank page of the book, as the draft leaves padding: the draft may fill it (design section 6 does not count adding a spread as an edit by hand). */
 function blankSpread(): Spread {
   return {
     id: crypto.randomUUID(),
     frames: [],
     texts: [],
-    layoutId: null,
-    editedByHand: true,
+    layoutId: BLANK_LAYOUT,
+    editedByHand: false,
     locked: false,
     paper: { left: null, right: null },
   };

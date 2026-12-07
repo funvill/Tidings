@@ -8,10 +8,34 @@
 // from the plan with applyLayout, and every id is set from a counter.
 
 import { BLURB_12, maxPages, type Paper } from './blurb';
+import { LOW_DPI_ERROR, LOW_DPI_WARN, printedDpi } from './dpi';
 import { coverCrop } from './edit';
-import { applyLayout, inReadingOrder, type LayoutDef } from './layouts';
+import { applyLayout, BLANK_LAYOUT, inReadingOrder, type LayoutDef } from './layouts';
 import type { BookSettings, Rect, Spread, TextBox } from './model';
 import { mulberry32 } from './random';
+
+// ---------------------------------------------------------------- resolution
+
+/** The DPI a photo prints at, cropped to fill a frame of this size; Infinity when its size is not known. */
+export function dpiIn(photo: { width: number; height: number }, rect: Rect): number {
+  if (!(photo.width > 0 && photo.height > 0 && rect.w > 0 && rect.h > 0)) return Infinity;
+  return printedDpi(photo, coverCrop(photo.width, photo.height, rect.w, rect.h), rect);
+}
+
+/**
+ * The frame a photo goes in. A photo that would print below the export's
+ * blocking DPI there (LOW_DPI_ERROR) gets the frame shrunk about its centre
+ * to the size it prints well at (LOW_DPI_WARN): the draft never makes a page
+ * that stops the export. Any other frame is returned as it is.
+ */
+export function rectThatPrints(photo: { width: number; height: number }, rect: Rect): Rect {
+  const dpi = dpiIn(photo, rect);
+  if (dpi >= LOW_DPI_ERROR) return rect;
+  const k = dpi / LOW_DPI_WARN;
+  const w = rect.w * k;
+  const h = rect.h * k;
+  return { x: rect.x + (rect.w - w) / 2, y: rect.y + (rect.h - h) / 2, w, h };
+}
 
 export interface DraftOptions {
   seed: number;
@@ -89,8 +113,7 @@ const SWAP_SLACK = 0.05;
 const RUN_DAYS = 7;
 const LINE = 1.3;
 const TITLE_LAYOUT = 'title-page';
-/** The layout id of a spread that is only blank padding. */
-export const BLANK_LAYOUT = 'blank-page';
+export { BLANK_LAYOUT };
 
 // -------------------------------------------------------------------- dates
 
@@ -308,11 +331,12 @@ function aspect(p: DraftPhoto): number {
 /**
  * What kind of feature page a photo would get, if it were one; null when it
  * is an ordinary photo. A photo twice as wide as tall or more takes a spread,
- * whose shape is 2:1; a favourite of any other shape takes a page.
+ * whose shape is 2:1; a favourite of any other shape takes a page. A photo
+ * too small to print well (LOW_DPI_WARN) that large is no feature.
  */
-function featureKind(p: DraftPhoto, g: Gallery): Feature | null {
-  if (aspect(p) >= WIDE) return g.spread !== null ? 'spread' : null;
-  if (p.favourite && g.singles.length > 0) return 'single';
+function featureKind(p: DraftPhoto, g: Gallery, printsWell: (p: DraftPhoto, kind: Feature) => boolean): Feature | null {
+  if (aspect(p) >= WIDE) return g.spread !== null && printsWell(p, 'spread') ? 'spread' : null;
+  if (p.favourite && g.singles.length > 0 && printsWell(p, 'single')) return 'single';
   return null;
 }
 
@@ -333,9 +357,15 @@ function evenly<T>(items: readonly T[], k: number, offset: number): T[] {
  * other wide photos, then favourites, each kind picked evenly through the
  * book when not all of it fits.
  */
-function chooseFeatures(ordered: readonly DraftPhoto[], g: Gallery, cap: number, offset: number): Map<string, Feature> {
+function chooseFeatures(
+  ordered: readonly DraftPhoto[],
+  g: Gallery,
+  cap: number,
+  offset: number,
+  printsWell: (p: DraftPhoto, kind: Feature) => boolean,
+): Map<string, Feature> {
   const chosen = new Map<string, Feature>();
-  const kinds = ordered.map((p) => ({ p, kind: featureKind(p, g) })).filter((x) => x.kind !== null);
+  const kinds = ordered.map((p) => ({ p, kind: featureKind(p, g, printsWell) })).filter((x) => x.kind !== null);
   const tiers = [
     kinds.filter((x) => aspect(x.p) >= PANORAMA),
     kinds.filter((x) => aspect(x.p) >= WIDE && aspect(x.p) < PANORAMA),
@@ -614,8 +644,14 @@ function planOnce(
   const target = options.targetPages;
   const rng = mulberry32(options.seed);
   const offset = rng();
+  const largeRect = g.large === null ? undefined : frames.of(g.large, 'right', null)[0];
+  const spreadRect = g.spread === null ? undefined : frames.of(g.spread, 'spread', null)[0];
+  const printsWell = (p: DraftPhoto, kind: Feature) => {
+    const rect = kind === 'spread' ? spreadRect : largeRect;
+    return rect === undefined || dpiIn(p, rect) >= LOW_DPI_WARN;
+  };
   const pick = (cap: number) => {
-    const chosen = chooseFeatures(ordered, g, cap, offset);
+    const chosen = chooseFeatures(ordered, g, cap, offset, printsWell);
     for (const id of exclude) chosen.delete(id);
     return chosen;
   };
@@ -779,6 +815,8 @@ interface Fit {
   worst: number;
   /** The share of each photo cut away, summed, with a photo cut by over half counted as one more. */
   loss: number;
+  /** Photos that would print below the export's blocking DPI in their frame. */
+  low: number;
 }
 
 /** The share of a photo a crop cuts away, for a shape difference of `miss` (|ln ratio|), plus one when it is over half. */
@@ -808,7 +846,8 @@ function fit(def: LayoutDef, rects: readonly Rect[], photos: readonly DraftPhoto
   for (const p of photos) {
     if (!p.favourite || aspect(p) >= WIDE) continue;
     const f = bySize.find((i) => !favFrames.includes(i));
-    if (f === undefined || missIn(p, f) > BAD_FIT) continue;
+    // Nor when it is too small to print well there.
+    if (f === undefined || missIn(p, f) > BAD_FIT || dpiIn(p, rects[f] as Rect) < LOW_DPI_WARN) continue;
     favFrames.push(f);
     favourites.push(p);
     out[f] = p;
@@ -846,14 +885,16 @@ function fit(def: LayoutDef, rects: readonly Rect[], photos: readonly DraftPhoto
   let score = 0;
   let worst = 0;
   let loss = 0;
+  let low = 0;
   out.forEach((p, i) => {
     if (p === null) return;
     const miss = Math.abs(Math.log(aspect(p)) - shape(i));
     score += miss;
     worst = Math.max(worst, miss);
     loss += cropLoss(miss);
+    if (dpiIn(p, rects[i] as Rect) < LOW_DPI_ERROR) low++;
   });
-  return { def, photos: out, score, worst, loss };
+  return { def, photos: out, score, worst, loss, low };
 }
 
 class Drafter {
@@ -875,17 +916,19 @@ class Drafter {
 
   /**
    * The page for a favourite on its own: the large frame when it loses less
-   * than half there, otherwise the one-photo layout its shape fits best.
+   * than half there, otherwise the one-photo layout its shape fits best;
+   * only layouts it prints at the blocking DPI or more in. Null when there
+   * is none.
    */
   single(photo: DraftPhoto, side: 'left' | 'right', only: 'left' | 'right' | null): LayoutDef | null {
-    const miss = (def: LayoutDef) => {
-      const r = this.rectsOf(def, side, only)[0] as Rect;
-      return Math.abs(Math.log(aspect(photo)) - Math.log(r.w / r.h));
-    };
-    if (this.g.large !== null && miss(this.g.large) <= BAD_FIT) return this.g.large;
-    if (this.g.singles.length === 0) return null;
-    let best = this.g.singles[0] as LayoutDef;
-    for (const def of this.g.singles) if (miss(def) < miss(best) - 1e-9) best = def;
+    const rect = (def: LayoutDef) => this.rectsOf(def, side, only)[0] as Rect;
+    const miss = (def: LayoutDef) => Math.abs(Math.log(aspect(photo)) - Math.log(rect(def).w / rect(def).h));
+    const prints = (def: LayoutDef) => dpiIn(photo, rect(def)) >= LOW_DPI_ERROR;
+    if (this.g.large !== null && miss(this.g.large) <= BAD_FIT && prints(this.g.large)) return this.g.large;
+    const ok = this.g.singles.filter(prints);
+    if (ok.length === 0) return null;
+    let best = ok[0] as LayoutDef;
+    for (const def of ok) if (miss(def) < miss(best) - 1e-9) best = def;
     return best;
   }
 
@@ -902,7 +945,10 @@ class Drafter {
       const next = this.g.counts.find((c) => c > n) ?? (this.g.counts[this.g.counts.length - 1] as number);
       candidates = this.g.regular.filter((d) => d.frames.length === next);
     }
-    const fits = candidates.map((d) => fit(d, this.rectsOf(d, side, only), photos));
+    let fits = candidates.map((d) => fit(d, this.rectsOf(d, side, only), photos));
+    // No photo below the blocking DPI when a layout avoids it.
+    const sharp = fits.filter((f) => f.low === 0);
+    if (sharp.length > 0) fits = sharp;
     let pool = fits.filter((f) => f.worst <= BAD_FIT);
     if (pool.length === 0) pool = fits;
     const notFacing = pool.filter((f) => f.def.id !== facing);
@@ -923,6 +969,7 @@ class Drafter {
       if (p === null) return;
       placed.push(p);
       frame.photoId = p.id;
+      frame.rect = rectThatPrints(p, frame.rect);
       // A photo with no usable size is cropped as a square, never stretched.
       const sized = p.width > 0 && p.height > 0 && Number.isFinite(p.width / p.height);
       frame.crop = coverCrop(sized ? p.width : 1, sized ? p.height : 1, frame.rect.w, frame.rect.h);
@@ -1011,7 +1058,7 @@ export function makeDraft(
         }
         case 'single': {
           // A favourite is a feature only when the gallery has a one-photo layout.
-          const def = drafter.single(item.photo, side, only) as LayoutDef;
+          const def = drafter.single(item.photo, side, only) ?? (g.large ?? g.singles[0]) as LayoutDef;
           drafter.place(spread, side, def, only, [item.photo]);
           facing = def.id;
           break;

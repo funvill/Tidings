@@ -46,6 +46,9 @@ export interface LayoutDef {
 
 type Side = 'left' | 'right' | 'spread';
 
+/** The layout id of a spread that is only blank padding: no frames. */
+export const BLANK_LAYOUT = 'blank-page';
+
 const FOLD = BLURB_12.trim;
 const EDGE = 1e-6;
 /** A caption or footer line is this many times the caption size tall. */

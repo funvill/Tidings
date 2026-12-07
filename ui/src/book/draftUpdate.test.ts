@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { maxPages } from './blurb';
 import { DEFAULT_DRAFT, makeDraft, type DraftOptions, type DraftPhoto } from './draft';
 import { anotherVariation, draftOptionsOf, makeTheDraft, startAgain, updateDraft, type UpdateSummary } from './draftUpdate';
+import { addSpread, setFrameBorder, setPagePaper } from './edit';
 import { BUILT_IN_LAYOUTS, inReadingOrder } from './layouts';
 import { newBook, pageCount, readBook, usedPhotoIds, type Book, type Spread } from './model';
 
@@ -403,6 +404,23 @@ describe('anotherVariation', () => {
     expectSound(next);
   });
 
+  it('keeps picked page colours by page number and border choices by photo, on pages it lays out again (I5)', () => {
+    const list = photos(120, { days: 4 });
+    const book = structuredClone(drafted(list, opts({ seed: 7 })));
+    const black = { kind: 'black' } as const;
+    for (const i of [2, 3, 5, 8]) setPagePaper(book, book.spreads[i]!.id, 'left', black);
+    const frame = book.spreads[4]!.frames.find((f) => f.photoId !== null)!;
+    setFrameBorder(book, frame.id, false);
+    expect(book.spreads.some((s) => s.editedByHand)).toBe(false);
+
+    const blackPages = (b: Book) => b.spreads.flatMap((s, i) => (s.paper.left?.kind === 'black' ? [2 * i] : []));
+    const borderOf = (b: Book, photoId: string) => b.spreads.flatMap((s) => s.frames.filter((f) => f.photoId === photoId).map((f) => f.border));
+    for (const next of [anotherVariation(book, list, LAYOUTS).book, startAgain(book, list, LAYOUTS, opts({ seed: 9 })), makeTheDraft(book, list, LAYOUTS, opts({ seed: 3 }))]) {
+      expect(blackPages(next)).toEqual([4, 6, 10, 16]);
+      expect(borderOf(next, frame.photoId!)).toEqual([false]);
+    }
+  });
+
   it('keeps an edited title page first and a locked last page last, with no second title page', () => {
     const list = photos(50);
     let book = drafted(list);
@@ -524,6 +542,15 @@ describe('a kept last spread', () => {
 });
 
 describe('startAgain', () => {
+  it('gives no new frame or text the id an old one had, even with the same seed (Minor 4)', () => {
+    const list = photos(90);
+    const book = drafted(list);
+    const next = startAgain(book, [...list].reverse().slice(5), LAYOUTS, opts());
+    const pagesIds = (b: Book) => b.spreads.flatMap((s) => [s.id, ...s.frames.map((f) => f.id), ...s.texts.map((t) => t.id)]);
+    const old = new Set(pagesIds(book));
+    expect(pagesIds(next).filter((id) => old.has(id))).toEqual([]);
+  });
+
   it('replaces an edited spread but not a locked one', () => {
     const list = photos(90);
     let book = drafted(list);
@@ -581,6 +608,34 @@ describe('makeTheDraft', () => {
     expectSound(next);
     // Start again keeps only the locked one.
     expect(startAgain(book, list, LAYOUTS, opts()).spreads).not.toContain(typed);
+  });
+
+  it('fills a spread added with the strip\'s + rather than keeping it blank among the photos (I4)', () => {
+    const base = structuredClone(newBook('Kyoto', 'premium-matte'));
+    const added = addSpread(base, 3);
+    const book = deepFreeze(base);
+    const next = makeTheDraft(book, photos(30), LAYOUTS, opts());
+    expect(next.spreads.map((s) => s.id)).not.toContain(added);
+    expectNoGaps(next);
+  });
+
+  it('Update draft fills a spread added after a day’s pages instead of growing the book round it (I4)', () => {
+    // Sixty photos of each of two days: day 10 fills pages 2 to 11, so it ends on a right-hand page.
+    const old = [...onDays(60, [10], 'a'), ...onDays(60, [11], 'b')];
+    const book = structuredClone(drafted(old));
+    const ofDay = (s: Spread, prefix: string) => s.frames.some((f) => f.photoId?.startsWith(prefix) === true);
+    const end10 = book.spreads.findIndex((s) => ofDay(s, 'a') && !ofDay(book.spreads[book.spreads.indexOf(s) + 1]!, 'a'));
+    expect(ofDay(book.spreads[end10]!, 'b')).toBe(false);
+    const added = addSpread(book, end10);
+    const pagesBefore = pageCount(book);
+    // Twenty more photos of day 10, late in the day: more than its pages can take one more each.
+    const late = Array.from({ length: 20 }, (_, i) => photo(`n${i}`, { taken: `2026-04-10T21:${String(i).padStart(2, '0')}:00` }));
+    const { book: next } = updateDraft(book, [...old, ...late], LAYOUTS);
+    const spread = next.spreads.find((s) => s.id === added)!;
+    expect(spread.frames.filter((f) => f.photoId !== null).length).toBeGreaterThan(0);
+    expect(pageCount(next) - pagesBefore).toBeLessThanOrEqual(2);
+    expectNoGaps(next);
+    expectSound(next);
   });
 });
 

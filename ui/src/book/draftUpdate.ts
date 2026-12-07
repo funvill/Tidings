@@ -9,7 +9,8 @@
 // and photos always give the same result and no id is used twice.
 
 import { BLURB_12, maxPages } from './blurb';
-import { BLANK_LAYOUT, DEFAULT_DRAFT, footerFor, galleryOf, groupPhotos, makeDraft, orderPhotos, resolveGroupBy, type DraftOptions, type DraftPhoto } from './draft';
+import { LOW_DPI_ERROR } from './dpi';
+import { BLANK_LAYOUT, DEFAULT_DRAFT, dpiIn, footerFor, galleryOf, groupPhotos, makeDraft, orderPhotos, resolveGroupBy, rectThatPrints, type DraftOptions, type DraftPhoto } from './draft';
 import { coverCrop } from './edit';
 import { applyLayout, inReadingOrder, onSide, textOnSide, type LayoutDef } from './layouts';
 import { pageCount, usedPhotoIds, type Book, type BookSettings, type Frame, type Rect, type Spread } from './model';
@@ -257,9 +258,35 @@ function redraft(book: Book, photos: readonly DraftPhoto[], layouts: LayoutDef[]
   let out = assemble(run(target), false);
   if (out.length > most) out = assemble(run(freeTarget(maxPages(settings.paper))), true);
 
-  const ids = new Ids(options.seed, idsIn([...keptAll, book.cover]));
+  // Every id the book had is skipped, so no new frame takes an old frame's id (a selection would follow it).
+  const ids = new Ids(options.seed, idsIn([...spreads, book.cover]));
   for (const s of out) if (!kept(s)) ids.spread(s);
+  carryOver(spreads, out, kept);
   return { ...book, spreads: out, draft: { ...options } };
+}
+
+/**
+ * What the person chose on pages the draft lays out again, which are not
+ * edits by hand (section 6): each page's picked paper colour stays with its
+ * page number, and each photo's border choice goes with the photo. Kept
+ * spreads are not touched; the new spreads are the draft's own objects.
+ */
+function carryOver(before: readonly Spread[], after: Spread[], kept: (s: Spread) => boolean): void {
+  const paper = new Map<number, Spread['paper']['left']>();
+  const border = new Map<string, boolean>();
+  before.forEach((s, i) => {
+    if (i > 0 && s.paper.left !== null) paper.set(2 * i, s.paper.left);
+    if (i < before.length - 1 && s.paper.right !== null) paper.set(2 * i + 1, s.paper.right);
+    for (const f of s.frames) if (f.photoId !== null && f.border !== null && !border.has(f.photoId)) border.set(f.photoId, f.border);
+  });
+  after.forEach((s, i) => {
+    if (kept(s)) return;
+    s.paper = {
+      left: i > 0 ? (paper.get(2 * i) ?? s.paper.left) : s.paper.left,
+      right: i < after.length - 1 ? (paper.get(2 * i + 1) ?? s.paper.right) : s.paper.right,
+    };
+    for (const f of s.frames) if (f.photoId !== null && border.has(f.photoId)) f.border = border.get(f.photoId) as boolean;
+  });
 }
 
 function variationSummary(before: Book, after: Book, visible: readonly DraftPhoto[], kept: (s: Spread) => boolean): UpdateSummary {
@@ -342,6 +369,8 @@ interface Fit {
   photos: Array<DraftPhoto | null>;
   score: number;
   worst: number;
+  /** Photos that would print below the export's blocking DPI in their frame. */
+  low: number;
 }
 
 /** The work of one Update draft: the spreads as they change, copied when first changed. */
@@ -540,6 +569,7 @@ class Updater {
     const spread = this.mutable(page.index);
     const target = this.emptyFrames({ ...page, spread })[0] as Frame;
     target.photoId = photo.id;
+    target.rect = rectThatPrints(photo, target.rect);
     target.crop = coverCrop(photo.width, photo.height, target.rect.w, target.rect.h);
     target.caption = this.caption(photo);
     this.refreshFooter(spread, page.side);
@@ -569,13 +599,15 @@ class Updater {
     framesByShape.forEach((f, j) => (out[f] = byShape[j] ?? null));
     let score = 0;
     let worst = 0;
+    let low = 0;
     out.forEach((p, i) => {
       if (p === null) return;
       const miss = Math.abs(Math.log(aspect(p)) - shape(i));
       score += miss;
       worst = Math.max(worst, miss);
+      if (dpiIn(p, rects[i] as Rect) < LOW_DPI_ERROR) low++;
     });
-    return { def, photos: out, score, worst };
+    return { def, photos: out, score, worst, low };
   }
 
   /** The layout for these photos on a page: as many frames (else the next larger count), no photo badly cropped when another avoids it, the best match of shapes. */
@@ -586,7 +618,10 @@ class Updater {
       const next = this.counts.find((c) => c > n) ?? (this.counts[this.counts.length - 1] as number);
       candidates = this.regular.filter((d) => d.frames.length === next);
     }
-    const fits = candidates.map((d) => this.fit(d, this.rectsOf(d, side, only), photos));
+    let fits = candidates.map((d) => this.fit(d, this.rectsOf(d, side, only), photos));
+    // No photo below the blocking DPI when a layout avoids it.
+    const sharp = fits.filter((f) => f.low === 0);
+    if (sharp.length > 0) fits = sharp;
     let pool = fits.filter((f) => f.worst <= BAD_FIT);
     if (pool.length === 0) pool = fits;
     let best: Fit | null = null;
@@ -616,6 +651,7 @@ class Updater {
       if (p === null) return;
       const before = was.get(p.id);
       frame.photoId = p.id;
+      frame.rect = rectThatPrints(p, frame.rect);
       frame.crop = coverCrop(p.width, p.height, frame.rect.w, frame.rect.h);
       frame.caption = before !== undefined ? before.caption : this.caption(p);
       frame.border = before?.border ?? null;

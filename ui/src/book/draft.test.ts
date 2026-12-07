@@ -446,7 +446,8 @@ describe('makeDraft: order and groups', () => {
 describe('makeDraft: features', () => {
   it('a favourite gets a large page to itself', () => {
     const photos = library(40, 51, 1);
-    photos[17]!.favourite = true;
+    // Big enough to print well that large (a small favourite gets no page of its own).
+    photos[17] = { ...photos[17]!, favourite: true, width: 3000, height: 2000 };
     const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
     const page = pagesOf(r).find((p) => photosOn(p).includes('p17'))!;
     expect(photosOn(page)).toEqual(['p17']);
@@ -521,7 +522,7 @@ describe('makeDraft: features', () => {
 
   it('a photo alone on its page that loses over half in the large frame gets the best one-photo layout', () => {
     // Six tall favourites on six days: five can be features, the sixth is an ordinary photo alone on its page.
-    const photos = Array.from({ length: 6 }, (_, i) => photo(`t${i}`, { width: 1000, height: 3000, favourite: true, taken: `2026-04-1${i}T09:00:00` }));
+    const photos = Array.from({ length: 6 }, (_, i) => photo(`t${i}`, { width: 2000, height: 6000, favourite: true, taken: `2026-04-1${i}T09:00:00` }));
     const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ groupBy: 'day' }), TITLE);
     for (const page of pagesOf(r)) if (photosOn(page).length === 1) expect(layoutOf(page)).toBe('full-page');
   });
@@ -537,7 +538,7 @@ describe('makeDraft: features', () => {
 
   it('a favourite too tall for the large frame gets the best single-photo page', () => {
     const photos = library(30, 56, 1);
-    photos[8] = photo('tall', { width: 1000, height: 3000, taken: photos[8]!.taken, favourite: true });
+    photos[8] = photo('tall', { width: 2000, height: 6000, taken: photos[8]!.taken, favourite: true });
     const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
     const page = pagesOf(r).find((p) => photosOn(p).includes('tall'))!;
     expect(photosOn(page)).toEqual(['tall']);
