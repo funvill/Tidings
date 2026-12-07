@@ -22,6 +22,8 @@ export interface DraftOptions {
   titlePage: boolean;
   captionsFromTitles: boolean;
   footerFromPhotos: boolean;
+  /** What every id in the draft starts with, so ids stay unique across drafts. Absent: "draft-" and the seed. */
+  idPrefix?: string;
 }
 
 export const DEFAULT_DRAFT: DraftOptions = {
@@ -68,6 +70,10 @@ const AUTO_DAY_SPAN = 62;
 const BAD_FIT = Math.log(2);
 /** Layouts that fit within this much per photo of the best are equally good; the seed picks among them. */
 const NEAR_TIE = 0.1;
+/** What one photo a page more or fewer than the even deal costs, against the crops it saves (as share of a photo). */
+const UNEVEN = 0.08;
+/** The most the seed adds to a page's cost, to break ties between page breaks. */
+const TIE_BREAK = 0.02;
 /** A swap that puts photos back in date order may cost this much shape mismatch (as |ln ratio|): about the gap's effect on a frame. */
 const SWAP_SLACK = 0.05;
 /** A footer names the days when they span at most this many; otherwise the months. */
@@ -254,13 +260,15 @@ function dealCounts(count: number, pages: number, available: readonly number[], 
 
 // ----------------------------------------------------------------- features
 
-type Feature = 'large' | 'full' | 'spread';
+/** A feature page: one photo on a page of its own, or one across a spread. */
+type Feature = 'single' | 'spread';
 
 interface Gallery {
   regular: LayoutDef[];
   counts: number[];
+  /** Page layouts of one frame, bleeding ones too: where a favourite may go. */
+  singles: LayoutDef[];
   large: LayoutDef | null;
-  full: LayoutDef | null;
   spread: LayoutDef | null;
   pad: LayoutDef;
 }
@@ -271,23 +279,26 @@ function galleryOf(layouts: readonly LayoutDef[]): Gallery {
   const counts = [...new Set(regular.map((d) => d.frames.length))].sort((a, b) => a - b);
   const byId = (id: string) => layouts.find((d) => d.id === id);
   const one = (d: LayoutDef) => d.frames.length === 1;
+  const singles = layouts.filter((d) => d.scope === 'page' && one(d));
   const large = byId('large') ?? regular.find(one) ?? null;
-  const full = byId('full-page') ?? layouts.find((d) => d.scope === 'page' && d.bleed && one(d)) ?? large;
   const spread = byId('spread-full') ?? layouts.find((d) => d.scope === 'spread' && one(d)) ?? null;
   const pad = large ?? [...regular].sort((a, b) => a.frames.length - b.frames.length)[0]!;
-  return { regular, counts, large, full, spread, pad };
+  return { regular, counts, singles, large, spread, pad };
 }
 
+/** Width over height; a photo with no usable size is square. */
 function aspect(p: DraftPhoto): number {
   return p.width > 0 && p.height > 0 && Number.isFinite(p.width / p.height) ? p.width / p.height : 1;
 }
 
-/** What kind of feature page a photo would get, if it were one; null when it is an ordinary photo. */
+/**
+ * What kind of feature page a photo would get, if it were one; null when it
+ * is an ordinary photo. A photo twice as wide as tall or more takes a spread,
+ * whose shape is 2:1; a favourite of any other shape takes a page.
+ */
 function featureKind(p: DraftPhoto, g: Gallery): Feature | null {
-  const a = aspect(p);
-  if (a >= PANORAMA && g.spread !== null) return 'spread';
-  if (a >= PANORAMA && g.full !== null) return 'full';
-  if ((a >= WIDE || p.favourite) && g.large !== null) return 'large';
+  if (aspect(p) >= WIDE) return g.spread !== null ? 'spread' : null;
+  if (p.favourite && g.singles.length > 0) return 'single';
   return null;
 }
 
@@ -310,11 +321,11 @@ function evenly<T>(items: readonly T[], k: number, offset: number): T[] {
  */
 function chooseFeatures(ordered: readonly DraftPhoto[], g: Gallery, cap: number, offset: number): Map<string, Feature> {
   const chosen = new Map<string, Feature>();
-  const kinds = ordered.map((p) => ({ p, kind: featureKind(p, g) }));
+  const kinds = ordered.map((p) => ({ p, kind: featureKind(p, g) })).filter((x) => x.kind !== null);
   const tiers = [
-    kinds.filter((x) => aspect(x.p) >= PANORAMA && x.kind !== null),
-    kinds.filter((x) => aspect(x.p) >= WIDE && aspect(x.p) < PANORAMA && x.kind !== null),
-    kinds.filter((x) => aspect(x.p) < WIDE && x.kind !== null),
+    kinds.filter((x) => aspect(x.p) >= PANORAMA),
+    kinds.filter((x) => aspect(x.p) >= WIDE && aspect(x.p) < PANORAMA),
+    kinds.filter((x) => aspect(x.p) < WIDE),
   ];
   let budget = Math.max(0, cap);
   for (const tier of tiers) {
@@ -333,12 +344,111 @@ function featureCost(features: Map<string, Feature>): number {
   return total;
 }
 
+// ------------------------------------------------------------------- frames
+
+type Side = 'left' | 'right' | 'spread';
+
+/** The frames each layout makes, as applyLayout makes them with these settings. */
+class FrameCache {
+  private readonly cache = new Map<string, Rect[]>();
+  constructor(private readonly settings: BookSettings) {}
+
+  of(def: LayoutDef, side: Side, only: 'left' | 'right' | null): Rect[] {
+    const key = `${def.id}\u0000${side}`;
+    let rects = this.cache.get(key);
+    if (rects === undefined) {
+      const trial = blankSpread();
+      applyLayout(trial, side, def, this.settings, def.scope === 'spread' ? null : only);
+      rects = trial.frames.map((f) => f.rect);
+      this.cache.set(key, rects);
+    }
+    return rects;
+  }
+}
+
+function blankSpread(): Spread {
+  return { id: '', frames: [], texts: [], layoutId: null, editedByHand: false, locked: false, paper: { left: null, right: null } };
+}
+
+/** A number in [0, 1) from three integers: the seed's tie-break for a page break. */
+function hash3(a: number, b: number, c: number): number {
+  let h = (a ^ Math.imul(b, 0x9e3779b1) ^ Math.imul(c, 0x85ebca77)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x7feb352d);
+  h = Math.imul(h ^ (h >>> 15), 0x846ca68b);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/**
+ * How many photos each of a group's pages holds. It starts from the even
+ * deal; then, keeping the number of pages, a page may hold one photo more or
+ * less (never more than the aim allows) when that lets the pages' photos fit
+ * their layouts' frames with less cropped away. Each step from even costs a
+ * little, so the deal stays even unless the crops gain more; the seed breaks
+ * ties.
+ */
+function dealByFit(photos: readonly DraftPhoto[], pages: number, g: Gallery, frames: FrameCache, aim: number, seed: number, phase: number): number[] {
+  const base = dealCounts(photos.length, pages, g.counts, phase);
+  if (base.length <= 1 || base.some((c) => !g.counts.includes(c))) return base;
+  const lo = Math.min(...base);
+  const hi = Math.max(...base);
+  const upper = Math.max(hi, Math.min(hi + 1, Math.ceil(aim)));
+  const allowed = g.counts.filter((c) => c >= Math.max(1, lo - 1) && c <= upper);
+  const p = base.length;
+  const m = photos.length;
+  const avg = m / p;
+  const memo = new Map<number, number>();
+  const pageCost = (from: number, n: number): number => {
+    const key = from * 1024 + n;
+    let v = memo.get(key);
+    if (v === undefined) {
+      const here = photos.slice(from, from + n);
+      let best = Infinity;
+      for (const def of g.regular) {
+        if (def.frames.length === n) best = Math.min(best, fit(def, frames.of(def, 'right', null), here).loss);
+      }
+      v = best + UNEVEN * Math.abs(n - avg) + TIE_BREAK * hash3(seed, from, n);
+      memo.set(key, v);
+    }
+    return v;
+  };
+  const width = m + 1;
+  const cost = new Float64Array((p + 1) * width).fill(Infinity);
+  const took = new Int32Array((p + 1) * width);
+  cost[0] = 0;
+  for (let j = 1; j <= p; j++) {
+    for (let i = 1; i <= m; i++) {
+      let best = Infinity;
+      let pick = 0;
+      for (const c of allowed) {
+        if (c > i) break;
+        const before = cost[(j - 1) * width + i - c] as number;
+        if (before === Infinity) continue;
+        const v = before + pageCost(i - c, c);
+        if (v < best) {
+          best = v;
+          pick = c;
+        }
+      }
+      cost[j * width + i] = best;
+      took[j * width + i] = pick;
+    }
+  }
+  if (cost[p * width + m] === Infinity) return base;
+  const counts: number[] = [];
+  for (let j = p, i = m; j > 0; j--) {
+    const c = took[j * width + i] as number;
+    counts.push(c);
+    i -= c;
+  }
+  return counts.reverse();
+}
+
 // --------------------------------------------------------------------- plan
 
 type PageItem =
   | { kind: 'title' }
   | { kind: 'photos'; photos: DraftPhoto[] }
-  | { kind: 'large' | 'full' | 'spread'; photo: DraftPhoto }
+  | { kind: 'single' | 'spread'; photo: DraftPhoto }
   /** The right-hand page of a spread a panorama covers. */
   | { kind: 'covered' }
   | { kind: 'empty' };
@@ -349,34 +459,36 @@ function spreadFits(p: number, n: number): boolean {
 }
 
 /**
- * One group's pages, from page `start`, in at most `budget` pages. Features
- * sit among the ordinary pages where their date puts them. A panorama that
- * cannot start a spread swaps with the ordinary page after it, or else
- * becomes a full page and its other page goes to the ordinary photos.
+ * One group's pages, from page `start`, in at most `budget` pages, of which
+ * `wanted` are for its ordinary photos. Features sit among the ordinary pages
+ * where their date puts them. A wide photo that cannot start a spread swaps
+ * with the ordinary page after it, or else joins the ordinary photos, where
+ * it takes the widest frame of its page.
  */
 function layGroup(
   photos: readonly DraftPhoto[],
   features: Map<string, Feature>,
   budget: number,
+  wanted: number,
   start: number,
   bookPages: number,
-  counts: readonly number[],
-  phase: number,
+  aim: number,
+  deal: (regular: DraftPhoto[], pages: number) => number[],
 ): { items: PageItem[]; used: number } {
   const fallback = new Set<string>();
   for (;;) {
-    const kindOf = (p: DraftPhoto): Feature | undefined => {
-      const kind = features.get(p.id);
-      return kind === 'spread' && fallback.has(p.id) ? 'full' : kind;
-    };
+    const kindOf = (p: DraftPhoto): Feature | undefined => (fallback.has(p.id) ? undefined : features.get(p.id));
     let featPages = 0;
     for (const p of photos) {
       const kind = kindOf(p);
       if (kind !== undefined) featPages += cost(kind);
     }
     const regular = photos.filter((p) => kindOf(p) === undefined);
-    const regularPages = Math.min(regular.length, Math.max(regular.length > 0 ? 1 : 0, budget - featPages));
-    const perPage = dealCounts(regular.length, regularPages, counts, phase);
+    const regularPages = Math.min(
+      regular.length,
+      Math.max(regular.length > 0 ? 1 : 0, Math.min(budget - featPages, Math.max(wanted, Math.ceil(regular.length / aim)))),
+    );
+    const perPage = deal(regular, regularPages);
     const pages: Array<{ start: number; photos: DraftPhoto[] }> = [];
     let at = 0;
     for (const n of perPage) {
@@ -441,42 +553,49 @@ interface Plan {
   notPlaced: string[];
 }
 
-function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, paper: Paper): Plan {
+function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, paper: Paper, frames: FrameCache): Plan {
   const ordered = orderPhotos(photos);
   const mode = resolveGroupBy(photos, options.groupBy);
   const title = options.titlePage ? 1 : 0;
-  const density = cleanDensity(options.density);
   const most = g.counts[g.counts.length - 1] as number;
-  // The count a page aims for: the fullest a layout has that is not over the density.
-  const aim = [...g.counts].reverse().find((c) => c <= density) ?? (g.counts[0] as number);
+  // Photos a page aims for: the density, when layouts hold the counts either
+  // side of it; otherwise the fullest count a layout has that is not over it.
+  const density = cleanDensity(options.density);
+  const aim =
+    g.counts.includes(Math.floor(density)) && g.counts.includes(Math.ceil(density))
+      ? density
+      : ([...g.counts].reverse().find((c) => c <= density) ?? (g.counts[0] as number));
   const target = options.targetPages;
   const rng = mulberry32(options.seed);
   const offset = rng();
 
+  let groups = groupPhotos(ordered, mode);
+  let features = new Map<string, Feature>();
+  const regularOf = (group: readonly DraftPhoto[]) => group.filter((p) => !features.has(p.id)).length;
+  const byAim = () => groups.reduce((sum, group) => sum + Math.ceil(regularOf(group) / aim), 0);
+
   // The page count, and the features within a quarter of it.
   let bookPages: number;
-  let features: Map<string, Feature>;
   let usable: number;
   if (target !== null && Number.isFinite(target)) {
     bookPages = clampPages(target, paper);
     features = chooseFeatures(ordered, g, Math.floor(bookPages * FEATURE_SHARE), offset);
     usable = bookPages - title;
   } else {
+    // Each group is sized on its own, so a busy day is not pushed over the aim.
     bookPages = suggestPages(ordered.length, aim, paper);
     features = chooseFeatures(ordered, g, Math.floor(bookPages * FEATURE_SHARE), offset);
     for (let i = 0; i < 8; i++) {
-      const wanted = clampPages(title + featureCost(features) + Math.ceil((ordered.length - features.size) / aim), paper);
+      const wanted = clampPages(title + featureCost(features) + byAim(), paper);
       if (wanted === bookPages) break;
       bookPages = wanted;
       features = chooseFeatures(ordered, g, Math.floor(bookPages * FEATURE_SHARE), offset);
     }
-    const natural = featureCost(features) + Math.ceil((ordered.length - features.size) / aim);
+    const natural = featureCost(features) + byAim();
     // A small set is not spread thinner than the density just to fill the 20-page minimum.
-    usable = title + natural >= MIN_PAGES - 1 ? bookPages - title : natural;
+    usable = Math.min(bookPages - title, title + natural >= MIN_PAGES - 1 ? bookPages - title : natural);
   }
 
-  let groups = groupPhotos(ordered, mode);
-  const regularOf = (group: readonly DraftPhoto[]) => group.filter((p) => !features.has(p.id)).length;
   const needed = () => groups.reduce((sum, group) => sum + Math.ceil(regularOf(group) / most), 0);
   const regularPages = () => usable - featureCost(features);
   /** Joins the two neighbouring groups with the fewest ordinary photos between them. */
@@ -516,9 +635,12 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
   }
 
   // Pages to each group in proportion to its size: each group starts with
-  // what it needs, and each further page goes to the group most crowded now.
+  // the pages its photos need at the aim (or, when the book is too small for
+  // that, at the densest layouts), and each further page goes to the group
+  // most crowded now.
   const regular = groups.map(regularOf);
-  const share = regular.map((r) => Math.ceil(r / most));
+  const atAim = regular.map((r) => Math.ceil(r / aim));
+  const share = atAim.reduce((a, b) => a + b, 0) <= regularPages() ? atAim : regular.map((r) => Math.ceil(r / most));
   let spare = regularPages() - share.reduce((a, b) => a + b, 0);
   while (spare > 0) {
     let best = -1;
@@ -540,7 +662,9 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
       if (kind !== undefined) featPages += cost(kind);
     }
     const budget = (share[i] as number) + featPages + carry;
-    const laid = layGroup(group, features, budget, pages.length + 1, bookPages, g.counts, rng());
+    const phase = rng();
+    const deal = (list: DraftPhoto[], n: number) => dealByFit(list, n, g, frames, aim, options.seed, phase);
+    const laid = layGroup(group, features, budget, (share[i] as number) + carry, pages.length + 1, bookPages, aim, deal);
     pages.push(...laid.items);
     carry = budget - laid.used;
   });
@@ -550,18 +674,20 @@ function plan(photos: readonly DraftPhoto[], g: Gallery, options: DraftOptions, 
 
 // ------------------------------------------------------------------- layout
 
-type Side = 'left' | 'right' | 'spread';
-
 interface Fit {
   def: LayoutDef;
   /** The photo for each of the layout's frames, in the layout's order; null leaves it empty. */
   photos: Array<DraftPhoto | null>;
+  /** The sum of the photos' shape differences from their frames (|ln ratio|). */
   score: number;
   worst: number;
+  /** The share of each photo cut away, summed, with a photo cut by over half counted as one more. */
+  loss: number;
 }
 
-function blankSpread(): Spread {
-  return { id: '', frames: [], texts: [], layoutId: null, editedByHand: false, locked: false, paper: { left: null, right: null } };
+/** The share of a photo a crop cuts away, for a shape difference of `miss` (|ln ratio|), plus one when it is over half. */
+function cropLoss(miss: number): number {
+  return 1 - Math.exp(-miss) + (miss > BAD_FIT ? 1 : 0);
 }
 
 /**
@@ -576,8 +702,9 @@ function fit(def: LayoutDef, rects: readonly Rect[], photos: readonly DraftPhoto
   const area = (i: number) => (rects[i] as Rect).w * (rects[i] as Rect).h;
   const out: Array<DraftPhoto | null> = rects.map(() => null);
 
-  const favourites = photos.filter((p) => p.favourite);
-  const others = photos.filter((p) => !p.favourite);
+  // A wide favourite is better served by the widest frame, which the matching by shape gives it.
+  const favourites = photos.filter((p) => p.favourite && aspect(p) < WIDE);
+  const others = photos.filter((p) => !favourites.includes(p));
   const bySize = [...frames].sort((a, b) => area(b) - area(a) || frames.indexOf(a) - frames.indexOf(b));
   const favFrames = bySize.slice(0, favourites.length);
   favourites.forEach((p, k) => (out[favFrames[k] as number] = p));
@@ -601,6 +728,7 @@ function fit(def: LayoutDef, rects: readonly Rect[], photos: readonly DraftPhoto
         const pa = out[fa] as DraftPhoto;
         const pb = out[fb] as DraftPhoto;
         if ((order.get(pa) as number) < (order.get(pb) as number)) continue;
+        if (aspect(pa) >= WIDE || aspect(pb) >= WIDE) continue;
         if (miss(pa, fb) + miss(pb, fa) - miss(pa, fa) - miss(pb, fb) > SWAP_SLACK) continue;
         out[fa] = pb;
         out[fb] = pa;
@@ -611,39 +739,47 @@ function fit(def: LayoutDef, rects: readonly Rect[], photos: readonly DraftPhoto
 
   let score = 0;
   let worst = 0;
+  let loss = 0;
   out.forEach((p, i) => {
     if (p === null) return;
     const miss = Math.abs(Math.log(aspect(p)) - shape(i));
     score += miss;
     worst = Math.max(worst, miss);
+    loss += cropLoss(miss);
   });
-  return { def, photos: out, score, worst };
+  return { def, photos: out, score, worst, loss };
 }
 
 class Drafter {
   private readonly rng: () => number;
-  private readonly rects = new Map<string, Rect[]>();
 
   constructor(
     private readonly g: Gallery,
     private readonly settings: BookSettings,
     private readonly options: DraftOptions,
+    private readonly frames: FrameCache,
   ) {
     // A stream of its own, so the plan's draws do not shift the layouts'.
     this.rng = mulberry32(options.seed ^ 0x5bd1e995);
   }
 
-  /** The frames a layout makes on a side, as applyLayout makes them. */
   private rectsOf(def: LayoutDef, side: Side, only: 'left' | 'right' | null): Rect[] {
-    const key = `${def.id}\u0000${side}`;
-    let rects = this.rects.get(key);
-    if (rects === undefined) {
-      const trial = blankSpread();
-      applyLayout(trial, side, def, this.settings, def.scope === 'spread' ? null : only);
-      rects = trial.frames.map((f) => f.rect);
-      this.rects.set(key, rects);
-    }
-    return rects;
+    return this.frames.of(def, side, only);
+  }
+
+  /**
+   * The page for a favourite on its own: the large frame when it loses less
+   * than half there, otherwise the one-photo layout its shape fits best.
+   */
+  single(photo: DraftPhoto, side: 'left' | 'right', only: 'left' | 'right' | null): LayoutDef {
+    const miss = (def: LayoutDef) => {
+      const r = this.rectsOf(def, side, only)[0] as Rect;
+      return Math.abs(Math.log(aspect(photo)) - Math.log(r.w / r.h));
+    };
+    if (this.g.large !== null && miss(this.g.large) <= BAD_FIT) return this.g.large;
+    let best = this.g.singles[0] as LayoutDef;
+    for (const def of this.g.singles) if (miss(def) < miss(best) - 1e-9) best = def;
+    return best;
   }
 
   /**
@@ -680,7 +816,9 @@ class Drafter {
       if (p === null) return;
       placed.push(p);
       frame.photoId = p.id;
-      frame.crop = coverCrop(p.width, p.height, frame.rect.w, frame.rect.h);
+      // A photo with no usable size is cropped as a square, never stretched.
+      const sized = p.width > 0 && p.height > 0 && Number.isFinite(p.width / p.height);
+      frame.crop = coverCrop(sized ? p.width : 1, sized ? p.height : 1, frame.rect.w, frame.rect.h);
       frame.caption = this.options.captionsFromTitles ? p.title : '';
     });
     if (this.options.footerFromPhotos && placed.length > 0) {
@@ -695,18 +833,22 @@ class Drafter {
     const w = trim - 2 * margin;
     const headingSize = textStyle.size * 2;
     const headingH = headingSize * LINE * 2;
-    const heading: TextBox = {
-      id: '',
-      rect: { x, y: trim * 0.4 - headingH, w, h: headingH },
-      text: title.title,
-      style: { ...textStyle, bold: true, size: headingSize, align: 'centre' },
-      role: 'heading',
-    };
-    spread.texts.push(heading);
+    const top = trim * 0.4 - headingH;
+    // An empty title makes no heading box.
+    if (title.title.trim() !== '') {
+      const heading: TextBox = {
+        id: '',
+        rect: { x, y: top, w, h: headingH },
+        text: title.title,
+        style: { ...textStyle, bold: true, size: headingSize, align: 'centre' },
+        role: 'heading',
+      };
+      spread.texts.push(heading);
+    }
     if (title.subtitle.trim() !== '') {
       spread.texts.push({
         id: '',
-        rect: { x, y: heading.rect.y + headingH + textStyle.size, w, h: textStyle.size * LINE * 2 },
+        rect: { x, y: top + headingH + textStyle.size, w, h: textStyle.size * LINE * 2 },
         text: title.subtitle,
         style: { ...textStyle, align: 'centre' },
         role: 'free',
@@ -730,9 +872,10 @@ export function makeDraft(
   title: { title: string; subtitle: string },
 ): DraftResult {
   const g = galleryOf(layouts);
-  const { pages, notPlaced } = plan(photos, g, options, settings.paper);
+  const frames = new FrameCache(settings);
+  const { pages, notPlaced } = plan(photos, g, options, settings.paper, frames);
   const pageCount = pages.length;
-  const drafter = new Drafter(g, settings, options);
+  const drafter = new Drafter(g, settings, options, frames);
   const last = pageCount / 2;
   const spreads: Spread[] = [];
   for (let s = 0; s <= last; s++) {
@@ -752,9 +895,8 @@ export function makeDraft(
           facing = chosen.def.id;
           break;
         }
-        case 'large':
-        case 'full': {
-          const def = (item.kind === 'large' ? g.large : g.full) as LayoutDef;
+        case 'single': {
+          const def = drafter.single(item.photo, side, only);
           drafter.place(spread, side, def, only, [item.photo]);
           facing = def.id;
           break;
@@ -774,7 +916,7 @@ export function makeDraft(
   }
 
   // Ids from a counter, so the same seed gives the same book.
-  const prefix = `draft-${(options.seed >>> 0).toString(36)}`;
+  const prefix = options.idPrefix ?? `draft-${(options.seed >>> 0).toString(36)}`;
   let next = 0;
   spreads.forEach((spread, i) => {
     spread.id = `${prefix}-s${i}`;

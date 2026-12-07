@@ -129,11 +129,29 @@ function checkInvariants(photos: DraftPhoto[], result: DraftResult, paper: Paper
   const pages = pagesOf(result);
   let emptySeen = false;
   for (const page of pages) {
-    const isTitle = page.number === 1 && page.spread.texts.some((t) => t.role === 'heading');
+    // A title page (with or without its heading) holds no frames.
+    const isTitle = page.number === 1 && page.frames.length === 0;
     if (isTitle) continue;
     const has = photosOn(page).length > 0;
     if (!has) emptySeen = true;
     else expect(emptySeen, `${label}: page ${page.number} has photos after an empty page`).toBe(false);
+  }
+}
+
+/** The aim a page holds, at most: the density, rounded up, and never more than 8 (the layouts run 1 to 8 without a gap). */
+const aimOf = (density: number) => Math.ceil(Math.min(density, 8));
+
+/**
+ * With no target and room on the paper: no ordinary page holds more than the
+ * aim, and no page with photos leaves a frame empty.
+ */
+function checkUntargeted(r: DraftResult, density: number, paper: Paper, label: string): void {
+  if (r.pageCount >= maxPages(paper)) return;
+  for (const page of pagesOf(r)) {
+    const here = photosOn(page);
+    if (here.length === 0) continue;
+    expect(here.length, `${label}: page ${page.number} over the aim`).toBeLessThanOrEqual(aimOf(density));
+    expect(page.frames.length, `${label}: page ${page.number} leaves frames empty`).toBe(here.length);
   }
 }
 
@@ -210,6 +228,33 @@ describe('makeDraft: small books', () => {
     expect(makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ targetPages: 31 }), TITLE).pageCount).toBe(32);
     expect(makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ targetPages: 900 }), TITLE).pageCount).toBe(240);
     expect(makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ targetPages: 4 }), TITLE).pageCount).toBe(20);
+  });
+
+  it('deals a roomy density as pages of 2 and 3', () => {
+    const photos = Array.from({ length: 25 }, (_, i) => photo(`p${i}`, { taken: dayStamp(0, i % 24) }));
+    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ density: 2.5, groupBy: 'none' }), TITLE);
+    const counts = pagesOf(r).map((p) => photosOn(p).length).filter((n) => n > 0);
+    expect(counts).toHaveLength(10);
+    for (const n of counts) expect([2, 3]).toContain(n);
+  });
+
+  it('an empty title makes no heading box', () => {
+    const r = makeDraft([photo('a')], SETTINGS, BUILT_IN_LAYOUTS, opts(), { title: ' ', subtitle: '' });
+    expect(r.spreads[0]!.texts).toEqual([]);
+    expect(photosOn(pagesOf(r)[1]!)).toEqual(['a']);
+  });
+
+  it('treats a photo with no size as square, never stretching it', () => {
+    const r = makeDraft([photo('a', { width: 0, height: 0 }), photo('b', { width: 3000, height: 0 })], SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
+    for (const f of r.spreads.flatMap((s) => s.frames)) {
+      if (f.photoId === null) continue;
+      expect((f.crop!.w / f.crop!.h)).toBeCloseTo(f.rect.w / f.rect.h, 6);
+    }
+  });
+
+  it('takes an id prefix', () => {
+    const r = makeDraft(library(20, 5), SETTINGS, BUILT_IN_LAYOUTS, { ...opts(), idPrefix: 'v2' }, TITLE);
+    for (const s of r.spreads) for (const id of [s.id, ...s.frames.map((f) => f.id), ...s.texts.map((t) => t.id)]) expect(id.startsWith('v2-')).toBe(true);
   });
 
   it('spreads the photos over every page of a larger target', () => {
@@ -367,26 +412,42 @@ describe('makeDraft: features', () => {
     checkInvariants(photos, r, 'premium-matte', 'pano');
   });
 
-  it('a panorama that would start on a right-hand page still gets a spread or a full page', () => {
-    for (let at = 0; at < 14; at++) {
-      const photos = library(14, 53, 1);
-      photos[at] = photo('pano', { width: 6000, height: 2000, taken: photos[at]!.taken });
-      const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ density: 2.5 }), TITLE);
+  it('a panorama that cannot start a spread goes in the widest frame of an ordinary page', () => {
+    let widest = 0;
+    for (let before = 1; before <= 12; before++) {
+      // The panorama comes last, so no ordinary page follows it to swap with.
+      const photos = [...library(before, 53, 1), photo('pano', { width: 6000, height: 2000, taken: '2026-12-31T23:00:00' })];
+      const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts({ density: 2.5, groupBy: 'none' }), TITLE);
       const spread = r.spreads.find((s) => s.frames.some((f) => f.photoId === 'pano'))!;
-      expect(['spread-full', 'full-page']).toContain(
-        spread.layoutId === 'spread-full' ? 'spread-full' : layoutOf(pagesOf(r).find((p) => photosOn(p).includes('pano'))!),
-      );
-      checkInvariants(photos, r, 'premium-matte', `pano at ${at}`);
+      if (spread.layoutId !== 'spread-full') {
+        const page = pagesOf(r).find((p) => photosOn(p).includes('pano'))!;
+        expect(photosOn(page).length, `after ${before}`).toBeGreaterThan(1);
+        const aspectOf = (f: Frame) => f.rect.w / f.rect.h;
+        const frame = page.frames.find((f) => f.photoId === 'pano')!;
+        expect(aspectOf(frame), `after ${before}`).toBeCloseTo(Math.max(...page.frames.map(aspectOf)), 6);
+        widest++;
+      }
+      checkInvariants(photos, r, 'premium-matte', `pano after ${before}`);
     }
+    expect(widest).toBeGreaterThan(0);
   });
 
-  it('a 2:1 photo gets a large page', () => {
+  it('a 2:1 photo gets a whole spread', () => {
     const photos = library(30, 54, 1);
-    photos[5] = photo('wide', { width: 4000, height: 2000, taken: photos[5]!.taken });
+    photos[5] = photo('wide', { width: 4400, height: 2000, taken: photos[5]!.taken });
     const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
-    const page = pagesOf(r).find((p) => photosOn(p).includes('wide'))!;
-    expect(photosOn(page)).toEqual(['wide']);
-    expect(layoutOf(page)).toBe('large');
+    const spread = r.spreads.find((s) => s.frames.some((f) => f.photoId === 'wide'))!;
+    expect(spread.layoutId).toBe('spread-full');
+    expect(spread.frames).toHaveLength(1);
+  });
+
+  it('a favourite too tall for the large frame gets the best single-photo page', () => {
+    const photos = library(30, 56, 1);
+    photos[8] = photo('tall', { width: 1000, height: 3000, taken: photos[8]!.taken, favourite: true });
+    const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
+    const page = pagesOf(r).find((p) => photosOn(p).includes('tall'))!;
+    expect(photosOn(page)).toEqual(['tall']);
+    expect(layoutOf(page)).toBe('full-page');
   });
 
   it('caps feature pages at a quarter of the book; the rest take the largest frame on their page', () => {
@@ -583,6 +644,7 @@ describe('makeDraft: properties', () => {
         const settings = settingsFor(paper);
         const r = makeDraft(photos, settings, BUILT_IN_LAYOUTS, o, TITLE);
         checkInvariants(photos, r, paper, `n=${n} k=${k}`);
+        if (o.targetPages === null) checkUntargeted(r, o.density, paper, `n=${n} k=${k}`);
         if (n % 10 === 0) expect(makeDraft(photos, settings, BUILT_IN_LAYOUTS, o, TITLE)).toEqual(r);
       }
     }
@@ -678,5 +740,73 @@ describe('makeDraft: the 403-photo book', () => {
     };
     console.log(`403-photo draft: ${JSON.stringify(summary)}`);
     expect(empty).toBeLessThanOrEqual(2);
+  });
+});
+
+/** How much of the photos the crops cut away, on ordinary pages and on feature pages. */
+function quality(photos: DraftPhoto[], r: DraftResult) {
+  const byId = new Map(photos.map((p) => [p.id, p]));
+  const seen = new Set<string>();
+  const perPage = new Map<number, number>();
+  const o = { photos: 0, half: 0, quarter: 0 };
+  // `wider`: feature photos over 4:1, which lose over half even across a 2:1 spread.
+  const f = { pages: 0, half: 0, wider: 0 };
+  for (const page of pagesOf(r)) {
+    const framed = page.frames.filter((fr) => fr.photoId !== null && !seen.has(fr.id));
+    for (const fr of framed) seen.add(fr.id);
+    if (framed.length === 0) continue;
+    perPage.set(framed.length, (perPage.get(framed.length) ?? 0) + 1);
+    const miss = (fr: Frame) => {
+      const p = byId.get(fr.photoId!)!;
+      const a = p.width > 0 && p.height > 0 ? p.width / p.height : 1;
+      return Math.abs(Math.log(a) - Math.log(fr.rect.w / fr.rect.h));
+    };
+    const only = framed.length === 1 ? byId.get(framed[0]!.photoId!)! : null;
+    if (only !== null && (only.favourite || only.width / only.height >= 2)) {
+      f.pages++;
+      if (miss(framed[0]!) > LOG2) {
+        f.half++;
+        if (only.width / only.height > 4) f.wider++;
+      }
+      continue;
+    }
+    for (const fr of framed) {
+      o.photos++;
+      if (miss(fr) > LOG2) o.half++;
+      if (miss(fr) > Math.log(4 / 3)) o.quarter++;
+    }
+  }
+  return {
+    pages: r.pageCount,
+    photosPerPage: Object.fromEntries([...perPage].sort((a, b) => a[0] - b[0])),
+    ordinaryPhotos: o.photos,
+    ordinaryOverHalf: `${o.half} (${((100 * o.half) / Math.max(1, o.photos)).toFixed(1)}%)`,
+    ordinaryOverQuarter: `${o.quarter} (${((100 * o.quarter) / Math.max(1, o.photos)).toFixed(1)}%)`,
+    featurePages: f.pages,
+    featureOverHalf: f.half,
+    featureOverHalfWiderThan4to1: f.wider,
+    halfShare: o.half / Math.max(1, o.photos),
+  };
+}
+
+describe('makeDraft: crop quality', () => {
+  const year = () => library(403, 2026, 365, { favourites: 25, panoramas: 4 });
+  const trip = () => library(403, 2027, 45, { favourites: 25, panoramas: 4 });
+
+  it('measures the year mix and the 45-day trip', () => {
+    for (const [name, photos] of [
+      ['year', year()],
+      ['trip', trip()],
+    ] as const) {
+      const r = makeDraft(photos, SETTINGS, BUILT_IN_LAYOUTS, opts(), TITLE);
+      checkInvariants(photos, r, 'premium-matte', name);
+      checkUntargeted(r, 6, 'premium-matte', name);
+      const q = quality(photos, r);
+      console.log(`quality ${name}: ${JSON.stringify(q)}`);
+      // Pinned loosely, so the crops cannot get worse unnoticed.
+      expect(q.halfShare, name).toBeLessThan(0.2);
+      // Only a panorama wider than 4:1 may lose over half on its feature page.
+      expect(q.featureOverHalf - q.featureOverHalfWiderThan4to1, name).toBe(0);
+    }
   });
 });
