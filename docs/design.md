@@ -367,7 +367,7 @@ Tidings copies Owlbum's tokens, base rules, controls and icons (section 5) and f
 
 ### The icon (decided)
 
-Tidings' icon is a magpie drawn the way Owlbum's owl is: gold, on the same dark rounded tile with a gold rim. Owlbum's icon was cut from a picture the owner supplied and has no drawing source, so **the owner supplies the magpie picture**. Until then Tidings uses a plain placeholder tile.
+Tidings' icon is a magpie drawn the way Owlbum's owl is: gold, on the same dark rounded tile with a gold rim, with the gold and tile colours taken from Owlbum's icon. It is perched in profile, with its long tail and its pale belly and shoulder patch, so it still reads at 32 px. The drawing is hand-written SVG in `src-tauri/icons/source.svg`; every icon size is made from a 1024 px render of it with `tauri icon`, keeping only the files `tauri.conf.json` lists. If the owner later supplies a magpie picture, it replaces the drawing.
 
 ## 12. Installing and updating (decided)
 
