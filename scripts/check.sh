@@ -5,6 +5,9 @@ set -euo pipefail
 
 source "$(dirname "$0")/env.sh"
 
+# The acceptance run (docs/acceptance.md) is never part of the gate.
+unset TIDINGS_ACCEPT_PHOTOS TIDINGS_ACCEPT_OUT TIDINGS_ACCEPT_ICC
+
 step() { printf '\n==> %s\n' "$*"; }
 
 step "Page dependencies"

@@ -1,6 +1,6 @@
 # Tidings: design for the first version
 
-Status: draft for the owner's approval, 2026-12-06. Nothing is built yet.
+Status: approved 2026-12-06 and built; the first version is on the branch `foundation-and-blurb-export`. Section 17 records what changed after approval.
 
 Tidings is a desktop program that makes a printed photo book from photos chosen in [Owlbum](https://github.com/funvill/Owlbum). A "tiding" is a group of magpies, and a magpie gathers the shiny things: Tidings gathers the best photos into a book.
 
@@ -90,9 +90,9 @@ CHANGELOG.md, AGENTS.md, README.md, LICENSE (MIT)
 
 **Types cross once.** Rust types that reach the window are exported to TypeScript with `ts-rs` into a committed bindings folder, with a test that fails when they are stale, as in Owlbum.
 
-**Code copied from Owlbum** (Owlbum is MIT, "Owlbum contributors"): `tokens.css`, `base.css`, `ui/src/controls/`, `ui/src/icons/` with its script, `ui/src/text/controls.ts`, `ui/src/test/axe.ts`, the `literals` and `tokens` style tests, the theme code (`theme.ts`, `theme.rs`), and from the Rust core the XMP reader `xmp.rs` and the thumbnail and decode code where it fits. `xmp.rs` imports only the standard library and `quick-xml` (checked by reading its imports, not yet by building it alone). Owlbum's decode code converts photos in other colour profiles (Display P3, Adobe RGB) to sRGB, and the print pipeline does the same. Copies are taken once and then belong to Tidings; they are not kept in step automatically.
+**Code copied from Owlbum** (Owlbum is MIT, "Owlbum contributors"): `tokens.css`, `base.css`, `ui/src/controls/`, `ui/src/icons/` with its script, `ui/src/text/controls.ts`, `ui/src/test/axe.ts`, the `literals` and `tokens` style tests, the theme code (`theme.ts`, `theme.rs`), and from the Rust core the XMP reader `xmp.rs` and the thumbnail and decode code where it fits. `xmp.rs` imports only the standard library and `quick-xml` (it builds alone). Owlbum's decode code converts photos in other colour profiles (Display P3, Adobe RGB) to sRGB, and the print pipeline does the same. Copies are taken once and then belong to Tidings; they are not kept in step automatically.
 
-**File types accepted:** JPEG, PNG, WebP and TIFF everywhere; HEIC and AVIF on Windows when the system codec is installed, as in Owlbum. A file Tidings can't read is listed by name with the reason, and the owner converts it (for example with Owlbum's **Save as…**) **(decided)**. RAW and video are refused with a clear message; Owlbum's RAW reader is LGPL and is not copied.
+**File types accepted:** JPEG, PNG, WebP and TIFF everywhere; HEIC and AVIF are not read yet: they are refused with a clear message (a later version may read them where the system has the codec). A file Tidings can't read is listed by name with the reason, and the owner converts it (for example with Owlbum's **Save as…**) **(decided)**. RAW and video are refused with a clear message; Owlbum's RAW reader is LGPL and is not copied.
 
 ## 6. The book
 
@@ -128,7 +128,7 @@ A page is **edited by hand** once the person changes anything on it themselves: 
 - **Text boxes** are free.
 - Both have font, size, weight, colour and alignment. No effects.
 - **Fonts for the book:** Inter, Source Serif 4 and Caveat, all under the SIL Open Font Licence **(my call on the serif and handwriting choices; the owner left them to the designer)**. The interface itself is Inter only.
-- The window and Rust must use the same font files, or the PDF won't match the screen. Owlbum bundles Inter as a variable font; whether the PDF side can embed a variable font, or page text needs static weight files, is **(to verify)** in the first milestone.
+- The window and Rust must use the same font files, or the PDF won't match the screen. Owlbum bundles Inter as a variable font; the PDF side uses static weight files (the fonts in `resources/fonts/`), which the window loads too (settled in the first milestone).
 
 ### The cover
 
@@ -147,7 +147,7 @@ The cover is one wide sheet: back, spine, front, with Blurb's wrap around it. It
 - the library: for each photo its absolute path, file size and modified time, pixel size, date taken, orientation, the info read from XMP, and the favourite flag;
 - pictures pasted from the clipboard, stored whole inside the file as PNG.
 
-Thumbnails are not in the file. They live in Tidings' data folder (`%LOCALAPPDATA%\TidingsData`, `~/.local/share/tidings`), keyed by the photo's path, size and time, and are rebuilt when missing. Settings (theme, recent books, window size) live there too.
+Thumbnails are not in the file. They live in Tidings' data folder (`%LOCALAPPDATA%\TidingsData`, `~/.local/share/tidings`), keyed by the photo's path, size and time, and are rebuilt when missing. Settings (theme, recent books, the library and side-panel column widths) live there too.
 
 The file records which version of the format it uses, and what happens when an older Tidings meets a newer file is the builder's to decide, as long as the book is never damaged.
 
@@ -268,7 +268,7 @@ Kept pages (locked, or edited by hand where the action keeps those) keep their o
 
 ### Preview (decided)
 
-**Preview** shows the book spread by spread as it will be trimmed: no guides, no handles, no bleed. Arrow keys and a slider move through it; Escape closes it. No page-turn animation.
+**Preview** shows the book spread by spread as it will be trimmed: no guides, no handles, no bleed. Arrow keys and a slider move through it; Escape closes it. **F5** opens it (the window would otherwise reload). No page-turn animation.
 
 ## 10. Blurb and the PDFs
 
@@ -317,7 +317,7 @@ These were read from Blurb's own size calculator and help pages on 2026-12-06 fo
 ### Colour (decided, with rules for the rest my call)
 
 - Photos stay in **sRGB**, tagged with the sRGB profile. Tidings does not convert photos to CMYK; Blurb converts with its own profile.
-- The file states Blurb's printing condition by embedding **Blurb's ICC profile** as its output intent, which is what PDF/X-3 asks for. Whether that profile may be shipped inside Tidings is **(to verify)**; if not, Tidings asks the person to download it from Blurb once and remembers where it is.
+- The file states Blurb's printing condition by embedding **Blurb's ICC profile** as its output intent, which is what PDF/X-3 asks for. It is not shipped inside Tidings: the person downloads it from Blurb once and Tidings remembers where it is.
 - Black text is written as black ink only. Coloured text and a picked paper colour are written as sRGB. Black paper is written as Blurb's rich black (60/50/50/100) **(my call)**.
 - Nothing in the first version is transparent. A PNG with transparency is flattened onto the paper colour.
 - The exact demands of PDF/X-3:2002 (PDF version, the boxes, the required entries) are read from the standard, not from memory, as a task in the plan. The Rust PDF library is chosen in the plan against those demands, font subsetting and ICC embedding.
@@ -342,6 +342,8 @@ The **Checks** panel lists problems, each with a link to its page. Errors block 
 | An empty frame | Warning |
 | Text does not fit its box | Warning |
 | Spine text on a spine too narrow for it | Warning |
+| A character the font cannot draw (`unsupported-character`) | Error |
+| A cover with nothing on it (`cover-empty`) | Warning |
 | The spine width is typed in by hand, or the built-in table is older than a year | Note |
 | Photos in the library that are on no page | Note |
 
@@ -417,7 +419,7 @@ The owner answered three more rounds of questions on 2026-12-06 and pointed at t
 
 ### What the owner's past books show
 
-Eight BookWright books and a folder of saved layouts were read (read-only) at `\chipkin_nas\steven\vault\1.projects\11.photobook`.
+Eight BookWright books and a folder of saved layouts were read (read-only) in the owner's NAS archive of old books.
 
 - Books run 80 to 160 pages and hold 400 to 940 photos.
 - A page usually has 4 to 7 photos. Six is the most common. Some pages have 16 to 25.
@@ -459,4 +461,8 @@ The owner closed the questions before answering these, so each stands as the des
 - **Text boxes are plain text:** paragraphs, with one font, size and colour for the whole box.
 - **After a Blurb export:** **Show in folder** and **Open Blurb's uploader**, which opens Blurb's page in the browser only when clicked.
 - **Printed page numbers** keep waiting for a later version.
+- **Spine text floor:** text goes on the spine only when it is at least 36 pt wide (Tidings' own figure, not Blurb's; one constant in `ui/src/book/cover.ts`).
+- **Photos per page within a day:** at most the density setting (the draft's "aim"); allowing one more is an option for the owner.
+- **Plain-PDF cover pages** differ in size from the inner pages, by design.
+- **Still to confirm:** points for border width and text size, the layout gallery at the bottom, and paper as a drop-down.
 

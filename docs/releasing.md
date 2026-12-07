@@ -23,7 +23,7 @@ Each installer carries the program, the book fonts (`fonts/`), `LICENSE.txt` and
 | `src-tauri/tauri.conf.json` | every build | The window, the CSP, the fonts and notices as resources, `bundle.createUpdaterArtifacts: false`, and no updater. |
 | `src-tauri/tauri.bundle.conf.json` | the installers | The targets, the NSIS and `.deb` settings, the resources (fonts, notices, licence) and the `.tidings` file association. |
 | `src-tauri/tauri.release.conf.json` | a release | `createUpdaterArtifacts: true`, and `plugins.updater`: the feed, the public key and Windows' quiet install. |
-| `src-tauri/tauri.dev.conf.json` | `npm --prefix ui run app:dev` | A different name and identifier, so a development copy never mixes with an installed one. |
+| `src-tauri/tauri.dev.conf.json` | `npm --prefix ui run app:dev` | A different name and identifier, so Tauri keeps a development copy's own folders (the web view profile, test photos). Settings, recent books, saved layouts and thumbnails live in Tidings' data folder, which both share. |
 
 The public key in `tauri.release.conf.json` is the placeholder `REPLACE_WITH_UPDATER_PUBLIC_KEY` until the owner makes the key. **The release check** (`src-tauri/src/release_check.rs`) refuses a release configuration while the key is the placeholder, empty or not a minisign public key, or while the feed is anything but Tidings' own. `src-tauri/build.rs` runs it on the configuration Tauri's command line hands the build (`TAURI_CONFIG`), so `tauri build --config src-tauri/tauri.release.conf.json` stops within seconds with the reason. A Rust test runs it against the committed file.
 

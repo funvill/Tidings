@@ -146,7 +146,7 @@ Sources looked at, 2026-12-06:
 
 ## Step 5. Drags in Tauri 2
 
-What Owlbum does (read only, `C:\Users\funvill\Documents\git\Owlbum`):
+What Owlbum does (read only, the Owlbum repository, checked out beside this one):
 
 - `src-tauri/tauri.conf.json` does **not** set `dragDropEnabled`, so it is the default, **true**. The window is created in Rust (`"create": false`).
 - Files dropped from outside: `src-tauri/src/lib.rs` handles `WindowEvent::DragDrop` (`Enter`, `Leave`, `Drop { paths, .. }`). It emits a `folder_drop` event (`over`, `left`, `refused`) to the page, which draws a drop outline, and opens the first folder (or the folder of the first file). Owlbum ignores the position in the event. See `docs/04-browsing.md` ("Opening a folder").

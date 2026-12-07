@@ -12,6 +12,8 @@ node_modules/
 *.tsbuildinfo
 
 # Local files
+.claude/settings.local.json
+/acceptance-out/
 .env
 .env.*
 *.log

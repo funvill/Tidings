@@ -146,7 +146,7 @@ pub fn note_recent(path: &str);                     // moves to the front, keeps
 
 ### Task 3: Reading a photo (Rust)
 
-**Files:** Create `crates/tidings-core/src/xmp.rs` (copied from `C:\Users\funvill\Documents\git\Owlbum\crates\owlbum-core\src\xmp.rs`, reader parts only), `import.rs`; extend `fixtures.rs`; add "Owlbum" to `notices/owlbum.txt` if not already covering it.
+**Files:** Create `crates/tidings-core/src/xmp.rs` (copied from Owlbum's `crates/owlbum-core/src/xmp.rs`, reader parts only), `import.rs`; extend `fixtures.rs`; add "Owlbum" to `notices/owlbum.txt` if not already covering it.
 
 **Interfaces — Produces:**
 ```rust
