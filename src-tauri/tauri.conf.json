@@ -30,7 +30,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis", "deb", "appimage"],
-    "category": "Graphics",
+    "category": "GraphicsAndDesign",
     "shortDescription": "Make a printed photo book from photos chosen in Owlbum.",
     "licenseFile": "../LICENSE",
     "resources": {
