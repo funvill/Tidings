@@ -23,7 +23,8 @@ use crate::print::photo::{flatten_on_white, to_srgb};
 pub enum ThumbSize {
     /// 512 pixels on the long edge, for grids and strips.
     Small,
-    /// 2048 pixels on the long edge, for the large view.
+    /// 1920 pixels on the long edge, for the large view: small enough that a
+    /// 12 MP photo (about 4000 on the long edge) decodes at half scale.
     Preview,
 }
 
@@ -32,7 +33,7 @@ impl ThumbSize {
     pub fn pixels(self) -> u32 {
         match self {
             ThumbSize::Small => 512,
-            ThumbSize::Preview => 2048,
+            ThumbSize::Preview => 1920,
         }
     }
 
@@ -64,7 +65,8 @@ fn hash_hex(parts: &[&[u8]]) -> String {
 /// Changes whenever the way a thumbnail is made does, so old ones are not
 /// served after the pipeline improves.
 /// 2: decoded scaled down, a bilinear shrink, quality 85.
-const PIPELINE_VERSION: u32 = 2;
+/// 3: previews 1920 on the long edge, not 2048.
+const PIPELINE_VERSION: u32 = 3;
 
 fn thumb_key_with(version: u32, path: &str, bytes: u64, modified: i64) -> String {
     hash_hex(&[
@@ -609,7 +611,7 @@ mod tests {
         // Nothing was written beside the photo.
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 2);
         let p = thumb(&data, &src, 1, 1, ThumbSize::Preview).unwrap();
-        near(dims(&p), (2048, 1365));
+        near(dims(&p), (1920, 1280));
         assert!(p.to_string_lossy().ends_with("_p.jpg"));
     }
 
@@ -771,6 +773,19 @@ mod tests {
         assert_eq!(preview.pixels.dimensions(), (1500, 1000));
         // Nothing to gain at full size: left to the usual decoder.
         assert!(decode_scaled_jpeg(&bytes, 2048).is_none());
+    }
+
+    #[test]
+    fn a_phone_photo_gives_its_preview_from_a_half_scale_decode() {
+        // A 12 MP phone photo, 4000 on the long edge: half is 2000, enough
+        // for the preview, so it is never decoded whole for the screen.
+        assert_eq!(ThumbSize::Preview.pixels(), 1920);
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("phone.jpg");
+        write_jpeg_with(&src, 4000, 3000, None, None).unwrap();
+        let bytes = std::fs::read(&src).unwrap();
+        let preview = decode_scaled_jpeg(&bytes, ThumbSize::Preview.pixels()).unwrap();
+        assert_eq!(preview.pixels.dimensions(), (2000, 1500));
     }
 
     #[test]

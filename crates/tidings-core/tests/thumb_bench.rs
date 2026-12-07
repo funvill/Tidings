@@ -112,7 +112,7 @@ fn thumbnail_timings_on_real_photos() {
     }
     println!("{} photos", files.len());
     report("cold thumb (512)", &small);
-    report("cold preview (2048)", &preview);
+    report("cold preview (1920)", &preview);
     report("warm thumb (read)", &warm);
     report("print 6x4in (unchanged path)", &print);
     println!("print output hash {print_hash:016x}");
