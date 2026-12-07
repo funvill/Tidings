@@ -42,6 +42,8 @@ export interface FakeControls {
   emitFilesDropped(drop: FilesDropped): void;
   emitOpenRequest(request: OpenRequest): void;
   emitCloseRequested(): void;
+  /** Puts settings on the "disk", as an earlier run would have saved them. */
+  setSettings(next: Settings): void;
   /** How many handlers listen to each of the shell's events. */
   listeners(): { filesDropped: number; openRequest: number; closeRequested: number };
   /** Whether the page asked the window to close (windowCloseNow). */
@@ -161,9 +163,6 @@ export function createFakeApi(): FakeApi {
   const api: Api = {
     settings: {
       get: vi.fn(async () => settings),
-      set: vi.fn(async (next: Settings) => {
-        settings = next;
-      }),
       setTheme: vi.fn(async (theme: string) => {
         settings = { ...settings, theme };
       }),
@@ -367,6 +366,9 @@ export function createFakeApi(): FakeApi {
     emitFilesDropped: (drop) => dropped.forEach((h) => h(drop)),
     emitOpenRequest: (request) => opened.forEach((h) => h(request)),
     emitCloseRequested: () => closing.forEach((h) => h(undefined)),
+    setSettings: (next: Settings) => {
+      settings = next;
+    },
     listeners: () => ({ filesDropped: dropped.size, openRequest: opened.size, closeRequested: closing.size }),
     windowClosed: () => closed,
     setUpdateCheck: (result) => {

@@ -32,7 +32,6 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export const tauriApi: Api = {
   settings: {
     get: () => call("settings_get"),
-    set: (settings) => call("settings_set", { settings }),
     setTheme: (theme) => call("settings_set_theme", { theme }),
     setColumns: (library, side) => call("settings_set_columns", { library, side }),
     forgetRecent: (path) => call("settings_forget_recent", { path }),

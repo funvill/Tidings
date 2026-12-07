@@ -12,7 +12,7 @@ const GONE = "C:\\Old books\\Gone.tidings";
 
 async function withRecent(...paths: string[]) {
   const settings = await api.settings.get();
-  await api.settings.set({ ...settings, recent_books: paths });
+  fake.control.setSettings({ ...settings, recent_books: paths });
 }
 
 describe("the start screen", () => {

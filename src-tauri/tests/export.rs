@@ -9,9 +9,7 @@ use tidings_core::print::{
     Align, Color, Conformance, CropFrac, FontKey, PrintItem, PrintJob, PrintPage, RectPt, Rotation,
     verify_pdf,
 };
-use tidings_lib::commands::{
-    check_settings_profile, remember_blurb_profile, run_export, run_export_checked,
-};
+use tidings_lib::commands::{remember_blurb_profile, run_export, run_export_checked};
 
 fn fonts_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../resources/fonts")
@@ -215,6 +213,65 @@ fn a_failed_check_leaves_an_earlier_file_untouched_and_no_temporary() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(names.iter().all(|n| !n.contains(".new")), "{names:?}");
+}
+
+#[test]
+fn a_cancel_after_the_last_page_still_stops_before_the_file_is_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let photos = write_test_photos(&dir.path().join("photos"), 1).unwrap();
+    let job = PrintJob {
+        title: "One page".into(),
+        pages: vec![page(&photos[0])],
+    };
+    let out = dir.path().join("book.pdf");
+    let cancel = AtomicBool::new(false);
+    // The cancel comes while the finished file is checked, after every page.
+    let problem = run_export_checked(
+        &job,
+        &fonts_dir(),
+        Some(&profile(dir.path())),
+        &out,
+        &cancel,
+        &mut |_, _| {},
+        &|_| {
+            cancel.store(true, Ordering::SeqCst);
+            Ok(())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(problem.kind, "Cancelled");
+    assert!(!out.exists());
+    let names: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().all(|n| !n.contains(".new")), "{names:?}");
+}
+
+#[test]
+fn an_export_clears_its_own_leftovers_from_a_run_that_was_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("book.pdf");
+    // What a run killed mid-write leaves, and a file of the person's own.
+    std::fs::write(dir.path().join("book.pdf.new"), b"half").unwrap();
+    std::fs::write(dir.path().join("book.pdf.new.part"), b"half").unwrap();
+    std::fs::write(dir.path().join("other.pdf.new"), b"not ours").unwrap();
+    let job = PrintJob {
+        title: "Empty".into(),
+        pages: vec![],
+    };
+    // Even a run that stops before writing (no fonts) clears them.
+    let _ = run_export(
+        &job,
+        &dir.path().join("no-fonts"),
+        None,
+        &out,
+        &AtomicBool::new(false),
+        &mut |_, _| {},
+    );
+    assert!(!dir.path().join("book.pdf.new").exists());
+    assert!(!dir.path().join("book.pdf.new.part").exists());
+    assert!(dir.path().join("other.pdf.new").exists());
 }
 
 /// Writes the two test-book PDFs from the jobs the page's own code made
@@ -426,38 +483,6 @@ fn a_target_open_in_another_program_says_so() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     assert!(names.iter().all(|n| !n.contains(".new")), "{names:?}");
-}
-
-#[test]
-fn settings_may_name_only_a_cmyk_blurb_profile() {
-    use tidings_core::appdata::Settings;
-    let dir = tempfile::tempdir().unwrap();
-    let cmyk = profile(dir.path());
-    let rgb = dir.path().join("sRGB.icc");
-    std::fs::write(&rgb, tidings_core::print::pdf::srgb_profile()).unwrap();
-    let with = |p: Option<&Path>| Settings {
-        blurb_profile: p.map(|p| p.display().to_string()),
-        ..Settings::default()
-    };
-    let stored = with(None);
-    assert!(check_settings_profile(&with(None), &stored).is_ok());
-    assert!(check_settings_profile(&with(Some(&cmyk)), &stored).is_ok());
-    assert_eq!(
-        check_settings_profile(&with(Some(&rgb)), &stored)
-            .unwrap_err()
-            .kind,
-        "ProfileUnusable"
-    );
-    assert_eq!(
-        check_settings_profile(&with(Some(&dir.path().join("gone.icc"))), &stored)
-            .unwrap_err()
-            .kind,
-        "ProfileUnreadable"
-    );
-    // The profile already remembered is not checked again, so a theme change
-    // still saves after its file has gone.
-    let gone = with(Some(&dir.path().join("gone.icc")));
-    assert!(check_settings_profile(&gone, &gone).is_ok());
 }
 
 // ---------------------------------------------------------- photo ids

@@ -65,6 +65,11 @@ impl ExportSlot {
             .ok()
             .map(|_| SlotGuard(&self.0))
     }
+
+    /// Whether an export holds the slot: it may be writing a file.
+    pub fn held(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
 }
 
 impl Drop for SlotGuard<'_> {
@@ -127,9 +132,12 @@ mod tests {
     #[test]
     fn one_export_runs_at_a_time() {
         let slot = ExportSlot::default();
+        assert!(!slot.held());
         let first = slot.take().expect("free at first");
+        assert!(slot.held());
         assert!(slot.take().is_none(), "taken while the first runs");
         drop(first);
+        assert!(!slot.held());
         assert!(slot.take().is_some(), "free again once it ends");
     }
 

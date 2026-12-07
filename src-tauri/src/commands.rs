@@ -80,6 +80,12 @@ pub fn run_export_checked(
     verify: &dyn Fn(&Path) -> Result<(), PrintError>,
 ) -> Result<(), ExportProblem> {
     check_out_path(out)?;
+    let mut name = out.as_os_str().to_owned();
+    name.push(".new");
+    let temp = PathBuf::from(name);
+    // A run the process died in leaves its own temporaries beside `out`: only
+    // these two exact names are ours, and nothing else in the folder is touched.
+    sweep_leftovers(&temp);
     let fonts = FontSet::load(fonts_dir)?;
     let intent = match icc_path {
         Some(icc_path) => {
@@ -95,9 +101,15 @@ pub fn run_export_checked(
         }
         None => None,
     };
-    let mut name = out.as_os_str().to_owned();
-    name.push(".new");
-    let temp = PathBuf::from(name);
+    // A cancel is also looked at after the pages, as the fonts, the check and
+    // the rename can take seconds: a cancelled export never names its file.
+    let still_wanted = || {
+        if cancel.load(Ordering::SeqCst) {
+            Err(PrintError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
     let result = write_pdf(job, &fonts, intent.as_ref(), &temp, &mut |done, total| {
         on_progress(done, total);
         if cancel.load(Ordering::SeqCst) {
@@ -106,7 +118,9 @@ pub fn run_export_checked(
             Flow::Continue
         }
     })
+    .and_then(|()| still_wanted())
     .and_then(|()| verify(&temp))
+    .and_then(|()| still_wanted())
     .and_then(|()| {
         std::fs::rename(&temp, out).map_err(|e| PrintError::Write {
             path: out.display().to_string(),
@@ -117,6 +131,18 @@ pub fn run_export_checked(
         let _ = std::fs::remove_file(&temp);
     }
     result.map_err(Into::into)
+}
+
+/// Removes `<out>.new` and `<out>.new.part`, the temporaries of an earlier
+/// export to the same file that did not finish. Never anything else.
+fn sweep_leftovers(temp: &Path) {
+    let mut part = temp.as_os_str().to_owned();
+    part.push(".part");
+    for leftover in [temp.to_path_buf(), PathBuf::from(part)] {
+        if leftover.is_file() {
+            let _ = std::fs::remove_file(&leftover);
+        }
+    }
 }
 
 /// Refuses an output path whose name does not end in `.pdf` (in any case).
@@ -366,57 +392,32 @@ pub async fn pick_profile(app: AppHandle, title: String) -> Option<String> {
     .map(|p| p.display().to_string())
 }
 
+/// Runs a small settings read or write on a blocking thread: each one reads
+/// the file, and a write also flushes it to the disk.
+async fn settings_io<T: Send + 'static>(
+    job: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(job)
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()))
+        .map_err(|e| format!("The settings could not be saved ({e})."))
+}
+
 /// The saved settings, or the defaults when there are none yet.
 #[tauri::command]
 pub async fn settings_get() -> tidings_core::appdata::Settings {
-    tidings_core::appdata::load_settings()
-}
-
-/// Checks the Blurb profile `new` names, when it is not the one `stored`
-/// already remembers: the file must be a whole CMYK printer profile, as
-/// `settings_set_blurb_profile` checks it. A profile already remembered is
-/// not checked again, so other settings still save once its file has gone.
-pub fn check_settings_profile(
-    new: &tidings_core::appdata::Settings,
-    stored: &tidings_core::appdata::Settings,
-) -> Result<(), ExportProblem> {
-    match &new.blurb_profile {
-        Some(path) if new.blurb_profile != stored.blurb_profile => {
-            check_printer_profile(&read_profile(Path::new(path))?).map_err(Into::into)
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Saves the settings and, so the title bar and the window colour follow at
-/// once, gives the window the theme they name. A newly named Blurb profile
-/// must be a CMYK profile (`check_settings_profile`).
-#[tauri::command]
-pub async fn settings_set(
-    app: AppHandle,
-    settings: tidings_core::appdata::Settings,
-) -> Result<(), String> {
-    check_settings_profile(&settings, &tidings_core::appdata::load_settings()).map_err(|p| {
-        let reason = serde_json::from_str::<serde_json::Value>(&p.detail)
-            .ok()
-            .and_then(|d| d.get("reason").and_then(|r| r.as_str()).map(str::to_string))
-            .unwrap_or_default();
-        format!("The settings could not be saved: the Blurb profile can't be used ({reason}).")
-    })?;
-    tidings_core::appdata::save_settings(&settings)
-        .map_err(|e| format!("The settings could not be saved ({e})."))?;
-    if let Some(window) = app.get_webview_window("main") {
-        crate::theme::apply(&window, crate::theme::Theme::parse(&settings.theme));
-    }
-    Ok(())
+    tauri::async_runtime::spawn_blocking(tidings_core::appdata::load_settings)
+        .await
+        .unwrap_or_default()
 }
 
 /// Changes only the theme, so a recent-books update made at the same moment
 /// is not lost, and gives the window the theme at once.
 #[tauri::command]
 pub async fn settings_set_theme(app: AppHandle, theme: String) -> Result<(), String> {
-    tidings_core::appdata::set_theme(&theme)
-        .map_err(|e| format!("The settings could not be saved ({e})."))?;
+    let saved = theme.clone();
+    settings_io(move || tidings_core::appdata::set_theme(&saved)).await?;
     if let Some(window) = app.get_webview_window("main") {
         crate::theme::apply(&window, crate::theme::Theme::parse(&theme));
     }
@@ -426,15 +427,13 @@ pub async fn settings_set_theme(app: AppHandle, theme: String) -> Result<(), Str
 /// Remembers the book window's column widths, changing nothing else.
 #[tauri::command]
 pub async fn settings_set_columns(library: u32, side: u32) -> Result<(), String> {
-    tidings_core::appdata::set_columns(library, side)
-        .map_err(|e| format!("The settings could not be saved ({e})."))
+    settings_io(move || tidings_core::appdata::set_columns(library, side)).await
 }
 
 /// Takes a book off the recent list, changing nothing else.
 #[tauri::command]
 pub async fn settings_forget_recent(path: String) -> Result<(), String> {
-    tidings_core::appdata::forget_recent(&path)
-        .map_err(|e| format!("The settings could not be saved ({e})."))
+    settings_io(move || tidings_core::appdata::forget_recent(&path)).await
 }
 
 /// Whether each path names a file that is there, for the recent books list.
@@ -495,9 +494,13 @@ pub async fn book_close(app: AppHandle) {
 /// The path of the open book, or none. After any failed `book_open` or
 /// `book_new` the page asks this, because a failed reopen of the open book
 /// itself leaves none open while a failed open of another leaves the old one.
+/// Off the main thread: Save a copy holds the book for as long as it writes.
 #[tauri::command]
-pub fn book_current(state: State<'_, AppState>) -> Option<String> {
-    books::book_current(&state)
+pub async fn book_current(app: AppHandle) -> Option<String> {
+    blocking(app, |state| Ok(books::book_current(state)))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Saves the book's document.

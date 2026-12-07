@@ -16,7 +16,6 @@ import type { UpdateCheck } from "./bindings/UpdateCheck";
 /** What the program remembers between runs, kept in the data folder. */
 export interface SettingsApi {
   get(): Promise<Settings>;
-  set(settings: Settings): Promise<void>;
   /** Changes only the theme, so nothing else saved at the same moment is lost. */
   setTheme(theme: string): Promise<void>;
   /** Changes only the book window's column widths, in CSS pixels. */

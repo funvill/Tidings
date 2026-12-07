@@ -57,12 +57,22 @@ pub fn run() {
         // the window are built with pointer events, not HTML5 drag and drop,
         // so the shell's drop handler can stay on (docs/print-facts.md).
         .on_window_event(|window, event| {
-            // Closing: the page saves its last edits first (closing.rs).
+            // Closing: the page saves its last edits first (closing.rs), and
+            // the process never ends while an export is writing its file.
             if let WindowEvent::CloseRequested { api, .. } = event {
-                let gate = &window.state::<state::AppState>().close;
-                if gate.request() == closing::CloseDecision::AskPage {
-                    api.prevent_close();
-                    let _ = window.emit("close-requested", ());
+                let state = window.state::<state::AppState>();
+                let exporting = state.exporting.held();
+                match state.close.request(exporting) {
+                    closing::CloseDecision::AskPage => {
+                        api.prevent_close();
+                        let _ = window.emit("close-requested", ());
+                    }
+                    closing::CloseDecision::Wait => {
+                        // The page is already stopping it and closes after.
+                        api.prevent_close();
+                        commands::export_cancel();
+                    }
+                    closing::CloseDecision::Close => {}
                 }
                 return;
             }
@@ -85,7 +95,6 @@ pub fn run() {
             commands::show_in_folder,
             commands::open_url,
             commands::settings_get,
-            commands::settings_set,
             commands::settings_set_theme,
             commands::settings_set_columns,
             commands::settings_forget_recent,

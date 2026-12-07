@@ -86,6 +86,12 @@ pub fn check_failed(error: tauri_plugin_updater::Error) -> Result<UpdateCheck, S
 /// On Windows the installer ends this process and starts the new version.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, updates: State<'_, Updates>) -> Result<(), String> {
+    // A restart now would end an export part-way through writing its file.
+    if app.state::<crate::state::AppState>().exporting.held() {
+        return Err(
+            "An export is still being written. Wait for it to finish, then try again.".into(),
+        );
+    }
     let update = updates
         .offered
         .lock()
