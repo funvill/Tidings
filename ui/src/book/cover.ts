@@ -10,6 +10,7 @@ import { BLURB_12, type Rect } from './blurb';
 import { stepsFor } from './blurbSpine';
 import { refitCrop } from './edit';
 import { pageCount, type Book, type Frame, type Spread, type TextBox, type TextStyle } from './model';
+import { LINE_HEIGHT } from './textLayout';
 
 const { coverBoardW: BOARD, coverTrimH: HEIGHT, coverWrap: WRAP } = BLURB_12;
 
@@ -171,4 +172,50 @@ export const COVER_INDEX = -1;
 /** The spread at a view index: the cover at COVER_INDEX, else that spread, else undefined. */
 export function spreadAt(book: Book, index: number): Spread | undefined {
   return index === COVER_INDEX ? book.cover : book.spreads[index];
+}
+
+// ------------------------------------------------------------- spine text
+
+/** The spine title's size, in points. */
+export const SPINE_TITLE_SIZE = 14;
+
+/** The spine title's style: the cover title's, at the spine size. */
+export function spineTextStyle(book: Book): TextStyle {
+  return coverTitleStyle(book, SPINE_TITLE_SIZE, false);
+}
+
+/**
+ * The book's title as a spine text box: a heading one line deep, centred
+ * across the spine, running down it inside the safe line and 36 pt more.
+ */
+export function spineTextBox(book: Book, spine: number): TextBox {
+  const style = spineTextStyle(book);
+  const deep = style.size * LINE_HEIGHT;
+  const end = COVER_SAFE + 36;
+  return textBox({ x: BOARD + (spine - deep) / 2, y: end, w: deep, h: HEIGHT - 2 * end }, book.title, style, 'heading');
+}
+
+/**
+ * The box spine text is laid out in before it is turned: the spine box's
+ * length becomes the line's width and its width the depth, about the same
+ * centre. A quarter turn clockwise (turnClockwise) about that centre then
+ * puts it back on the box, reading top to bottom.
+ */
+export function spineLayoutRect(box: Rect): Rect {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  return { x: cx - box.h / 2, y: cy - box.w / 2, w: box.h, h: box.w };
+}
+
+/** A point of the laid-out spine text turned a quarter turn clockwise (on screen, y down) about the box's centre. */
+export function turnClockwise(pt: { x: number; y: number }, box: Rect): { x: number; y: number } {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  return { x: cx - (pt.y - cy), y: cy + (pt.x - cx) };
+}
+
+/** A rect of the laid-out spine text, turned with it. */
+export function turnRectClockwise(r: Rect, box: Rect): Rect {
+  const a = turnClockwise({ x: r.x, y: r.y + r.h }, box);
+  return { x: a.x, y: a.y, w: r.h, h: r.w };
 }

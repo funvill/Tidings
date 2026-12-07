@@ -43,7 +43,7 @@ function photo(photos: string[], index: number, rect: RectPt, crop?: CropFrac): 
 }
 
 function text(t: string, font: FontKey, size: number, color: Color, x: number, baseline: number): PrintItem {
-  return { TextLine: { text: t, font, size, color, x, baseline, align: 'Centre' } };
+  return { TextLine: { text: t, font, size, color, x, baseline, align: 'Centre', rotate: 'None' } };
 }
 
 function fill(rect: RectPt, color: Color): PrintItem {

@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { newBook, pageCount, type Book, type Frame, type TextBox } from './model';
-import { blurbPagesJob, plainJob, type PrintContext } from './printList';
+import { coverDesign, spineTextBox } from './cover';
+import { blurbCoverJob, blurbPagesJob, plainJob, type PrintContext } from './printList';
 import type { Measure } from './textLayout';
 
 // A small fixture book exported through the real print list builders. Its
@@ -78,8 +79,36 @@ function fixtureJobs(): Record<string, string> {
   return {
     'blurb.json': json(blurbPagesJob(book, ctx)),
     'plain.json': json(plainJob(book, ctx, { bleed: true, marks: true, covers: false })),
+    'cover.json': json(blurbCoverJob(fixtureCoverBook(), ctx)),
   };
 }
+
+/**
+ * The fixture book with a cover: a photo wrapping the whole sheet, the title
+ * on the front, a line on the back and the title down the spine. The spine is
+ * typed in at 41 pt (20 pages alone give 33 pt, too narrow for text).
+ */
+function fixtureCoverBook(): Book {
+  const book = fixtureBook();
+  book.settings.spineOverride = 41;
+  book.cover = coverDesign('wrap-photo', book);
+  book.cover.frames = book.cover.frames.map((f) => ({ ...f, id: id(), photoId: 'p3' }));
+  book.cover.texts = book.cover.texts.map((t) => ({ ...t, id: id() }));
+  const back = textBox('Made with Tidings', 100, 760, 400, 40);
+  back.style = { ...back.style, color: { kind: 'white' } };
+  book.cover.texts.push(back, { ...spineTextBox(book, 41), id: id() });
+  return book;
+}
+
+describe('the fixture cover', () => {
+  it('is one 1801 × 918 page with the title turned down the spine', () => {
+    const job = blurbCoverJob(fixtureCoverBook(), ctx);
+    expect(job.pages).toHaveLength(1);
+    expect([job.pages[0]!.width, job.pages[0]!.height]).toEqual([1801, 918]);
+    const turned = job.pages[0]!.items.flatMap((it) => ('TextLine' in it && it.TextLine.rotate === 'Clockwise90' ? [it.TextLine.text] : []));
+    expect(turned).toEqual(['Fixture: Kyoto & Nara, été 2026']);
+  });
+});
 
 describe('the committed fixture jobs', () => {
   it('are what the print list builders make now', () => {

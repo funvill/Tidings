@@ -43,9 +43,9 @@ import type { PrintJob } from '../api/bindings/PrintJob';
 import type { PrintPage } from '../api/bindings/PrintPage';
 import type { RectPt } from '../api/bindings/RectPt';
 import { BLURB_12, pageSide, pageTrimBox } from './blurb';
-import { bookSpine, coverGeometry } from './cover';
+import { bookSpine, coverGeometry, isSpineText, spineLayoutRect, spineTextFits, turnClockwise, turnRectClockwise } from './cover';
 import { coverCrop, fitCrop } from './edit';
-import { pageCount, type Book, type BookSettings, type Color, type Crop, type Frame, type Rect, type Spread, type TextStyle } from './model';
+import { pageCount, type Book, type BookSettings, type Color, type Crop, type Frame, type Rect, type Spread, type TextBox, type TextStyle } from './model';
 import { ASCENT, cleanText, layoutText, LINE_HEIGHT, type Measure } from './textLayout';
 
 export interface PrintContext {
@@ -256,6 +256,10 @@ interface Region {
   inks: Inks;
   /** Whether a rect (in spread space) is not wholly on the other side of the fold. */
   onPage: (x0: number, x1: number) => boolean;
+  /** How a text box prints: upright (absent), turned (spine text) or not at all. */
+  textMode?: (text: TextBox) => 'upright' | 'turned' | 'skip';
+  /** The paper is drawn as these fills instead of one over the page. */
+  papers?: { rect: RectPt; color: Color }[];
 }
 
 /** Where frames may bleed and how far, in a spread's or the cover's own space. */
@@ -321,18 +325,28 @@ function frameItems(book: Book, frame: Frame, region: Region, ctx: PrintContext,
 
 const ALIGN = { left: 'Left', centre: 'Centre', right: 'Right' } as const;
 
-function textItems(rect: Rect, text: string, style: TextStyle, region: Region, ctx: PrintContext): PrintItem[] {
+/**
+ * The text's lines as print items. `turned` is spine text: it is laid out
+ * along the box's length (spineLayoutRect) and each line is turned a quarter
+ * turn clockwise about the box's centre, its anchor and its extent with it;
+ * the writer turns the line about that anchor.
+ */
+function textItems(rect: Rect, text: string, style: TextStyle, region: Region, ctx: PrintContext, turned = false): PrintItem[] {
   if (!usable(rect) || !finite(style.size) || style.size <= 0) return [];
   const ascent = ASCENT[style.family] ?? 1;
   const color = inkColor(style.color, region.inks);
   const font = { family: style.family, bold: style.bold };
   const items: PrintItem[] = [];
-  for (const line of layoutText(rect, text, style, ctx.measure).lines) {
+  const box = turned ? spineLayoutRect(rect) : rect;
+  for (const line of layoutText(box, text, style, ctx.measure).lines) {
     if (line.text.trim() === '' || !finite(line.x, line.baseline)) continue;
     const width = ctx.measure(line.text, style);
     const x0 = line.align === 'left' ? line.x : line.align === 'centre' ? line.x - width / 2 : line.x - width;
     const top = line.baseline - style.size * ascent;
-    const extent = { x: x0, y: top, w: Math.max(width, EDGE), h: style.size * LINE_HEIGHT };
+    const upright = { x: x0, y: top, w: Math.max(width, EDGE), h: style.size * LINE_HEIGHT };
+    const extent = turned ? turnRectClockwise(upright, rect) : upright;
+    const anchor = turned ? turnClockwise({ x: line.x, y: line.baseline }, rect) : { x: line.x, y: line.baseline };
+    if (!finite(anchor.x, anchor.y)) continue;
     if (!region.onPage(extent.x, extent.x + extent.w)) continue;
     if (!overlaps(shift(extent, region.offset), region.width, region.height)) continue;
     items.push({
@@ -341,9 +355,10 @@ function textItems(rect: Rect, text: string, style: TextStyle, region: Region, c
         font,
         size: style.size,
         color,
-        x: line.x + region.offset.x,
-        baseline: line.baseline + region.offset.y,
+        x: anchor.x + region.offset.x,
+        baseline: anchor.y + region.offset.y,
         align: ALIGN[line.align],
+        rotate: turned ? 'Clockwise90' : 'None',
       },
     });
   }
@@ -352,9 +367,8 @@ function textItems(rect: Rect, text: string, style: TextStyle, region: Region, c
 
 /** Paper, then each frame's border and photo, then captions, then text boxes. */
 function regionItems(book: Book, region: Region, ctx: PrintContext, removed: ReadonlySet<string>): PrintItem[] {
-  const items: PrintItem[] = [
-    { Fill: { rect: { x: 0, y: 0, w: region.width, h: region.height }, color: paperColor(region.paper, region.inks) } },
-  ];
+  const papers = region.papers ?? [{ rect: { x: 0, y: 0, w: region.width, h: region.height }, color: region.paper }];
+  const items: PrintItem[] = papers.map((p) => ({ Fill: { rect: p.rect, color: paperColor(p.color, region.inks) } }));
   const { spread } = region;
   for (const frame of spread.frames) items.push(...frameItems(book, frame, region, ctx, removed));
   for (const frame of spread.frames) {
@@ -363,7 +377,10 @@ function regionItems(book: Book, region: Region, ctx: PrintContext, removed: Rea
     const { caption } = frameParts(frame, book.settings.captionStyle);
     if (caption !== null) items.push(...textItems(caption, frame.caption, book.settings.captionStyle, region, ctx));
   }
-  for (const text of spread.texts) items.push(...textItems(text.rect, text.text, text.style, region, ctx));
+  for (const text of spread.texts) {
+    const how = region.textMode?.(text) ?? 'upright';
+    if (how !== 'skip') items.push(...textItems(text.rect, text.text, text.style, region, ctx, how === 'turned'));
+  }
   return items;
 }
 
@@ -519,8 +536,49 @@ function coverRegion(book: Book, panel: 'front' | 'back', b: number): { region: 
     space: { outer: { ...outer, left: panel === 'back' ? outer.left : null, right: panel === 'front' ? outer.right : null }, bleed: b, fold: null },
     inks: 'srgb',
     onPage: () => true,
+    // Spine text belongs to neither board.
+    textMode: (t) => (isSpineText(t, g.spine.w) ? 'skip' : 'upright'),
   };
   return { region, trim: { x: b, y: b, w: p.w, h: p.h } };
+}
+
+/**
+ * Blurb's cover: one page of (1760 + spine) × 918 with the trim inset 22, the
+ * back, spine and front side by side. The 22 pt wrap is the cover's bleed: a
+ * frame at a trim edge runs out to the page edge; nothing extends at the
+ * spine folds. Black prints as on the pages (black ink for text and lines,
+ * rich black for paper). The back's paper runs to the middle of the spine and
+ * the front's from there. Text on the spine prints a quarter turn clockwise,
+ * reading top to bottom, when spineTextFits; otherwise it is left out (it
+ * stays in the book, and the checks say why).
+ */
+export function blurbCoverJob(book: Book, ctx: PrintContext): PrintJob {
+  const spine = spineOf(book);
+  const g = coverGeometry(spine);
+  const wrap = g.wrap;
+  const width = g.trim.w + 2 * wrap;
+  const height = g.trim.h + 2 * wrap;
+  const cover = book.cover;
+  const half = wrap + g.spine.x + g.spine.w / 2;
+  const back = cover.paper.left ?? book.settings.paperColor;
+  const front = cover.paper.right ?? book.settings.paperColor;
+  const region: Region = {
+    spread: cover,
+    paper: front,
+    offset: { x: wrap, y: wrap },
+    width,
+    height,
+    space: { outer: coverOuter(book), bleed: wrap, fold: null },
+    inks: 'blurb',
+    onPage: () => true,
+    textMode: (t) => (!isSpineText(t, spine) ? 'upright' : spineTextFits(spine, t.style) ? 'turned' : 'skip'),
+    papers: [
+      { rect: { x: 0, y: 0, w: half, h: height }, color: back },
+      { rect: { x: half, y: 0, w: width - half, h: height }, color: front },
+    ],
+  };
+  const trim: RectPt = { x: wrap, y: wrap, w: g.trim.w, h: g.trim.h };
+  return { title: book.title, pages: [{ width, height, trim, items: regionItems(book, region, ctx, removedSet(book)) }] };
 }
 
 /**

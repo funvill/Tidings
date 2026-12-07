@@ -34,7 +34,7 @@ use pdf_writer::{Chunk, Content, Date, Filter, Name, Rect, Ref, Str, TextStr};
 use rustybuzz::ttf_parser;
 use subsetter::GlyphRemapper;
 
-use super::model::{Color, FontKey, PrintItem, PrintJob, PrintPage, visible_part};
+use super::model::{Color, FontKey, PrintItem, PrintJob, PrintPage, Rotation, visible_part};
 use super::photo::prepare_photo;
 use super::text::{FontSet, ShapedLine, line_start_x};
 use crate::error::PrintError;
@@ -543,6 +543,7 @@ impl Book<'_> {
                     x,
                     baseline,
                     align,
+                    rotate,
                 } => {
                     let line = self
                         .fonts
@@ -559,8 +560,24 @@ impl Book<'_> {
                     let name = format!("F{index}");
                     content.begin_text();
                     content.set_font(Name(name.as_bytes()), pt(*size));
+                    // A quarter turn clockwise about the anchor (x, baseline):
+                    // in the PDF's y-up space a point's offset (dx, dy) from
+                    // the anchor becomes (dy, -dx), and the text advances
+                    // along -y with the glyphs' tops toward +x.
+                    let (ax, ay) = (*x, h - baseline);
                     for run in &runs {
-                        content.set_text_matrix([1.0, 0.0, 0.0, 1.0, pt(run.x), pt(run.y)]);
+                        let matrix = match rotate {
+                            Rotation::None => [1.0, 0.0, 0.0, 1.0, pt(run.x), pt(run.y)],
+                            Rotation::Clockwise90 => [
+                                0.0,
+                                -1.0,
+                                1.0,
+                                0.0,
+                                pt(ax + (run.y - ay)),
+                                pt(ay - (run.x - ax)),
+                            ],
+                        };
+                        content.set_text_matrix(matrix);
                         let mut show = content.show_positioned();
                         let mut items = show.items();
                         for piece in &run.pieces {
@@ -1034,7 +1051,9 @@ fn text_type(text: &str) -> Vec<u8> {
 pub(crate) mod tests {
     use super::*;
     use crate::fixtures::write_test_photos;
-    use crate::print::model::{Align, Color, CropFrac, FontKey, PrintItem, PrintPage, RectPt};
+    use crate::print::model::{
+        Align, Color, CropFrac, FontKey, PrintItem, PrintPage, RectPt, Rotation,
+    };
     use lopdf::{Dictionary, Document, Object, ObjectId};
     use std::path::PathBuf;
 
@@ -1089,6 +1108,7 @@ pub(crate) mod tests {
             x: 100.0,
             baseline,
             align: Align::Left,
+            rotate: Rotation::None,
         }
     }
 
@@ -1776,6 +1796,7 @@ pub(crate) mod tests {
             x: 100.0,
             baseline: 650.0,
             align: Align::Left,
+            rotate: Rotation::None,
         });
         let srgb = OutputIntent {
             icc: srgb_profile(),
@@ -2240,6 +2261,65 @@ pub(crate) mod tests {
                 .iter()
                 .any(|o| o.as_float_f64().is_ok_and(|n| n > 0.0))
         );
+    }
+
+    #[test]
+    fn a_rotated_line_reads_top_to_bottom_about_its_anchor() {
+        // A spine line: a quarter turn clockwise about (x, baseline), so its
+        // glyphs advance down the page (along -y in the PDF's y-up space)
+        // with their tops toward +x.
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = two_page_job(dir.path());
+        let PrintItem::TextLine {
+            text, x, rotate, ..
+        } = &mut job.pages[0].items[3]
+        else {
+            unreachable!()
+        };
+        *text = "AV".into();
+        *x = 400.0;
+        *rotate = Rotation::Clockwise90;
+        let out = dir.path().join("book.pdf");
+        write_job(&job, &out).unwrap();
+        crate::print::verify_pdf(&out, &job, crate::print::Conformance::PdfX3).unwrap();
+        let doc = Document::load(&out).unwrap();
+        let ops = operations(&doc, page_ids(&doc)[0]);
+        let tms: Vec<Vec<f64>> = ops
+            .iter()
+            .filter(|op| op.operator == "Tm")
+            .map(floats)
+            .collect();
+        assert!(!tms.is_empty());
+        for v in &tms {
+            assert!(close(&v[..4], &[0.0, -1.0, 1.0, 0.0]), "{v:?}");
+        }
+        // The first run starts at the anchor: x 400, baseline 600 from the top.
+        assert!((tms[0][4] - 400.0).abs() < 0.01, "{:?}", tms[0]);
+        assert!((tms[0][5] - (864.0 - 600.0)).abs() < 0.01, "{:?}", tms[0]);
+    }
+
+    #[test]
+    fn a_rotated_line_with_a_number_that_is_not_one_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = two_page_job(dir.path());
+        let PrintItem::TextLine { x, rotate, .. } = &mut job.pages[0].items[3] else {
+            unreachable!()
+        };
+        *x = f64::NAN;
+        *rotate = Rotation::Clockwise90;
+        let out = dir.path().join("book.pdf");
+        assert!(write_job(&job, &out).is_err());
+        assert!(!out.exists());
+    }
+
+    #[test]
+    fn a_text_line_without_rotate_reads_as_unrotated() {
+        let json = r#"{"TextLine":{"text":"a","font":{"family":"Inter","bold":false},"size":9,"color":"BlackInk","x":1,"baseline":2,"align":"Left"}}"#;
+        let item: PrintItem = serde_json::from_str(json).unwrap();
+        let PrintItem::TextLine { rotate, .. } = item else {
+            unreachable!()
+        };
+        assert_eq!(rotate, Rotation::None);
     }
 
     #[test]

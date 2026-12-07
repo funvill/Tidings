@@ -73,7 +73,8 @@
             "color": "BlackInk",
             "x": 100,
             "baseline": 503.72393,
-            "align": "Left"
+            "align": "Left",
+            "rotate": "None"
           }
         }
       ]
@@ -236,7 +237,8 @@
             "color": "BlackInk",
             "x": 529,
             "baseline": 123.19278,
-            "align": "Left"
+            "align": "Left",
+            "rotate": "None"
           }
         },
         {
@@ -250,7 +252,8 @@
             "color": "BlackInk",
             "x": 529,
             "baseline": 141.39278000000002,
-            "align": "Left"
+            "align": "Left",
+            "rotate": "None"
           }
         }
       ]
@@ -327,7 +330,8 @@
             "color": "BlackInk",
             "x": 200,
             "baseline": 703.72393,
-            "align": "Left"
+            "align": "Left",
+            "rotate": "None"
           }
         },
         {
@@ -347,7 +351,8 @@
             },
             "x": 200,
             "baseline": 773.19278,
-            "align": "Left"
+            "align": "Left",
+            "rotate": "None"
           }
         }
       ]

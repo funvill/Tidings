@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tidings_core::PrintError;
 use tidings_core::fixtures::{stand_in_profile, write_test_photos};
 use tidings_core::print::{
-    Align, Color, Conformance, CropFrac, FontKey, PrintItem, PrintJob, PrintPage, RectPt,
+    Align, Color, Conformance, CropFrac, FontKey, PrintItem, PrintJob, PrintPage, RectPt, Rotation,
     verify_pdf,
 };
 use tidings_lib::commands::{
@@ -54,6 +54,7 @@ fn page(photo: &Path) -> PrintPage {
                 x: 427.0,
                 baseline: 800.0,
                 align: Align::Centre,
+                rotate: Rotation::None,
             },
         ],
     }
@@ -755,7 +756,8 @@ mod by_id {
     /// fails when they are stale), written both ways through the command's
     /// core: Blurb's with a CMYK printer profile (the Windows one, or the
     /// stand-in when it is not there) and the plain PDF, each checked by
-    /// `verify_pdf`. The photos are generated, never real ones.
+    /// `verify_pdf`; the Blurb cover too. The photos are generated, never
+    /// real ones.
     #[test]
     fn exports_the_fixture_book_both_ways() {
         let jobs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/export");
@@ -772,9 +774,10 @@ mod by_id {
             serde_json::from_str(&json).unwrap()
         };
         let icc = profile(rig.dir.path());
-        let ways: [(&str, Option<&Path>, Conformance); 2] = [
+        let ways: [(&str, Option<&Path>, Conformance); 3] = [
             ("plain", None, Conformance::Plain),
             ("blurb", Some(&icc), Conformance::PdfX3),
+            ("cover", Some(&icc), Conformance::PdfX3),
         ];
         for (name, icc, conformance) in ways {
             let job = load(name);

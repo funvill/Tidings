@@ -6,8 +6,13 @@ import type { Color } from "./Color";
 import type { CropFrac } from "./CropFrac";
 import type { FontKey } from "./FontKey";
 import type { RectPt } from "./RectPt";
+import type { Rotation } from "./Rotation";
 
 /**
  * One thing to draw on a page.
  */
-export type PrintItem = { "Fill": { rect: RectPt, color: Color, } } | { "Photo": { path: string, crop: CropFrac, rect: RectPt, } } | { "TextLine": { text: string, font: FontKey, size: number, color: Color, x: number, baseline: number, align: Align, } };
+export type PrintItem = { "Fill": { rect: RectPt, color: Color, } } | { "Photo": { path: string, crop: CropFrac, rect: RectPt, } } | { "TextLine": { text: string, font: FontKey, size: number, color: Color, x: number, baseline: number, align: Align, 
+/**
+ * Absent in a list made before rotation existed: upright.
+ */
+rotate: Rotation, } };

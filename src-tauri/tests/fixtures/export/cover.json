@@ -1,0 +1,125 @@
+{
+  "title": "Fixture: Kyoto & Nara, été 2026",
+  "pages": [
+    {
+      "width": 1801,
+      "height": 918,
+      "trim": {
+        "x": 22,
+        "y": 22,
+        "w": 1757,
+        "h": 874
+      },
+      "items": [
+        {
+          "Fill": {
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 900.5,
+              "h": 918
+            },
+            "color": {
+              "Srgb": {
+                "r": 255,
+                "g": 255,
+                "b": 255
+              }
+            }
+          }
+        },
+        {
+          "Fill": {
+            "rect": {
+              "x": 900.5,
+              "y": 0,
+              "w": 900.5,
+              "h": 918
+            },
+            "color": {
+              "Srgb": {
+                "r": 255,
+                "g": 255,
+                "b": 255
+              }
+            }
+          }
+        },
+        {
+          "Photo": {
+            "path": "photo:p3",
+            "crop": {
+              "x": 0.1730210602759623,
+              "y": 0,
+              "w": 0.6539578794480754,
+              "h": 1
+            },
+            "rect": {
+              "x": 0,
+              "y": 0,
+              "w": 1801,
+              "h": 918
+            }
+          }
+        },
+        {
+          "TextLine": {
+            "text": "Fixture: Kyoto & Nara, été 2026",
+            "font": {
+              "family": "Inter",
+              "bold": true
+            },
+            "size": 48,
+            "color": {
+              "Srgb": {
+                "r": 255,
+                "g": 255,
+                "b": 255
+              }
+            },
+            "x": 1350,
+            "baseline": 190.66096,
+            "align": "Centre",
+            "rotate": "None"
+          }
+        },
+        {
+          "TextLine": {
+            "text": "Made with Tidings",
+            "font": {
+              "family": "Inter",
+              "bold": false
+            },
+            "size": 14,
+            "color": {
+              "Srgb": {
+                "r": 255,
+                "g": 255,
+                "b": 255
+              }
+            },
+            "x": 122,
+            "baseline": 796.19278,
+            "align": "Left",
+            "rotate": "None"
+          }
+        },
+        {
+          "TextLine": {
+            "text": "Fixture: Kyoto & Nara, été 2026",
+            "font": {
+              "family": "Inter",
+              "bold": true
+            },
+            "size": 14,
+            "color": "BlackInk",
+            "x": 895.40722,
+            "baseline": 459,
+            "align": "Centre",
+            "rotate": "Clockwise90"
+          }
+        }
+      ]
+    }
+  ]
+}

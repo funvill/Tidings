@@ -38,6 +38,17 @@ pub enum Align {
     Right,
 }
 
+/// How a text line is turned on the page, about its anchor (`x`,
+/// `baseline`).
+#[derive(Serialize, Deserialize, TS, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Rotation {
+    /// Upright.
+    #[default]
+    None,
+    /// A quarter turn clockwise: the line reads top to bottom (spine text).
+    Clockwise90,
+}
+
 /// A font, by family and weight.
 #[derive(Serialize, Deserialize, TS, Clone, Debug, PartialEq)]
 pub struct FontKey {
@@ -65,6 +76,9 @@ pub enum PrintItem {
         x: f64,
         baseline: f64,
         align: Align,
+        /// Absent in a list made before rotation existed: upright.
+        #[serde(default)]
+        rotate: Rotation,
     },
 }
 
