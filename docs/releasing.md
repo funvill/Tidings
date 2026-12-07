@@ -90,13 +90,16 @@ Two GitHub Actions workflows live in `.github/workflows/`.
 
 - **`checks.yml`** runs the gate, `bash scripts/check.sh`, on every push to `main`, every pull request and by hand (workflow_dispatch), on Windows and on Ubuntu 22.04. Node comes from `ui/.nvmrc`, Rust from `rust-toolchain.toml`; npm's and Cargo's caches are kept between runs. On Linux it first installs Tauri's build packages.
 - **`release.yml`** runs when a tag `v*` is pushed. It never publishes. One build at a time (each adds its platforms to the draft's `latest.json`, and two at once could lose one's entries), each:
-  1. refuses a tag that is not `v` plus the version in `Cargo.toml`;
+  1. refuses a tag whose commit is not on `main`;
   2. refuses to start while the secret `TAURI_SIGNING_PRIVATE_KEY` is unset or the public key in `tauri.release.conf.json` is still the placeholder, pointing here;
   3. refuses a tag whose release is already published;
-  4. installs the page's packages and checks the notices (`node scripts/notices.mjs --check`);
-  5. builds with `tauri-apps/tauri-action` and `--config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.release.conf.json`: the NSIS installer on Windows (`--bundles nsis`), the `.deb` and the AppImage on Ubuntu 22.04 (`--bundles deb,appimage`). Each installer is signed with the key and uploaded with its `.sig` to a **draft** release named "Tidings vX", and `latest.json` is written from the signatures.
+  4. refuses a tag that is not `v` plus the version in `Cargo.toml`;
+  5. installs the page's packages and checks the notices (`node scripts/notices.mjs --check`);
+  6. checks again that the release is not published, then builds with `tauri-apps/tauri-action` and `--config src-tauri/tauri.bundle.conf.json --config src-tauri/tauri.release.conf.json`: the NSIS installer on Windows (`--bundles nsis`), the `.deb` and the AppImage on Ubuntu 22.04 (`--bundles deb,appimage`). Each installer is signed with the key and uploaded with its `.sig` to a **draft** release named "Tidings vX", and `latest.json` is written from the signatures.
 
   A last job then checks the draft: it must still be a draft and hold `Tidings_V_x64-setup.exe`, `Tidings_V_amd64.AppImage` and `Tidings_V_amd64.deb`, each with its `.sig`, and `latest.json`, whose `windows-x86_64` and `linux-x86_64` (the AppImage) entries must have a URL and a signature. A missing `linux-x86_64-deb` entry is a warning: a `.deb` install would then be offered the AppImage.
+
+  The signing key and the GitHub token are handed only to the steps that use them, never to the whole job, so `npm ci`'s install scripts never see them, and the checkout keeps no token. The third-party actions are pinned to commits, with the tag named beside each.
 
 The workflow writes `latest.json` itself, in the shape the updater reads:
 
@@ -146,7 +149,7 @@ Done once, by the owner, before the first release.
    bash scripts/release.sh 0.2.0
    ```
 
-   It refuses a version that is not `MAJOR.MINOR.PATCH` (so no pre-releases such as `0.2.0-beta.1`) or lower than the current one (the current one itself only while it has no tag; see [The first release](#the-first-release)), a branch other than `main`, uncommitted changes, an existing tag `v0.2.0` and an empty `## Unreleased`. Otherwise it sets `[workspace.package] version` in `Cargo.toml`, runs `cargo update --workspace` so `Cargo.lock` follows, turns `## Unreleased` into `## 0.2.0 (<today>)` under a fresh empty `## Unreleased`, commits "Release 0.2.0" and makes the annotated tag `v0.2.0`. It pushes nothing; it prints the commands.
+   It refuses a version that is not `MAJOR.MINOR.PATCH` (so no pre-releases such as `0.2.0-beta.1`) or lower than the current one (the current one itself only while it has no tag; see [The first release](#the-first-release)), a branch other than `main`, uncommitted changes to tracked files (untracked files are ignored and left out), a `main` that is not the same commit as origin's (it fetches `origin main` to compare: push or pull first), an existing tag `v0.2.0` and an empty `## Unreleased`. Otherwise it sets `[workspace.package] version` in `Cargo.toml`, runs `cargo update --workspace` so `Cargo.lock` follows, turns `## Unreleased` into `## 0.2.0 (<today>)` under a fresh empty `## Unreleased`, commits "Release 0.2.0" and makes the annotated tag `v0.2.0`. It pushes nothing; it prints the commands.
 3. **Run the gate** (`bash scripts/check.sh`), then **push the commit and the tag:**
 
    ```
@@ -157,7 +160,7 @@ Done once, by the owner, before the first release.
    The tag starts `release.yml`. Watch it under the repository's Actions tab.
 4. **Test the draft.** When both builds and the check pass, the draft release holds the installers, their `.sig` files and `latest.json`. Install each one and try it.
 5. **Before the first Linux release, check what the AppImage bundles.** An AppImage carries the libraries it needs inside it, which may include WebKitGTK, GTK and other LGPL libraries. List them (`./Tidings_V_amd64.AppImage --appimage-extract`, then look in `squashfs-root/usr/lib`). If LGPL libraries are inside, the owner decides between shipping them, with `notices/webview.txt` extended to name each one, its licence and where its source is, or dropping the AppImage and publishing the `.deb` only (remove `appimage` from the targets in `src-tauri/tauri.bundle.conf.json`, from `--bundles` in `release.yml`, and from the check job's file list and `linux-x86_64` entry). For now the AppImage target stays, flagged for this decision.
-6. **Publish** the draft on GitHub (edit the notes first if wanted). Publishing is what makes the feed offer it.
+6. **Publish** the draft on GitHub (edit the notes first if wanted), and only once the workflow's last job, "Check the draft", is green: until then the draft may be missing a file or a `latest.json` entry, and the builds refuse to touch a published release, so a fix would mean a new version. Publishing is what makes the feed offer it.
 7. **Try one update end to end** the first time: install the previous version, publish the new one, and check that Tidings offers it, installs it and starts again, on Windows and on Linux.
 
 ### The first release
