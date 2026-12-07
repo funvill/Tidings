@@ -15,6 +15,7 @@ import type { Measure } from "../book/textLayout";
 import { withText } from "../text/checks";
 import { useBookFonts } from "./bookFonts";
 import { useCoverage, type Coverage } from "./coverage";
+import { useDraftPanel } from "./draftState";
 
 /** How long after the last change the checks wait before they run. */
 export const CHECKS_DELAY_MS = 300;
@@ -56,11 +57,29 @@ export function coverageRecord(coverage: Coverage | null): FontCoverage | null {
   return coverage === null ? null : Object.fromEntries(coverage);
 }
 
+/** The checks of a book with its library and missing photos, with their sentences. */
+export function bookChecks(
+  book: Book,
+  library: readonly LibraryPhoto[],
+  missing: readonly string[],
+  measure: Measure | null,
+  coverage: FontCoverage | null,
+  on = today(),
+): Check[] {
+  return withText(checkBook(book, checkPhotos(library, book, missing), measure, coverage, on));
+}
+
 /** The checks of the open book now, with their sentences. */
 export function checksNow(measure: Measure | null, coverage: FontCoverage | null, on = today()): Check[] {
   const { book, library, missing } = useBook.getState();
-  if (book === null) return [];
-  return withText(checkBook(book, checkPhotos(library, book, missing), measure, coverage, on));
+  return book === null ? [] : bookChecks(book, library, missing, measure, coverage, on);
+}
+
+/** Closes what else the side panel shows and opens the Checks panel there. */
+export function reviewChecks(): void {
+  useDraftPanel.getState().hide();
+  useBook.getState().selectItems([]);
+  useChecks.getState().show();
 }
 
 type Idle = (fn: () => void) => () => void;

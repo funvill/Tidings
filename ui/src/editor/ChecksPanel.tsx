@@ -1,10 +1,8 @@
 import type { Check, CheckLevel } from "../book/checks";
-import { useBook } from "../book/store";
 import { Button } from "../controls";
 import { Icon, type IconName } from "../icons";
 import { checksText, levelCount } from "../text/checks";
-import { goToCheck, useChecks } from "./checksState";
-import { useDraftPanel } from "./draftState";
+import { goToCheck, reviewChecks, useChecks } from "./checksState";
 import "./ChecksPanel.css";
 
 const LEVELS: CheckLevel[] = ["error", "warning", "note"];
@@ -100,9 +98,7 @@ export function ChecksButton() {
           useChecks.getState().hide();
           return;
         }
-        useDraftPanel.getState().hide();
-        useBook.getState().selectItems([]);
-        useChecks.getState().show();
+        reviewChecks();
       }}
     >
       <span className="td-checks__button">

@@ -73,13 +73,10 @@ export const exportDialogText = {
   exportPdf: "Export PDF",
   cancel: "Cancel",
   close: "Close",
-  missing: (count: number) => `Find the missing photos first (${count === 1 ? "1 is" : `${count} are`} missing)`,
   fontsLoading: "The book's fonts are still loading.",
   fontsFailed: "The book's fonts didn't load, so the text can't be laid out for the PDF. Close this and try again.",
   needsProfile: "Choose Blurb's colour profile first.",
   needsFolder: "Choose a folder first.",
-  pageCount: (pages: number, paper: string, max: number) =>
-    pages > max ? `Blurb takes at most ${max} pages on ${paper}; this book has ${pages}.` : `Blurb needs an even number of pages, at least 20; this book has ${pages}.`,
   replaceAsk: (name: string) => `There is already a file named ${name} in that folder. Replace it?`,
   replace: "Replace it",
   keep: "Keep it",

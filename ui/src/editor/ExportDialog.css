@@ -47,3 +47,10 @@
 .td-export__hint {
   font: var(--text-sm);
 }
+
+/* The warnings the export lists once, under their banner. */
+.td-export__warnings {
+  margin: 0;
+  padding-inline-start: var(--space-6);
+  color: var(--text);
+}

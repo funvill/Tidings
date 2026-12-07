@@ -11,6 +11,7 @@ import { fake, photoRecord, placed } from "../test/book";
 import { seriousFindings } from "../test/axe";
 import { BLURB_PROFILE_DOWNLOAD, BLURB_UPLOADER } from "../text/export";
 import { stopExport } from "../app/exportRun";
+import { useChecks } from "./checksState";
 import { ExportDialog } from "./ExportDialog";
 
 const PATH = "C:\\Books\\Japan 2026.tidings";
@@ -18,16 +19,25 @@ const PROFILE = "C:\\profiles\\Blurb_ICC_Profile.icc";
 const measure: Measure = (text, style) => text.length * style.size * 0.5;
 
 /**
- * A 20-page book with one photo on page 1 (and a caption), open in the store.
- * `placedToo` are further photos placed on page 2, `unplaced` ones only in
- * the library.
+ * A 20-page book with one photo on page 1 (and a caption) and photo c1 on
+ * the cover, open in the store: the print checks find no error or warning
+ * in it. `placedToo` are further photos placed on page 2, `unplaced` ones
+ * only in the library (a note, not a warning). `edit` changes the book
+ * before it opens.
  */
-function openBook({ missing = [] as string[], placedToo = [] as string[], unplaced = [] as string[] } = {}): Book {
+function openBook({
+  missing = [] as string[],
+  placedToo = [] as string[],
+  unplaced = [] as string[],
+  edit = undefined as ((book: Book) => void) | undefined,
+} = {}): Book {
   const record = (id: string) => photoRecord(`C:\\Photos\\${id}.jpg`, { id, width: 3000, height: 2000 });
   const book = newBook("Japan 2026", "premium-matte");
+  book.cover.frames[0]!.photoId = "c1";
   book.spreads[0]!.frames.push({ ...placed("p1", 900), caption: "Kyoto" });
   placedToo.forEach((id, n) => book.spreads[1]!.frames.push(placed(id, 100 + 220 * n)));
-  const photos = ["p1", ...placedToo, ...unplaced].map(record);
+  edit?.(book);
+  const photos = ["c1", "p1", ...placedToo, ...unplaced].map(record);
   useBook.getState().open(PATH, book, photos, missing);
   // The fresh look on opening finds the same photos missing.
   vi.mocked(fake.photosCheckMissing).mockResolvedValue(missing);
@@ -401,15 +411,16 @@ describe("ExportDialog, PDF", () => {
 });
 
 describe("ExportDialog, blocks", () => {
-  it("a missing photo blocks the export with the sentence", async () => {
+  it("a missing photo blocks both exports with the check's sentence", async () => {
     openBook({ missing: ["p1"] });
     await remember();
     show();
-    const sentence = "Find the missing photos first (1 is missing)";
+    const sentence = "A photo on page 1 can't be found: p1.jpg";
     expect(await screen.findByText(sentence)).toBeInTheDocument();
     expect(exportButton()).toHaveAttribute("aria-disabled", "true");
     await userEvent.click(screen.getByRole("radio", { name: "PDF" }));
     expect(exportButton("Export PDF")).toHaveAttribute("aria-disabled", "true");
+    expect(screen.getByText(sentence)).toBeInTheDocument();
   });
 
   it("a missing photo that is not placed does not block the export", async () => {
@@ -417,15 +428,95 @@ describe("ExportDialog, blocks", () => {
     await remember();
     show();
     await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
-    expect(screen.queryByText(/Find the missing photos first/)).toBeNull();
+    expect(screen.queryByText(/can't be found/)).toBeNull();
   });
 
-  it("counts only the missing photos that are placed", async () => {
+  it("names the first error and counts the rest; photos only in the library do not count", async () => {
     openBook({ placedToo: ["p2", "p3"], unplaced: ["p9"], missing: ["p1", "p2", "p3", "p9"] });
     await remember();
     show();
-    expect(await screen.findByText("Find the missing photos first (3 are missing)")).toBeInTheDocument();
+    expect(await screen.findByText("A photo on page 1 can't be found: p1.jpg")).toBeInTheDocument();
+    expect(screen.getByText("2 more problems stop the export.")).toBeInTheDocument();
     expect(exportButton()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("any error disables the Blurb export, but only a missing photo or a character the font lacks stops the PDF", async () => {
+    openBook({
+      edit: (b) => {
+        while (b.spreads.length < 122) b.spreads.push({ ...structuredClone(b.spreads[1]!), id: crypto.randomUUID() });
+      },
+    });
+    await remember();
+    const { onClose } = show();
+    const sentence = "The book has 242 pages; Premium Matte allows up to 240.";
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(exportButton()).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(exportButton());
+    expect(fake.exportPdf).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("radio", { name: "PDF" }));
+    expect(screen.queryByText(sentence)).toBeNull();
+    await userEvent.click(exportButton("Export PDF"));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(fake.exportPdf).toHaveBeenCalledOnce();
+  });
+
+  it("a character the font lacks stops the PDF too", async () => {
+    openBook({ edit: (b) => void (b.spreads[0]!.frames[0]!.caption = "Kyoto 😀") });
+    await remember();
+    show();
+    await userEvent.click(await screen.findByRole("radio", { name: "PDF" }));
+    expect(await screen.findByText("Text on page 1 uses “😀”, which the font Inter doesn't have.")).toBeInTheDocument();
+    expect(exportButton("Export PDF")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("Review closes the dialog and opens the Checks panel", async () => {
+    openBook({ missing: ["p1"] });
+    const { onClose } = show();
+    await userEvent.click(await screen.findByRole("button", { name: "Review" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(useChecks.getState().open).toBe(true);
+  });
+});
+
+describe("ExportDialog, warnings", () => {
+  /** The book with an empty frame on page 2: one warning. */
+  const withEmptyFrame = () => openBook({ edit: (b) => void b.spreads[1]!.frames.push({ ...placed("x", 100), photoId: null }) });
+
+  it("lists the warnings once with Export anyway and Review, and exports on Export anyway", async () => {
+    withEmptyFrame();
+    await remember();
+    const { onClose } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    expect(screen.queryByRole("button", { name: "Export anyway" })).toBeNull();
+    await userEvent.click(exportButton());
+    expect(fake.exportPdf).not.toHaveBeenCalled();
+    expect(screen.getByText("There is 1 warning:")).toBeInTheDocument();
+    expect(screen.getByText("Page 2 has an empty frame.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Export anyway" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(fake.exportPdf).toHaveBeenCalledOnce();
+  });
+
+  it("shows no Export anyway while there is an error", async () => {
+    openBook({ missing: ["p1"], edit: (b) => void b.spreads[1]!.frames.push({ ...placed("x", 100), photoId: null }) });
+    await remember();
+    show();
+    expect(await screen.findByText("A photo on page 1 can't be found: p1.jpg")).toBeInTheDocument();
+    await userEvent.click(exportButton());
+    expect(screen.queryByRole("button", { name: "Export anyway" })).toBeNull();
+  });
+
+  it("Review on the warnings closes the dialog and opens the Checks panel", async () => {
+    withEmptyFrame();
+    await remember();
+    const { onClose } = show();
+    await waitFor(() => expect(exportButton()).not.toHaveAttribute("aria-disabled"));
+    await userEvent.click(exportButton());
+    await userEvent.click(screen.getByRole("button", { name: "Review" }));
+    expect(onClose).toHaveBeenCalled();
+    expect(useChecks.getState().open).toBe(true);
+    expect(fake.exportPdf).not.toHaveBeenCalled();
   });
 
   it("re-checks the missing photos when it opens", async () => {

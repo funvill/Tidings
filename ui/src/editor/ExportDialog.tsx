@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api as shellApi, type Api } from "../api";
 import type { ExportProblem } from "../api/bindings/ExportProblem";
 import type { ExportProgress } from "../api/bindings/ExportProgress";
 import type { PrintJob } from "../api/bindings/PrintJob";
-import { maxPages, pageCountProblem, spinePt } from "../book/blurb";
+import type { Check } from "../book/checks";
+import { pageCountProblem, spinePt } from "../book/blurb";
 import { exportFileName } from "../book/fileName";
-import { visibleLibrary, visibleMissing } from "../book/library";
-import { pageCount, usedPhotoIds, type Book } from "../book/model";
+import { visibleLibrary } from "../book/library";
+import { pageCount, type Book } from "../book/model";
 import { blurbPagesJob, plainJob, type PrintContext } from "../book/printList";
 import { flushAutosave, useBook } from "../book/store";
 import type { Measure } from "../book/textLayout";
@@ -19,11 +20,32 @@ import {
   exportProblemSentence,
 } from "../text/export";
 import { exportStarted } from "../app/exportRun";
+import { checksText } from "../text/checks";
 import { useBookFonts } from "./bookFonts";
+import { bookChecks, coverageRecord, reviewChecks } from "./checksState";
+import { useCoverage } from "./coverage";
 import "./ExportDialog.css";
 
 type Kind = "blurb" | "pdf";
-type Stage = "idle" | "checking" | "asking" | "writing";
+type Stage = "idle" | "warnings" | "checking" | "asking" | "writing";
+
+/** The only errors that stop the plain PDF: the rest are Blurb's rules. */
+const PDF_STOPS = new Set(["missing-photo", "unsupported-character"]);
+
+/**
+ * What stops an export and what it warns about, from the print checks:
+ * every error stops Blurb's; only a missing photo or a character the font
+ * lacks stops the plain PDF, whose other errors become warnings, and which
+ * has no cover and no page-count rule.
+ */
+export function exportChecks(checks: readonly Check[], kind: "blurb" | "pdf"): { stops: Check[]; warnings: Check[] } {
+  if (kind === "blurb") return { stops: checks.filter((c) => c.level === "error"), warnings: checks.filter((c) => c.level === "warning") };
+  const forPdf = checks.filter((c) => c.spreadIndex !== "cover" && !c.code.startsWith("page-count"));
+  return {
+    stops: forPdf.filter((c) => c.level === "error" && PDF_STOPS.has(c.code)),
+    warnings: forPdf.filter((c) => c.level === "warning" || (c.level === "error" && !PDF_STOPS.has(c.code))),
+  };
+}
 
 interface ExportDialogProps {
   open: boolean;
@@ -54,8 +76,9 @@ function spineOf(book: Book): number | null {
 /**
  * Export: Blurb's pages PDF (with Blurb's colour profile, asked for once and
  * remembered) or the plain sRGB PDF, into a chosen folder, with progress and
- * Cancel. Nothing is written while a photo is missing, the fonts are not
- * ready, or (for Blurb) there is no profile.
+ * Cancel. Nothing is written while the print checks find an error that
+ * stops it (exportChecks), the fonts are not ready, or (for Blurb) there is
+ * no profile; warnings are listed once, with Export anyway and Review.
  */
 export function ExportDialog(props: ExportDialogProps) {
   // Mounted only while open, so each opening starts fresh.
@@ -69,6 +92,13 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
   const library = useBook((s) => s.library);
   const missingIds = useBook((s) => s.missing);
   const fonts = useBookFonts(given);
+  const coverage = useCoverage();
+  const checks = useMemo(
+    () => (book === null ? [] : bookChecks(book, library, missingIds, fonts.measure, coverageRecord(coverage))),
+    [book, library, missingIds, fonts.measure, coverage],
+  );
+  /** The warnings were shown and the person chose Export anyway. */
+  const [warned, setWarned] = useState(false);
   const [kind, setKind] = useState<Kind>("blurb");
   const [profile, setProfile] = useState<string | null>(null);
   const [profileProblem, setProfileProblem] = useState<string | null>(null);
@@ -132,11 +162,8 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
   const closing = writing || stage === "checking";
   const pages = pageCount(book);
   const paper = paperLabels[book.settings.paper];
-  // Only a missing photo that is placed stops the export; one only in the
-  // library is not in the PDF.
-  const used = usedPhotoIds(book);
-  const missing = visibleMissing({ library, book, missing: missingIds }).filter((id) => used.has(id)).length;
-  const countProblem = pageCountProblem(book.settings.paper, pages);
+  // The print checks decide what stops this export and what it warns about.
+  const { stops, warnings } = exportChecks(checks, kind);
 
   const chooseProfile = async () => {
     const picked = await api.pickProfile(text.profileDialogTitle).catch(() => null);
@@ -166,13 +193,10 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
   };
 
   const why = (): string | undefined => {
-    if (missing > 0) return text.missing(missing);
+    if (stops[0] !== undefined) return stops[0].text;
     if (fonts.failed) return text.fontsFailed;
     if (fonts.measure === null) return text.fontsLoading;
-    if (kind === "blurb") {
-      if (countProblem !== null) return text.pageCount(pages, paper, maxPages(book.settings.paper));
-      if (profile === null) return text.needsProfile;
-    }
+    if (kind === "blurb" && profile === null) return text.needsProfile;
     if (folder === null) return text.needsFolder;
     return undefined;
   };
@@ -300,6 +324,12 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
     }
   };
 
+  /** Closes the dialog and opens the Checks panel. */
+  const review = () => {
+    onClose();
+    reviewChecks();
+  };
+
   const cancel = () => {
     cancelled.current = true;
     void api.exportCancel();
@@ -335,7 +365,15 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
                     ? text.progressName
                     : undefined)
               }
-              onClick={() => void start()}
+              onClick={() => {
+                if (blocked !== undefined) return;
+                // The warnings are listed once; after Export anyway the export just runs.
+                if (warnings.length > 0 && !warned) {
+                  setStage("warnings");
+                  return;
+                }
+                void start();
+              }}
             >
               {kind === "blurb" ? text.exportBlurb : text.exportPdf}
             </Button>
@@ -357,16 +395,49 @@ function OpenExportDialog({ onClose, api = shellApi, measure: given }: ExportDia
             setReplacing(null);
           }}
         />
-        {missing > 0 && <Banner tone="warn">{text.missing(missing)}</Banner>}
+        {stops[0] !== undefined && (
+          <Banner tone="error" actions={<Button size="sm" onClick={review}>{checksText.review}</Button>}>
+            <span>{stops[0].text}</span>
+            {stops.length > 1 && <> <span>{checksText.moreErrors(stops.length - 1)}</span></>}
+          </Banner>
+        )}
+        {stage === "warnings" && stops.length === 0 && (
+          <>
+            <Banner
+              tone="warn"
+              actions={
+                <>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setWarned(true);
+                      setStage("idle");
+                      void start();
+                    }}
+                  >
+                    {checksText.exportAnyway}
+                  </Button>
+                  <Button size="sm" onClick={review}>
+                    {checksText.review}
+                  </Button>
+                </>
+              }
+            >
+              {checksText.warningsHeading(warnings.length)}
+            </Banner>
+            <ul className="td-export__warnings">
+              {warnings.map((w, i) => (
+                <li key={`${w.code}-${w.itemId ?? ""}-${i}`}>{w.text}</li>
+              ))}
+            </ul>
+          </>
+        )}
         {fonts.failed && <Banner tone="error">{text.fontsFailed}</Banner>}
         {problem !== null && <Banner tone="error">{problem}</Banner>}
         {kind === "blurb" ? (
           <>
             <p>{text.blurbIntro}</p>
             <p className="td-export__facts">{text.facts(pages, paper, spine)}</p>
-            {countProblem !== null && (
-              <Banner tone="error">{text.pageCount(pages, paper, maxPages(book.settings.paper))}</Banner>
-            )}
             {checked && profile === null && (
               <Banner
                 tone="warn"
