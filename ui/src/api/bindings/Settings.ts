@@ -17,4 +17,10 @@ side_width: number | null,
 /**
  * Blurb's colour profile, once chosen and found to be a CMYK profile.
  */
-blurb_profile: string | null, };
+blurb_profile: string | null, 
+/**
+ * The side panel's sections, per panel: their order and which are
+ * folded or hidden. JSON text the page reads, so a layout it cannot
+ * read loses only itself; empty until a section is moved.
+ */
+panels: string, };

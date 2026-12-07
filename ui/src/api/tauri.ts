@@ -34,6 +34,7 @@ export const tauriApi: Api = {
     get: () => call("settings_get"),
     setTheme: (theme) => call("settings_set_theme", { theme }),
     setColumns: (library, side) => call("settings_set_columns", { library, side }),
+    setPanels: (panels) => call("settings_set_panels", { panels }),
     forgetRecent: (path) => call("settings_forget_recent", { path }),
     setBlurbProfile: (path) => call("settings_set_blurb_profile", { path }),
   },
