@@ -4,14 +4,15 @@ import { bookText, problemReason } from "../text/book";
 import { useCloseProblem } from "./closing";
 
 /**
- * Shown when the window or the book was asked to close (Close book, or
- * opening another book) and the last changes would not save. Keep open is
+ * Shown when the window or the book was asked to close (Close book, New
+ * book, or opening another book) and the last changes would not save. Keep open is
  * the safe answer and has the focus; Close without saving goes on and loses
  * those changes.
  */
 export function CloseFailedDialog() {
   const asking = useCloseProblem((s) => s.asking);
   const dismiss = useCloseProblem((s) => s.dismiss);
+  const closeAnyway = useCloseProblem((s) => s.closeAnyway);
   return (
     <Dialog
       open={asking !== null}
@@ -23,10 +24,7 @@ export function CloseFailedDialog() {
           <Button
             danger
             onClick={() => {
-              const closeAnyway = asking?.closeAnyway;
-              dismiss();
-              if (closeAnyway !== undefined) closeAnyway();
-              else void api.windowCloseNow().catch(() => {});
+              if (!closeAnyway()) void api.windowCloseNow().catch(() => {});
             }}
           >
             {bookText.closeWithoutSaving}

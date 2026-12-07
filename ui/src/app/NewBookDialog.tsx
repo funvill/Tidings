@@ -58,8 +58,10 @@ function OpenNewBookDialog({ onClose }: NewBookDialogProps) {
     setBusy(true);
     setProblem(null);
     try {
-      await createBook(path, title, paper);
-      onClose();
+      // False after Keep open: the open book's last changes would not save,
+      // and the person chose to keep it. This dialog stays as it was.
+      if (await createBook(path, title, paper)) onClose();
+      else setBusy(false);
     } catch (error) {
       setProblem(bookText.couldNotMake(path, problemReason(error)));
       setBusy(false);

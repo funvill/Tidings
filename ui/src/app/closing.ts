@@ -4,18 +4,36 @@
 
 import { create } from "zustand";
 
-interface CloseProblemState {
-  /**
-   * Set while the question is showing: the failure the save gave, and what
-   * Close without saving does (with none, it closes the window).
-   */
-  asking: { error: unknown; closeAnyway?: () => void } | null;
-  ask(error: unknown, closeAnyway?: () => void): void;
-  dismiss(): void;
+/** What the question does with each answer. */
+export interface CloseAnswers {
+  /** Close without saving; with none, it closes the window. */
+  closeAnyway?: () => void;
+  /** Keep open, Escape, or the question going away unanswered. */
+  keep?: () => void;
 }
 
-export const useCloseProblem = create<CloseProblemState>((set) => ({
+interface CloseProblemState {
+  /** Set while the question is showing: the failure the save gave, and what each answer does. */
+  asking: ({ error: unknown } & CloseAnswers) | null;
+  ask(error: unknown, answers?: CloseAnswers): void;
+  /** Keep open: the question goes, and its `keep` runs. */
+  dismiss(): void;
+  /** Close without saving: the question goes, and its `closeAnyway` runs. Returns whether there was one. */
+  closeAnyway(): boolean;
+}
+
+export const useCloseProblem = create<CloseProblemState>((set, get) => ({
   asking: null,
-  ask: (error, closeAnyway) => set({ asking: { error, closeAnyway } }),
-  dismiss: () => set({ asking: null }),
+  ask: (error, answers = {}) => set({ asking: { error, ...answers } }),
+  dismiss: () => {
+    const keep = get().asking?.keep;
+    set({ asking: null });
+    keep?.();
+  },
+  closeAnyway: () => {
+    const go = get().asking?.closeAnyway;
+    set({ asking: null });
+    go?.();
+    return go !== undefined;
+  },
 }));

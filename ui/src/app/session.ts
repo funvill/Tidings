@@ -16,6 +16,7 @@ import {
   useBook,
   type LibraryPhoto,
 } from "../book/store";
+import { focusableIn } from "../controls/focus";
 import { showToast } from "../controls/toastQueue";
 import { stageDropAt } from "../editor/dragStore";
 import { addPhotos, addPhotosToPlace } from "../library/adding";
@@ -125,13 +126,21 @@ async function purgeRemoved(opened: { book: Book; photos: LibraryPhoto[]; missin
   return true;
 }
 
-/** Makes a new book file and opens it. Rejects with the shell's Problem. */
-export function createBook(path: string, title: string, paper: Paper): Promise<void> {
+/**
+ * Makes a new book file and opens it. Rejects with the shell's Problem. If
+ * the open book's last changes would not save, it asks first and waits for
+ * the answer: resolves to false after Keep open, true once the book is made.
+ */
+export function createBook(path: string, title: string, paper: Paper): Promise<boolean> {
   return inTurn(async () => {
-    await flushAutosave();
+    let answer: (go: boolean) => void = () => {};
+    const answered = new Promise<boolean>((resolve) => (answer = resolve));
+    const ready = await readyToLeave({ closeAnyway: () => answer(true), keep: () => answer(false) });
+    if (!ready.go && !(await answered)) return false;
     const book = newBook(title, paper);
     await switching(() => api.bookNew(path, JSON.stringify(book), false));
     adopt(path, book, [], []);
+    return true;
   });
 }
 
@@ -163,27 +172,60 @@ async function checkStillOpen(): Promise<void> {
  * draft's Pages) commit when they lose the focus, and a close from the
  * window's title bar or Alt+F4 does not reliably take it from them.
  */
-function commitTyping(): void {
-  if (typeof document === "undefined") return;
+function commitTyping(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
   const focused = document.activeElement;
-  if (focused instanceof HTMLElement && focused !== document.body) focused.blur();
+  if (!(focused instanceof HTMLElement) || focused === document.body) return null;
+  focused.blur();
+  return focused;
 }
+
+/**
+ * Puts the focus back on `was` (what `commitTyping` took it from) once the
+ * book stays, so no one is left with nothing focused. If `was` has gone or
+ * cannot take the focus, the first control on the page takes it. Nothing
+ * is moved if something already has the focus.
+ */
+function giveFocusBack(was: HTMLElement | null): void {
+  if (typeof document === "undefined") return;
+  const now = document.activeElement;
+  if (now instanceof HTMLElement && now !== document.body) return;
+  if (was !== null && was.isConnected && was.closest("[inert]") === null) {
+    was.focus();
+    if (document.activeElement === was) return;
+  }
+  focusableIn(document.body)[0]?.focus();
+}
+
+/** Lets React draw what a change in the store has just asked for. */
+const drawn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /**
  * Gets the open book ready to be closed or replaced: commits what is being
  * typed, stops an export under way (it names the open book's photos) and
  * saves what is waiting. If that save failed, the book stays: the person is
- * asked, as closing the window asks, and `closeAnyway` runs only if they
- * choose Close without saving. Resolves to whether the book may go now.
+ * asked, as closing the window asks; `closeAnyway` runs if they choose Close
+ * without saving, `keep` if they keep it open. Resolves to whether the book
+ * may go now, and what had the focus (to give it back if the book stays).
  */
-async function readyToLeave({ anyway, closeAnyway }: { anyway: boolean; closeAnyway: () => void }): Promise<boolean> {
-  commitTyping();
+async function readyToLeave({
+  anyway = false,
+  closeAnyway,
+  keep,
+}: {
+  anyway?: boolean;
+  closeAnyway: () => void;
+  keep?: () => void;
+}): Promise<{ go: boolean; was: HTMLElement | null }> {
+  const was = commitTyping();
   await stopExport();
   await flushAutosave();
   const { book, saveState, saveError } = useBook.getState();
-  if (anyway || book === null || saveState !== "failed") return true;
-  useCloseProblem.getState().ask(saveError, closeAnyway);
-  return false;
+  if (anyway || book === null || saveState !== "failed") return { go: true, was };
+  // The question gives the focus back to what had it when it opened.
+  giveFocusBack(was);
+  useCloseProblem.getState().ask(saveError, { closeAnyway, keep });
+  return { go: false, was };
 }
 
 /**
@@ -198,14 +240,20 @@ export function openBook(path: string, { anyway = false }: { anyway?: boolean } 
 async function openBookNow(path: string, anyway: boolean): Promise<boolean> {
   if (shellBook() === path && useBook.getState().path === path) return true;
   const closeAnyway = () => void openBook(path, { anyway: true });
-  if (!(await readyToLeave({ anyway, closeAnyway }))) return false;
+  const { go, was } = await readyToLeave({ anyway, closeAnyway });
+  if (!go) return false;
+  const failed = async () => {
+    await drawn();
+    giveFocusBack(was);
+    return false;
+  };
   let opened;
   try {
     opened = await switching(() => api.bookOpen(path));
   } catch (error) {
     showToast({ kind: "error", message: bookText.couldNotOpen(path, problemReason(error)) });
     await checkStillOpen();
-    return false;
+    return failed();
   }
   let book: Book | null = null;
   try {
@@ -218,7 +266,7 @@ async function openBookNow(path: string, anyway: boolean): Promise<boolean> {
     setShellBook(null);
     await api.bookClose().catch(() => {});
     useBook.getState().close();
-    return false;
+    return failed();
   }
   const shown = { book, photos: opened.photos, missing: opened.missing };
   const purged = await purgeRemoved(shown);
@@ -241,7 +289,7 @@ export async function saveCopy(to: string): Promise<void> {
 export function closeBook({ anyway = false }: { anyway?: boolean } = {}): Promise<void> {
   return inTurn(async () => {
     const closeAnyway = () => void closeBook({ anyway: true });
-    if (!(await readyToLeave({ anyway, closeAnyway }))) return;
+    if (!(await readyToLeave({ anyway, closeAnyway })).go) return;
     setShellBook(null);
     try {
       await api.bookClose();
@@ -297,7 +345,7 @@ export async function handleDrop(paths: string[], at?: { x: number; y: number })
  * fails, stay open and ask whether to close anyway.
  */
 async function answerClose(): Promise<void> {
-  commitTyping();
+  const was = commitTyping();
   if (exportRunning()) showToast({ kind: "info", message: bookText.closeStopsExport });
   await stopExport();
   await flushAutosave();
@@ -305,6 +353,7 @@ async function answerClose(): Promise<void> {
   if (saveState === "failed") {
     // The window stays open, and the person chooses: keep it, or close and lose the edits.
     await api.windowCloseKeep();
+    giveFocusBack(was);
     useCloseProblem.getState().ask(saveError);
   } else {
     await api.windowCloseNow();

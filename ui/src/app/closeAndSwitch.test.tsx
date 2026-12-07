@@ -2,7 +2,7 @@
 // loses text still being typed, an edit a failed save kept, or a file an
 // export is writing.
 
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { api } from "../api";
@@ -10,7 +10,8 @@ import { COVER_INDEX } from "../book/cover";
 import { useBook } from "../book/store";
 import { BOOK_PATH, fake, makeBook, openInApp } from "../test/book";
 import { exportStarted } from "./exportRun";
-import { closeBook, handleOpenRequest, openBook } from "./session";
+import { App } from "./App";
+import { closeBook, createBook, handleOpenRequest, openBook } from "./session";
 
 const OTHER = "C:\\Books\\Kyoto.tidings";
 const ioProblem = (reason: string) => ({ kind: "Io", detail: JSON.stringify({ path: BOOK_PATH, reason }) });
@@ -122,6 +123,66 @@ describe("after a failed save", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Close without saving" }));
     await waitFor(() => expect(useBook.getState().path).toBe(OTHER));
     expect(api.windowCloseNow).not.toHaveBeenCalled();
+  });
+});
+
+describe("New book after a failed save", () => {
+  const NEW = "C:\\Books\\Osaka.tidings";
+
+  it("stops and asks, and Keep open leaves the book open and makes nothing", async () => {
+    await makeBook();
+    await openInApp();
+    vi.mocked(api.bookSaveDoc).mockRejectedValue(ioProblem("The disk is full."));
+    act(() => useBook.getState().change("Rename", (d) => void (d.title = "Unsaved")));
+    let made: Promise<boolean> | undefined;
+    act(() => void (made = createBook(NEW, "Osaka", "premium-matte")));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(api.bookNew).not.toHaveBeenCalled();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Keep open" }));
+    expect(await made).toBe(false);
+    expect(useBook.getState().path).toBe(BOOK_PATH);
+    expect(api.bookNew).not.toHaveBeenCalled();
+  });
+
+  it("makes the book only after Close without saving", async () => {
+    await makeBook();
+    await openInApp();
+    vi.mocked(api.bookSaveDoc).mockRejectedValue(ioProblem("The disk is full."));
+    act(() => useBook.getState().change("Rename", (d) => void (d.title = "Unsaved")));
+    let made: Promise<boolean> | undefined;
+    act(() => void (made = createBook(NEW, "Osaka", "premium-matte")));
+    const dialog = await screen.findByRole("alertdialog");
+    vi.mocked(api.bookSaveDoc).mockReset();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Close without saving" }));
+    expect(await made).toBe(true);
+    expect(useBook.getState().path).toBe(NEW);
+    expect(api.windowCloseNow).not.toHaveBeenCalled();
+  });
+});
+
+describe("the focus", () => {
+  it("goes back where it was after Keep open", async () => {
+    await makeBook();
+    await openInApp();
+    vi.mocked(api.bookSaveDoc).mockRejectedValue(ioProblem("The disk is full."));
+    act(() => useBook.getState().change("Rename", (d) => void (d.title = "Unsaved")));
+    const menu = screen.getByRole("button", { name: "Book menu" });
+    act(() => menu.focus());
+    await act(() => closeBook());
+    await userEvent.click(await screen.findByRole("button", { name: "Keep open" }));
+    await waitFor(() => expect(menu).toHaveFocus());
+  });
+
+  it("goes back to the recent book after it fails to open from the start screen", async () => {
+    await makeBook();
+    fake.control.corrupt(BOOK_PATH);
+    const settings = await api.settings.get();
+    fake.control.setSettings({ ...settings, recent_books: [BOOK_PATH] });
+    render(<App autosaveDelayMs={20} />);
+    const entry = await screen.findByRole("button", { name: /^Japan 2026, in / });
+    await userEvent.click(entry);
+    await waitFor(() => expect(api.bookOpen).toHaveBeenCalled());
+    await waitFor(() => expect(entry).toHaveFocus());
   });
 });
 
