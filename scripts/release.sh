@@ -2,7 +2,7 @@
 # Prepares a release of Tidings (docs/releasing.md, "Each release"): sets the
 # version, dates the changelog, commits and tags. It pushes nothing; it
 # prints the two push commands, and pushing the tag starts the release
-# workflow (.github/workflows/release.yml), which builds a draft.
+# workflow (.github/workflows/release.yml), which builds and publishes the release.
 #
 #   bash scripts/release.sh 0.2.0            # bump, commit "Release 0.2.0", tag v0.2.0
 #   bash scripts/release.sh 0.2.0 --dry-run  # show what would change, write nothing
@@ -191,6 +191,6 @@ Run the gate (bash scripts/check.sh), then push the commit and the tag:
   git push origin main
   git push origin $tag
 
-The tag starts the release workflow, which builds a draft release to test
-and publish by hand (docs/releasing.md).
+The tag starts the release workflow, which builds the installers and
+publishes the release once every file is checked (docs/releasing.md).
 EOF

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Releases publish themselves: a pushed version tag builds the installers and publishes the release once every file and `latest.json` entry is checked.
+
 ## 0.1.0 (2026-12-07)
 
 The first version, 0.1.0: make a printed photo book from your photos, with an automatic first draft, a spread editor, a cover and print checks, and export it as PDFs Blurb accepts. It installs on Windows and Linux and can update itself once releases are published.

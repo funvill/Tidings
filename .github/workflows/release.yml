@@ -1,12 +1,13 @@
-# Builds the installers and a DRAFT release when a person pushes a version
-# tag, as scripts/release.sh prepares it (docs/releasing.md, "Each
-# release"). It never publishes: a person reads the draft, tests it and
-# publishes it by hand, once the check job is green. It runs no tests; they
-# run in checks.yml and locally before the tag is pushed.
+# Builds the installers and publishes the release when a person pushes a
+# version tag, as scripts/release.sh prepares it (docs/releasing.md, "Each
+# release"). The builds upload to a draft, so nobody is offered a half-made
+# release; the last job checks the draft holds every file and latest.json
+# entry, and only then publishes it. It runs no tests; they run in
+# checks.yml and locally before the tag is pushed.
 #
 # Two builds, one after the other: the Windows installer (NSIS) and the
 # Linux packages (.deb and AppImage, on Ubuntu 22.04 so they run there and
-# on newer releases). Then a check that the draft holds every file.
+# on newer releases). Then the check, then publishing.
 #
 # The signing key and the GitHub token are given only to the steps that
 # need them, never to the whole job, so npm's install scripts never see
@@ -169,7 +170,7 @@ jobs:
           includeUpdaterJson: true
 
   check:
-    name: Check the draft
+    name: Check and publish
     needs: [build]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -213,3 +214,14 @@ jobs:
           jq -e '.platforms["linux-x86_64-deb"].url and .platforms["linux-x86_64-deb"].signature' latest.json > /dev/null \
             || echo "::warning::latest.json has no linux-x86_64-deb entry: a .deb install would be offered the AppImage."
           jq -r '.platforms | keys[]' latest.json
+
+      # Only now, with every file and every latest.json entry in place, is the
+      # release published (the owner's choice: a version tag is a published
+      # release). Publishing is what makes installed copies offer it.
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          echo "Published $(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json url --jq .url)"
