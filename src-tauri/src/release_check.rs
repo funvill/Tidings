@@ -147,6 +147,17 @@ mod tests {
     }
 
     #[test]
+    fn a_release_only_accepts_an_update_signed_for_the_version_it_announces() {
+        // The signatures carry `version:` in their trusted comment (seen in
+        // v0.1.0's), so an older genuine installer can't pass as a newer one.
+        let config = read("tauri.release.conf.json");
+        assert_eq!(
+            config.pointer("/plugins/updater/requireSignedVersion"),
+            Some(&Value::Bool(true))
+        );
+    }
+
+    #[test]
     fn the_placeholder_an_empty_or_a_malformed_key_is_refused() {
         for key in [PLACEHOLDER_KEY, "", "   ", "not a key", "aGVsbG8="] {
             assert!(check_release(&release(key)).is_err(), "{key:?}");

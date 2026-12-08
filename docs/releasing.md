@@ -82,7 +82,7 @@ The owner makes the key once; see [One-time setup](#one-time-setup).
 
 **The first published version must already carry the real key.** A copy installed without it has the updater off and can only be updated by hand.
 
-**Before the first publish, turn on `requireSignedVersion`.** It makes the updater refuse an update whose signature was made for another version than `latest.json` announces, so an old genuine installer cannot be passed off as a new one. It only works if Tauri's signer writes the version into the signature's trusted comment. After the first release build, download one `.sig` file from the draft (it is base64: decode it) and check that its `trusted comment:` line names the version. If it does, add `"requireSignedVersion": true` beside `pubkey` in `src-tauri/tauri.release.conf.json` and build that version again (see [Building a version again](#building-a-version-again)); if it does not, leave it off, because every update would then be refused.
+**`requireSignedVersion` is on (since 0.1.0).** It makes the updater refuse an update whose signature was made for another version than `latest.json` announces, so an old genuine installer cannot be passed off as a new one. It works because Tauri's signer writes the version into each signature's trusted comment: v0.1.0's first draft showed `trusted comment: timestamp:… file:Tidings_0.1.0_x64-setup.exe version:0.1.0`, and the draft was then built again with it on. A test (`release_check.rs`) keeps it on. If a future Tauri CLI ever stopped writing `version:`, every update would be refused, so check one `.sig` after upgrading the CLI (it is base64: decode it).
 
 ## The workflows
 
@@ -194,5 +194,4 @@ Beside each installer Tauri writes a `.sig` file. `latest.json` must then be wri
 - Testing the draft and publishing it.
 - Code signing, which version 1 does not do.
 - Deciding, before the first Linux release, whether the AppImage may carry the LGPL libraries it bundles, or only the `.deb` is published.
-- Turning on `requireSignedVersion` once a `.sig` is seen to carry the version.
 - The first real update test, which cannot run until the key exists and a release is published.
